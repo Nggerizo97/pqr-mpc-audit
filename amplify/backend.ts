@@ -5,7 +5,6 @@ import type { CfnUserPool, CfnUserPoolClient } from "aws-cdk-lib/aws-cognito";
 import { Effect, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Key } from "aws-cdk-lib/aws-kms";
 import { FunctionUrlAuthType, HttpMethod, type IFunction, type Function as LambdaFunction } from "aws-cdk-lib/aws-lambda";
-import type { ITable } from "aws-cdk-lib/aws-dynamodb";
 import { auth } from "./auth/resource";
 import { data } from "./data/resource";
 import { storage } from "./storage/resource";
@@ -66,43 +65,57 @@ generate(configKey, consoleFn); // MCP URL
 decrypt(piiKey, closer);       // the ONLY reader of PII
 decrypt(configKey, worker);    // the ONLY reader of the MCP URL
 
-// ---- DynamoDB (least privilege) -----------------------------------------------------
-const t = backend.data.resources.tables;
-const tableEnv: Record<string, string> = {
-  TENANT_TABLE: "Tenant", APIKEY_TABLE: "ApiKey", AREA_TABLE: "DepartmentArea", PQRCASE_TABLE: "PqrCase",
-  MCPTRACE_TABLE: "McpTraceLog", LEDGER_TABLE: "BillingLedger", USER_TABLE: "UserAccount", AUDIT_TABLE: "SecurityAuditLog",
+// ---- DynamoDB: exact actions per function and table ----------------------------------
+const tables = backend.data.resources.tables;
+type Model = "Tenant" | "ApiKey" | "DepartmentArea" | "PqrCase" | "McpTraceLog" | "BillingLedger" | "UserAccount" | "SecurityAuditLog";
+const tableEnv: Record<Model, string> = {
+  Tenant: "TENANT_TABLE", ApiKey: "APIKEY_TABLE", DepartmentArea: "AREA_TABLE", PqrCase: "PQRCASE_TABLE",
+  McpTraceLog: "MCPTRACE_TABLE", BillingLedger: "LEDGER_TABLE", UserAccount: "USER_TABLE", SecurityAuditLog: "AUDIT_TABLE",
 };
-for (const f of goFns) {
-  for (const [envName, model] of Object.entries(tableEnv)) f.addEnvironment(envName, t[model].tableName);
+const tableArn = (model: Model) => tables[model].tableArn;
+const indexArn = (model: Model, index: string) => `${tableArn(model)}/index/${index}`;
+const addDynamoPolicy = (f: LambdaFunction, actions: string[], resources: string[]) =>
+  f.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions, resources }));
+const addTableEnv = (f: LambdaFunction, ...models: Model[]) => {
+  // bootstrap requires TENANT_TABLE in every function; the IAM grants below decide access.
+  for (const model of new Set<Model>(["Tenant", ...models])) f.addEnvironment(tableEnv[model], tables[model].tableName);
   f.addEnvironment("USE_LOCAL_MOCKS", "false");
-}
-const appendOnly = (table: ITable, f: LambdaFunction) =>
-  f.addToRolePolicy(new PolicyStatement({
-    effect: Effect.ALLOW, actions: ["dynamodb:PutItem", "dynamodb:Query"], resources: [table.tableArn, `${table.tableArn}/index/*`],
-  }));
+};
 
-t.Tenant.grantReadWriteData(ingest);
-t.ApiKey.grantReadWriteData(ingest);
-t.PqrCase.grantReadWriteData(ingest);
-t.BillingLedger.grantWriteData(ingest);
+addTableEnv(ingest, "Tenant", "ApiKey", "PqrCase", "BillingLedger");
+addDynamoPolicy(ingest, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("Tenant")]);
+addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("ApiKey", "byKeyHash")]);
+addDynamoPolicy(ingest, ["dynamodb:UpdateItem"], [tableArn("ApiKey")]);
+addDynamoPolicy(ingest, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("BillingLedger")]);
 
-t.Tenant.grantReadData(worker);
-t.DepartmentArea.grantReadData(worker);
-t.PqrCase.grantReadWriteData(worker);
-t.McpTraceLog.grantWriteData(worker);
+addTableEnv(worker, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
+addDynamoPolicy(worker, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
+addDynamoPolicy(worker, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant")]);
+addDynamoPolicy(worker, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("McpTraceLog")]);
 
-t.Tenant.grantReadData(closer);
-t.DepartmentArea.grantReadData(closer);
-t.PqrCase.grantReadWriteData(closer);
-t.McpTraceLog.grantReadData(closer);
+addTableEnv(closer, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
+addDynamoPolicy(closer, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
+addDynamoPolicy(closer, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant"), indexArn("McpTraceLog", "byPqrCase")]);
+addDynamoPolicy(closer, ["dynamodb:PutItem"], [tableArn("PqrCase")]);
 
-t.Tenant.grantReadWriteData(billing);
-t.BillingLedger.grantWriteData(billing);
-appendOnly(t.SecurityAuditLog, billing);
+addTableEnv(billing, "Tenant", "BillingLedger", "SecurityAuditLog");
+addDynamoPolicy(billing, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("Tenant")]);
+addDynamoPolicy(billing, ["dynamodb:PutItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]);
 
-for (const m of ["Tenant", "ApiKey", "DepartmentArea", "PqrCase", "UserAccount", "BillingLedger"]) t[m].grantReadWriteData(consoleFn);
-t.McpTraceLog.grantReadData(consoleFn);
-appendOnly(t.SecurityAuditLog, consoleFn); // no Update/Delete: the audit log is immutable
+// console-api: sign-up (transactional Tenant/UserAccount + uniqueness markers), RBAC console,
+// team, keys, departments, Test Console ingest and the append-only audit log.
+addTableEnv(consoleFn, "Tenant", "ApiKey", "DepartmentArea", "PqrCase", "McpTraceLog", "BillingLedger", "UserAccount", "SecurityAuditLog");
+addDynamoPolicy(consoleFn, ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], [tableArn("Tenant"), tableArn("UserAccount")]);
+addDynamoPolicy(consoleFn, ["dynamodb:PutItem", "dynamodb:UpdateItem"], [tableArn("ApiKey")]);
+addDynamoPolicy(consoleFn, ["dynamodb:PutItem", "dynamodb:DeleteItem"], [tableArn("DepartmentArea")]);
+addDynamoPolicy(consoleFn, ["dynamodb:GetItem", "dynamodb:PutItem"], [tableArn("PqrCase")]);
+addDynamoPolicy(consoleFn, ["dynamodb:PutItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]); // audit: no Update/Delete
+addDynamoPolicy(consoleFn, ["dynamodb:Query"], [
+  indexArn("UserAccount", "byTenant"), indexArn("ApiKey", "byTenant"), indexArn("DepartmentArea", "byTenant"),
+  indexArn("PqrCase", "byTenant"), indexArn("McpTraceLog", "byPqrCase"), indexArn("BillingLedger", "byTenant"),
+  indexArn("SecurityAuditLog", "byTenant"),
+]);
+
 
 // ---- Storage --------------------------------------------------------------------------
 const bucket = backend.storage.resources.bucket;
@@ -157,13 +170,12 @@ worker.addEnvironment("BEDROCK_GUARDRAIL_ID", guardrail.attrGuardrailId);
 worker.addEnvironment("BEDROCK_GUARDRAIL_VERSION", guardrailVersion.attrVersion);
 worker.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW,
-  actions: ["bedrock:InvokeModel", "bedrock:Converse"],
-  resources: [
-    `arn:aws:bedrock:${aiStack.region}::foundation-model/${BEDROCK_MODEL_ID}`,
-    `arn:aws:bedrock:*:${aiStack.account}:inference-profile/*`,
-  ],
+  actions: ["bedrock:InvokeModel"],
+  resources: [`arn:${aiStack.partition}:bedrock:${aiStack.region}::foundation-model/${BEDROCK_MODEL_ID}`],
 }));
-worker.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn] }));
+worker.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn],
+}));
 
 // ---- MCP reference server --------------------------------------------------------------------
 const mcpUrl = mcpDemo.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
@@ -186,7 +198,13 @@ const billingUrl = billing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE }
 // ---- SES -----------------------------------------------------------------------------------------
 closer.addEnvironment("SES_FROM_EMAIL", SES_FROM_EMAIL);
 closer.addEnvironment("MAIL_MODE", SES_FROM_EMAIL ? "ses" : "outbox");
-closer.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["ses:SendEmail", "ses:SendRawEmail"], resources: ["*"] }));
+if (SES_FROM_EMAIL) {
+  closer.addToRolePolicy(new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["ses:SendEmail", "ses:SendRawEmail"],
+    resources: [`arn:${Stack.of(closer).partition}:ses:${Stack.of(closer).region}:${Stack.of(closer).account}:identity/${SES_FROM_EMAIL}`],
+  }));
+}
 
 // Concurrency caps (denial-of-wallet guard on top of the credit system).
 for (const [f, n] of [[ingest, 20], [worker, 10], [consoleFn, 20]] as const) {

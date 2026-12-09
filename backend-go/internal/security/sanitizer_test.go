@@ -2,8 +2,10 @@ package security
 
 import (
 	"net"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 const cleanPDF = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF"
@@ -112,5 +114,8 @@ func TestSSRFGuards(t *testing.T) {
 	}
 	if blockedIP(net.ParseIP("8.8.8.8")) {
 		t.Error("public IP blocked")
+	}
+	if SafeHTTPClient(5*time.Second, false).Transport.(*http.Transport).Proxy != nil {
+		t.Error("SSRF-safe client must not route around destination checks via environment proxies")
 	}
 }

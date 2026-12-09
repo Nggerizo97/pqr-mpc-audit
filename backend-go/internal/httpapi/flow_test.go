@@ -355,6 +355,14 @@ func TestCreditsTopUpAndSecurity(t *testing.T) {
 	if post("sha256=deadbeef") != 401 || post(service.Sign(e.secret, ev)) != 200 || post(service.Sign(e.secret, ev)) != 200 {
 		t.Fatal("webhook signature/idempotency")
 	}
+	// A correctly signed event for a credit amount that matches no pack is refused.
+	overlarge, _ := json.Marshal(service.PaymentEvent{Event: "transaction.updated", Gateway: "WOMPI_SIM", Reference: "REF-OVERLARGE",
+		Status: "APPROVED", TenantID: tid, Credits: 100000, AmountUSD: 25})
+	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/billing/webhook/simulate", bytes.NewReader(overlarge))
+	req.Header.Set(service.SignatureHeader, service.Sign(e.secret, overlarge))
+	if resp, _ := http.DefaultClient.Do(req); resp.StatusCode != 400 {
+		t.Fatalf("unlisted credit amount accepted: %d", resp.StatusCode)
+	}
 	e.call("POST", "/v1/billing/checkout", admin, "", map[string]string{"pack": "starter"}, 200, nil)
 	var me struct{ Tenant struct{ CreditsBalance int } }
 	e.call("GET", "/v1/console/me", admin, "", nil, 200, &me)

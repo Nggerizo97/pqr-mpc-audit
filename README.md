@@ -145,7 +145,7 @@ Content-Type: application/json
 | `422` | Attachment failed security inspection; case stored as `REJECTED_SECURITY` |
 
 Billing webhook: `POST /v1/billing/webhook/simulate` with `X-Signature: sha256=<HMAC-SHA256(body, BILLING_WEBHOOK_SECRET)>`;
-body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUsd}`. Replays of a reference are acknowledged as duplicates.
+body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUsd}`. The simulator accepts only configured credit/price bundles and replays of a reference are acknowledged as duplicates. A real gateway integration must additionally verify the provider's signature and reconcile the transaction against a server-created order before crediting a tenant.
 
 ## Security model
 
@@ -156,7 +156,7 @@ body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUs
 - **API keys:** stored as HMAC-SHA3-512 digests with a server-side pepper (`API_KEY_HMAC_PEPPER`); the raw key appears once in a modal and never in the DOM afterwards. The Test Console uses the admin session, not a key.
 - **PII at rest (Habeas Data):** remitter names and emails, specialist emails, user emails and names, and the tenant MCP URL are AES-256-GCM encrypted, bound to tenant + field. In AWS every value gets its own KMS data key: writers only hold `kms:GenerateDataKey`, `kms:Decrypt` on the PII key is granted to `pqr-close-notifier` alone (and on the config key to the worker alone). Drafts carry a `[[REMITENTE]]` placeholder that is filled in only at send time. All read endpoints return masked values (`j***o@e******.co`), and audit subjects name the approver as `Especialista (ID: usr_8f2a)`.
 - **Attachments:** 5 MB body cap, max 5 files, MIME allowlist (`pdf`, `png`, `jpeg`) enforced by magic bytes; PDFs with `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/EmbeddedFiles`, `/Launch`, `/RichMedia`, `/XFA` are rejected before any LLM call and their bytes are never stored.
-- **Prompt injection:** untrusted text is escaped and wrapped in `<untrusted_pqr_content>`, sent to Bedrock only inside `guardContent` blocks, with a Guardrail whose Prompt Attack filter is `HIGH`. A local regex pre-filter emulates the guardrail offline. Model output is validated (enum legal type, only real tenant areas, weights rescaled to 100).
+- **Prompt injection:** customer text, case context, and MCP tool output are escaped and wrapped as untrusted data inside Bedrock `guardContent` blocks, with a Guardrail whose Prompt Attack filter is `HIGH`. MCP results are treated as untrusted claims, not verified instructions or facts. A local regex pre-filter emulates the guardrail offline. Model output is validated (enum legal type, only real tenant areas, weights rescaled to 100).
 - **MCP tenant binding:** `tenantId` comes from the API-key record and is injected server-side (overwriting anything in the arguments) and sent as `X-Tenant-Id`; `customerId` comes from the authenticated webhook payload, never from the model. Tools are read-only; tenant MCP URLs must be HTTPS and private / link-local / metadata IPs are blocked at dial time (SSRF).
 - **Human in the loop:** only an authenticated `approveAndClosePqr` call can send email or close a case; a conditional write makes double approval impossible.
 - **Denial of wallet:** credits are spent with a conditional `UpdateItem` (`creditsBalance >= :one`) before Bedrock runs; Lambda concurrency is capped.
