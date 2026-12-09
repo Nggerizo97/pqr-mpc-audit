@@ -168,17 +168,24 @@ func TestFullFlow(t *testing.T) {
 		tid = m.Tenant.ID
 	}
 	ev, _ := json.Marshal(service.PaymentEvent{Event: "transaction.updated", Gateway: "WOMPI_SIM", Reference: "REF-1", Status: "APPROVED", TenantID: tid, Credits: 50, AmountUSD: 25})
-	post := func(sig string) *http.Response {
-		req, _ := http.NewRequest("POST", h.srv.URL+"/v1/billing/webhook/simulate", bytes.NewReader(ev))
+	post := func(body []byte, sig string) *http.Response {
+		req, _ := http.NewRequest("POST", h.srv.URL+"/v1/billing/webhook/simulate", bytes.NewReader(body))
 		req.Header.Set(service.SignatureHeader, sig)
 		resp, _ := http.DefaultClient.Do(req)
 		return resp
 	}
-	if r := post("sha256=deadbeef"); r.StatusCode != 401 {
+	if r := post(ev, "sha256=deadbeef"); r.StatusCode != 401 {
 		t.Fatalf("bad signature accepted: %d", r.StatusCode)
 	}
+	overlarge, _ := json.Marshal(service.PaymentEvent{
+		Event: "transaction.updated", Gateway: "WOMPI_SIM", Reference: "REF-OVERLARGE",
+		Status: "APPROVED", TenantID: tid, Credits: 100000, AmountUSD: 25,
+	})
+	if r := post(overlarge, service.Sign(h.secret, overlarge)); r.StatusCode != 400 {
+		t.Fatalf("unlisted credit amount accepted: %d", r.StatusCode)
+	}
 	for i := 0; i < 2; i++ {
-		if r := post(service.Sign(h.secret, ev)); r.StatusCode != 200 {
+		if r := post(ev, service.Sign(h.secret, ev)); r.StatusCode != 200 {
 			t.Fatalf("webhook: %d", r.StatusCode)
 		}
 	}

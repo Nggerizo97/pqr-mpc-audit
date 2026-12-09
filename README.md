@@ -137,14 +137,14 @@ Content-Type: application/json
 | `422` | Attachment failed security inspection; case stored as `REJECTED_SECURITY` |
 
 Billing webhook: `POST /v1/billing/webhook/simulate` with `X-Signature: sha256=<HMAC-SHA256(body, BILLING_WEBHOOK_SECRET)>`;
-body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUsd}`. Replays of a reference are acknowledged as duplicates.
+body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUsd}`. The simulator accepts only configured credit/price bundles and replays of a reference are acknowledged as duplicates. A real gateway integration must additionally verify the provider's signature and reconcile the transaction against a server-created order before crediting a tenant.
 
 ## Security model
 
 - **No AWS credentials in the browser.** The dashboard uses Cognito JWTs via AppSync (local mode: HMAC dev session tokens). No `NEXT_PUBLIC_*` secrets.
 - **Webhook auth:** API keys are stored only as SHA-256 hashes; the raw key is shown once.
 - **Attachments:** 5 MB body cap, max 5 files, MIME allowlist (`pdf`, `png`, `jpeg`) enforced by magic bytes; PDFs with `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/EmbeddedFiles`, `/Launch`, `/RichMedia`, `/XFA` are rejected before any LLM call and their bytes are never stored.
-- **Prompt injection:** untrusted text is escaped and wrapped in `<untrusted_pqr_content>`, sent to Bedrock only inside `guardContent` blocks, with a Guardrail whose Prompt Attack filter is `HIGH`. A local regex pre-filter emulates the guardrail offline. Model output is validated (enum legal type, only real tenant areas, weights rescaled to 100).
+- **Prompt injection:** customer text, case context, and MCP tool output are escaped and wrapped as untrusted data inside Bedrock `guardContent` blocks, with a Guardrail whose Prompt Attack filter is `HIGH`. MCP results are treated as untrusted claims, not verified instructions or facts. A local regex pre-filter emulates the guardrail offline. Model output is validated (enum legal type, only real tenant areas, weights rescaled to 100).
 - **MCP tenant binding:** `tenantId` comes from the API-key record and is injected server-side (overwriting anything in the arguments) and sent as `X-Tenant-Id`; `customerId` comes from the authenticated webhook payload, never from the model. Tools are read-only; tenant MCP URLs must be HTTPS and private / link-local / metadata IPs are blocked at dial time (SSRF).
 - **Human in the loop:** only an authenticated `approveAndClosePqr` call can send email or close a case; a conditional write makes double approval impossible.
 - **Denial of wallet:** credits are spent with a conditional `UpdateItem` (`creditsBalance >= :one`) before Bedrock runs; Lambda concurrency is capped.

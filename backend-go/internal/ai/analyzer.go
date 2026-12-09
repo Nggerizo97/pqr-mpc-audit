@@ -42,7 +42,8 @@ type AnalyzeInput struct {
 	Areas   []domain.DepartmentArea
 }
 
-// ToolEvidence is one MCP result passed to the drafter (trusted data from our own tool calls).
+// ToolEvidence is one MCP result passed to the drafter. Tool output is untrusted,
+// even when it came from a configured tenant MCP endpoint.
 type ToolEvidence struct {
 	Tool   string          `json:"tool"`
 	Output json.RawMessage `json:"output"`

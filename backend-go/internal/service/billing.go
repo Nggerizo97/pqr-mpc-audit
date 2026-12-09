@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -72,8 +73,13 @@ func (d *Deps) HandlePaymentWebhook(ctx context.Context, body []byte, signature 
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return TopUpResult{}, apiErr(400, "validation_error", "invalid event JSON")
 	}
-	if ev.Reference == "" || ev.TenantID == "" || ev.Credits < 1 || ev.Credits > 100000 || ev.AmountUSD < 0 {
-		return TopUpResult{}, apiErr(400, "validation_error", "reference, tenantId and credits (1..100000) are required")
+	if ev.Event != "transaction.updated" || (ev.Gateway != "WOMPI_SIM" && ev.Gateway != "STRIPE_SIM") ||
+		ev.Reference == "" || ev.TenantID == "" ||
+		(ev.Status != "APPROVED" && ev.Status != "DECLINED" && ev.Status != "PENDING") {
+		return TopUpResult{}, apiErr(400, "validation_error", "invalid simulated payment event")
+	}
+	if !matchesCreditPack(ev.Credits, ev.AmountUSD) {
+		return TopUpResult{}, apiErr(400, "validation_error", "credits and amount must match an available pack")
 	}
 	if ev.Status != "APPROVED" {
 		return TopUpResult{Applied: false}, nil // acknowledged, nothing to do
@@ -94,6 +100,19 @@ func (d *Deps) HandlePaymentWebhook(ctx context.Context, body []byte, signature 
 	}
 	_ = d.Store.AppendLedger(ctx, e)
 	return TopUpResult{Applied: true, BalanceAfter: bal, Entry: &e}, nil
+}
+
+func matchesCreditPack(credits int, amountUSD float64) bool {
+	if math.IsNaN(amountUSD) || math.IsInf(amountUSD, 0) {
+		return false
+	}
+	amountCents := int64(math.Round(amountUSD * 100))
+	for _, pack := range Packs {
+		if credits == pack.Credits && amountCents == int64(math.Round(pack.AmountUSD*100)) {
+			return true
+		}
+	}
+	return false
 }
 
 // SimulateCheckout plays the role of the payment gateway for an authenticated

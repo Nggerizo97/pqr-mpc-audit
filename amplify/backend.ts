@@ -29,32 +29,44 @@ const worker = fn(backend.pqrMcpAgentWorker);
 const mcpDemo = fn(backend.pqrMcpServerDemo);
 const closer = fn(backend.pqrCloseNotifier);
 const billing = fn(backend.billingWebhookSim);
-const goFns = [ingest, worker, closer, billing];
-
 // ---- DynamoDB tables (Amplify Data) -> Go Lambdas, least privilege ----------
 const tables = backend.data.resources.tables;
-const tableEnv: Record<string, string> = {
-  TENANT_TABLE: "Tenant", APIKEY_TABLE: "ApiKey", AREA_TABLE: "DepartmentArea",
-  PQRCASE_TABLE: "PqrCase", MCPTRACE_TABLE: "McpTraceLog", LEDGER_TABLE: "BillingLedger",
+const tableEnv: Record<keyof typeof tables, string> = {
+  Tenant: "TENANT_TABLE", ApiKey: "APIKEY_TABLE", DepartmentArea: "AREA_TABLE",
+  PqrCase: "PQRCASE_TABLE", McpTraceLog: "MCPTRACE_TABLE", BillingLedger: "LEDGER_TABLE",
 };
-for (const f of goFns) {
-  for (const [envName, model] of Object.entries(tableEnv)) f.addEnvironment(envName, tables[model].tableName);
-  f.addEnvironment("USE_LOCAL_MOCKS", "false");
-}
-tables.Tenant.grantReadWriteData(ingest);        // atomic credit decrement
-tables.ApiKey.grantReadWriteData(ingest);        // hash lookup + lastUsedAt
-tables.PqrCase.grantReadWriteData(ingest);
-tables.BillingLedger.grantWriteData(ingest);
-tables.Tenant.grantReadData(worker);
-tables.DepartmentArea.grantReadData(worker);
-tables.PqrCase.grantReadWriteData(worker);
-tables.McpTraceLog.grantWriteData(worker);
-tables.Tenant.grantReadData(closer);
-tables.DepartmentArea.grantReadData(closer);
-tables.PqrCase.grantReadWriteData(closer);
-tables.McpTraceLog.grantReadData(closer);
-tables.Tenant.grantReadWriteData(billing);       // atomic, idempotent top-up
-tables.BillingLedger.grantWriteData(billing);
+const tableArn = (model: keyof typeof tables) => tables[model].tableArn;
+const indexArn = (model: keyof typeof tables, index: string) => `${tableArn(model)}/index/${index}`;
+const addDynamoPolicy = (fn: LambdaFunction, actions: string[], resources: string[]) =>
+  fn.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions, resources }));
+const addTableEnv = (fn: LambdaFunction, ...models: (keyof typeof tables)[]) => {
+  for (const model of models) {
+    fn.addEnvironment(tableEnv[model], tables[model].tableName);
+  }
+  fn.addEnvironment("USE_LOCAL_MOCKS", "false");
+};
+
+addTableEnv(ingest, "Tenant", "ApiKey", "PqrCase", "BillingLedger");
+addDynamoPolicy(ingest, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("Tenant")]);
+addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("ApiKey", "byKeyHash")]);
+addDynamoPolicy(ingest, ["dynamodb:UpdateItem"], [tableArn("ApiKey")]);
+addDynamoPolicy(ingest, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("BillingLedger")]);
+
+addTableEnv(worker, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
+addDynamoPolicy(worker, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
+addDynamoPolicy(worker, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant")]);
+addDynamoPolicy(worker, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("McpTraceLog")]);
+
+addTableEnv(closer, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
+addDynamoPolicy(closer, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
+addDynamoPolicy(closer, ["dynamodb:Query"], [
+  indexArn("DepartmentArea", "byTenant"), indexArn("McpTraceLog", "byPqrCase"),
+]);
+addDynamoPolicy(closer, ["dynamodb:PutItem"], [tableArn("PqrCase")]);
+
+addTableEnv(billing, "Tenant", "BillingLedger");
+addDynamoPolicy(billing, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("Tenant")]);
+addDynamoPolicy(billing, ["dynamodb:PutItem"], [tableArn("BillingLedger")]);
 
 // ---- Storage ----------------------------------------------------------------
 const bucket = backend.storage.resources.bucket;
@@ -90,13 +102,12 @@ worker.addEnvironment("BEDROCK_GUARDRAIL_ID", guardrail.attrGuardrailId);
 worker.addEnvironment("BEDROCK_GUARDRAIL_VERSION", guardrailVersion.attrVersion);
 worker.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW,
-  actions: ["bedrock:InvokeModel", "bedrock:Converse"],
-  resources: [
-    `arn:aws:bedrock:${aiStack.region}::foundation-model/${BEDROCK_MODEL_ID}`,
-    `arn:aws:bedrock:*:${aiStack.account}:inference-profile/*`,
-  ],
+  actions: ["bedrock:InvokeModel"],
+  resources: [`arn:${aiStack.partition}:bedrock:${aiStack.region}::foundation-model/${BEDROCK_MODEL_ID}`],
 }));
-worker.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn] }));
+worker.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn],
+}));
 
 // ---- MCP reference server (Function URL) --------------------------------------
 const mcpUrl = mcpDemo.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
@@ -121,7 +132,13 @@ backend.billingWebhookSim.addEnvironment("BILLING_WEBHOOK_SECRET", secret("BILLI
 // ---- SES ------------------------------------------------------------------------
 closer.addEnvironment("SES_FROM_EMAIL", SES_FROM_EMAIL);
 closer.addEnvironment("MAIL_MODE", SES_FROM_EMAIL ? "ses" : "outbox");
-closer.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["ses:SendEmail", "ses:SendRawEmail"], resources: ["*"] }));
+if (SES_FROM_EMAIL) {
+  closer.addToRolePolicy(new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["ses:SendEmail", "ses:SendRawEmail"],
+    resources: [`arn:${Stack.of(closer).partition}:ses:${Stack.of(closer).region}:${Stack.of(closer).account}:identity/${SES_FROM_EMAIL}`],
+  }));
+}
 
 // Concurrency caps (denial-of-wallet guard on top of the credit system).
 for (const [f, n] of [[ingest, 20], [worker, 10]] as const) {
