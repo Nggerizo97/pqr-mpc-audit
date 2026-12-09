@@ -1,12 +1,11 @@
 import { defineAuth } from "@aws-amplify/backend";
-import { postConfirmation } from "./post-confirmation/resource";
 
-/** Cognito user pool. Each confirmed user becomes a tenant (Tenant.id = Cognito sub). */
+/**
+ * Cognito user pool for individual employees. Users are created only by the
+ * console-api (company sign-up and admin invitations); self sign-up is
+ * disabled in backend.ts. Role, tenant and department live in the
+ * UserAccount table (id = Cognito sub), never in client-writable attributes.
+ */
 export const auth = defineAuth({
   loginWith: { email: true },
-  userAttributes: {
-    "custom:companyName": { dataType: "String", mutable: true, maxLen: 120 },
-    "custom:nit": { dataType: "String", mutable: true, maxLen: 32 },
-  },
-  triggers: { postConfirmation },
 });

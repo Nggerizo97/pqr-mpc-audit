@@ -29,7 +29,7 @@ func (d *Deps) Authenticate(ctx context.Context, rawKey string) (domain.Tenant, 
 	if rawKey == "" || len(rawKey) > 200 || !strings.HasPrefix(rawKey, "sk_") {
 		return domain.Tenant{}, domain.ApiKey{}, apiErr(http.StatusUnauthorized, "invalid_api_key", "missing or malformed X-API-Key")
 	}
-	t, k, err := d.Store.GetTenantByApiKeyHash(ctx, repository.HashAPIKey(rawKey))
+	t, k, err := d.Store.GetTenantByApiKeyHash(ctx, d.Hasher.HashAPIKey(rawKey))
 	if errors.Is(err, repository.ErrNotFound) {
 		return t, k, apiErr(http.StatusUnauthorized, "invalid_api_key", "unknown or revoked API key")
 	}
@@ -77,12 +77,19 @@ func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) 
 }
 
 // Ingest runs the webhook pipeline: authenticate → validate → atomic credit
-// deduction (402 when exhausted) → attachment security scan → persist → dispatch.
+// deduction (402 when exhausted) → attachment security scan → encrypt PII →
+// persist → dispatch.
 func (d *Deps) Ingest(ctx context.Context, rawKey string, req domain.IngestRequest) (IngestResult, *APIError) {
 	tenant, key, aerr := d.Authenticate(ctx, rawKey)
 	if aerr != nil {
 		return IngestResult{}, aerr
 	}
+	return d.IngestFor(ctx, tenant, key.ID, req)
+}
+
+// IngestFor runs the pipeline for an already-authenticated tenant. apiKeyID is
+// empty for console Playground submissions (authenticated by the admin session).
+func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID string, req domain.IngestRequest) (IngestResult, *APIError) {
 	atts, aerr := validateIngest(&req)
 	if aerr != nil {
 		return IngestResult{}, aerr
@@ -99,11 +106,20 @@ func (d *Deps) Ingest(ctx context.Context, rawKey string, req domain.IngestReque
 	now := d.now()
 	c := domain.PqrCase{
 		ID: repository.NewID(), TenantID: tenant.ID,
-		RadicadoNumber: fmt.Sprintf("PQR-%d-%05d", now.Year(), seq),
-		Status:         domain.StatusReceived,
-		RemitterName:   req.RemitterName, RemitterEmail: req.RemitterEmail, CustomerRef: req.CustomerRef,
-		Subject: req.Subject, RawBody: req.Body,
+		RadicadoNumber:     fmt.Sprintf("PQR-%d-%05d", now.Year(), seq),
+		Status:             domain.StatusReceived,
+		RemitterNameMasked: security.MaskName(req.RemitterName), RemitterEmailMasked: security.MaskEmail(req.RemitterEmail),
+		CustomerRef: req.CustomerRef,
+		Subject:     req.Subject, RawBody: req.Body,
 		AttachmentKeys: []string{}, SecurityFlags: []string{}, CreatedAt: now,
+	}
+	// Habeas Data: remitter identity is encrypted before it touches storage.
+	var err1, err2 error
+	c.RemitterEmailEnc, err1 = d.PII.Seal(ctx, req.RemitterEmail, security.AAD(tenant.ID, "pqr.remitterEmail"))
+	c.RemitterNameEnc, err2 = d.PII.Seal(ctx, req.RemitterName, security.AAD(tenant.ID, "pqr.remitterName"))
+	if err1 != nil || err2 != nil {
+		log.Printf("ingest: PII encryption failed: %v %v", err1, err2)
+		return IngestResult{}, apiErr(500, "internal", "could not protect personal data")
 	}
 	if err := d.Store.AppendLedger(ctx, domain.BillingEntry{
 		ID: repository.NewID(), TenantID: tenant.ID, PqrCaseID: c.ID, TransactionType: domain.TxPqrConsumption,
@@ -133,7 +149,9 @@ func (d *Deps) Ingest(ctx context.Context, rawKey string, req domain.IngestReque
 	if err := d.Store.SavePqrCase(ctx, c); err != nil {
 		return IngestResult{}, apiErr(500, "internal", "could not save case")
 	}
-	_ = d.Store.TouchApiKey(ctx, key.ID)
+	if apiKeyID != "" {
+		_ = d.Store.TouchApiKey(ctx, apiKeyID)
+	}
 
 	if c.Status == domain.StatusReceived && d.Dispatcher != nil {
 		if err := d.Dispatcher.Dispatch(ctx, tenant.ID, c.ID); err != nil {

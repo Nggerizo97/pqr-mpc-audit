@@ -10,79 +10,67 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 )
 
-// DefaultAreas created for every new tenant (mirrors amplify/auth/post-confirmation/handler.ts).
-func DefaultAreas(tenantID, adminEmail string) []domain.DepartmentArea {
+type areaSeed struct {
+	name, kind, who, tag string
+	days                 int
+}
+
+var defaultAreas = []areaSeed{
+	{"Facturación y Cartera", domain.AreaBilling, "Especialista de Cartera", "cartera", 15},
+	{"Mantenimiento y Garantías", domain.AreaMaintenance, "Coordinador de Mantenimiento", "mantenimiento", 10},
+	{"Jurídica", domain.AreaLegal, "Abogado(a) de Atención al Cliente", "juridica", 15},
+}
+
+func taggedEmail(admin, tag string) string {
 	local, dom := "pqr", "example.com"
-	if i := strings.LastIndex(adminEmail, "@"); i > 0 {
-		local, dom = adminEmail[:i], adminEmail[i+1:]
+	if i := strings.LastIndex(admin, "@"); i > 0 {
+		local, dom = admin[:i], admin[i+1:]
 		if j := strings.Index(local, "+"); j >= 0 {
 			local = local[:j]
 		}
 	}
-	mk := func(name, kind, who, tag string, days int) domain.DepartmentArea {
-		return domain.DepartmentArea{ID: repository.NewID(), TenantID: tenantID, Name: name, Kind: kind,
-			SpecialistName: who, SpecialistEmail: fmt.Sprintf("%s+%s@%s", local, tag, dom), SlaBusinessDays: days}
-	}
-	return []domain.DepartmentArea{
-		mk("Facturación y Cartera", domain.AreaBilling, "Especialista de Cartera", "cartera", 15),
-		mk("Mantenimiento y Garantías", domain.AreaMaintenance, "Coordinador de Mantenimiento", "mantenimiento", 10),
-		mk("Jurídica", domain.AreaLegal, "Abogado(a) de Atención al Cliente", "juridica", 15),
-	}
+	return fmt.Sprintf("%s+%s@%s", local, tag, dom)
 }
 
-// ProvisionResult includes the raw API key, shown exactly once.
-type ProvisionResult struct {
-	Tenant    domain.Tenant           `json:"tenant"`
-	Areas     []domain.DepartmentArea `json:"areas"`
-	ApiKey    domain.ApiKey           `json:"apiKey"`
-	RawApiKey string                  `json:"rawApiKey"`
+// SealArea encrypts the specialist email and stores its masked form.
+func (d *Deps) SealArea(ctx context.Context, a *domain.DepartmentArea, email string) error {
+	enc, err := d.PII.Seal(ctx, email, security.AAD(a.TenantID, "area.specialistEmail"))
+	if err != nil {
+		return err
+	}
+	a.SpecialistEmailEnc, a.SpecialistEmailMasked = enc, security.MaskEmail(email)
+	return nil
 }
 
-// ProvisionTenant creates a tenant with 5 trial credits, a TRIAL_GRANT ledger
-// entry, default areas and a test API key. rawKey may be supplied for a
-// deterministic local demo key; otherwise a random one is generated.
-func (d *Deps) ProvisionTenant(ctx context.Context, tenantID, company, nit, adminEmail, rawKey string) (ProvisionResult, error) {
-	now := d.now()
-	t := domain.Tenant{
-		ID: tenantID, OwnerID: tenantID, CompanyName: security.CleanText(company, 120), NitOrTaxID: security.CleanText(nit, 32),
-		Plan: domain.PlanTrial, CreditsBalance: domain.TrialCredits, CreatedAt: now,
+// provisionDefaults grants the trial credits and creates the default areas.
+func (d *Deps) provisionDefaults(ctx context.Context, t domain.Tenant, adminEmail string) error {
+	if err := d.Store.AppendLedger(ctx, domain.BillingEntry{
+		ID: repository.NewID(), TenantID: t.ID, TransactionType: domain.TxTrialGrant,
+		CreditsDelta: domain.TrialCredits, BalanceAfter: domain.TrialCredits, ReferenceCode: "TRIAL-" + t.ID[:8], CreatedAt: d.now(),
+	}); err != nil {
+		return err
 	}
-	if t.CompanyName == "" {
-		t.CompanyName = "Mi Empresa S.A.S."
-	}
-	if err := d.Store.CreateTenant(ctx, t); err != nil {
-		return ProvisionResult{}, err
-	}
-	_ = d.Store.AppendLedger(ctx, domain.BillingEntry{
-		ID: repository.NewID(), TenantID: tenantID, TransactionType: domain.TxTrialGrant,
-		CreditsDelta: domain.TrialCredits, BalanceAfter: domain.TrialCredits, ReferenceCode: "TRIAL-" + tenantID[:min(8, len(tenantID))], CreatedAt: now,
-	})
-	areas := DefaultAreas(tenantID, adminEmail)
-	for _, a := range areas {
+	for _, s := range defaultAreas {
+		a := domain.DepartmentArea{ID: repository.NewID(), TenantID: t.ID, Name: s.name, Kind: s.kind, SpecialistName: s.who, SlaBusinessDays: s.days}
+		if err := d.SealArea(ctx, &a, taggedEmail(adminEmail, s.tag)); err != nil {
+			return err
+		}
 		if err := d.Store.PutArea(ctx, a); err != nil {
-			return ProvisionResult{}, err
+			return err
 		}
 	}
-	res := ProvisionResult{Tenant: t, Areas: areas}
-	var err error
-	res.ApiKey, res.RawApiKey, err = d.CreateApiKey(ctx, tenantID, "Clave de prueba inicial", rawKey)
-	return res, err
+	return nil
 }
 
-// CreateApiKey stores only the SHA-256 hash and returns the raw key once.
-func (d *Deps) CreateApiKey(ctx context.Context, tenantID, label, raw string) (domain.ApiKey, string, error) {
+// CreateApiKey stores only the HMAC-SHA3-512 digest and returns the raw key once.
+func (d *Deps) CreateApiKey(ctx context.Context, tenantID, label string) (domain.ApiKey, string, error) {
 	env := d.Config.KeyEnv
 	if env == "" {
 		env = "test"
 	}
-	prefix := ""
-	if raw == "" {
-		raw, prefix = repository.NewRawAPIKey(env)
-	} else {
-		prefix = raw[:min(len(raw), len("sk_"+env+"_")+4)]
-	}
+	raw, prefix := repository.NewRawAPIKey(env)
 	k := domain.ApiKey{
-		ID: repository.NewID(), TenantID: tenantID, KeyPrefix: prefix, KeyHash: repository.HashAPIKey(raw),
+		ID: repository.NewID(), TenantID: tenantID, KeyPrefix: prefix, KeyHash: d.Hasher.HashAPIKey(raw),
 		Label: security.CleanText(label, 60), IsActive: true, CreatedAt: d.now(),
 	}
 	if k.Label == "" {

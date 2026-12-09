@@ -76,6 +76,7 @@ func CORS(allowed []string, next http.Handler) http.Handler {
 			h.Set("Vary", "Origin")
 			h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Credentials", "false")
 			h.Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {
@@ -83,6 +84,7 @@ func CORS(allowed []string, next http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -147,7 +149,7 @@ func RegisterBilling(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 	mux.HandleFunc("GET /v1/billing/packs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"packs": service.Packs})
 	})
-	mux.HandleFunc("POST /v1/billing/checkout", withAuth(a, func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	mux.HandleFunc("POST /v1/billing/checkout", withAdmin(a, func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		var in struct {
 			Pack string `json:"pack"`
 		}
@@ -155,7 +157,7 @@ func RegisterBilling(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			writeErr(w, e)
 			return
 		}
-		res, e := d.SimulateCheckout(r.Context(), p.TenantID, in.Pack)
+		res, e := d.SimulateCheckout(r.Context(), p, in.Pack, clientSource(r, "console"))
 		if e != nil {
 			writeErr(w, e)
 			return
@@ -174,7 +176,7 @@ func RegisterApprove(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			writeErr(w, e)
 			return
 		}
-		res, e := d.ApproveAndClose(r.Context(), p.TenantID, r.PathValue("id"), in.FinalResponse, p.Email)
+		res, e := d.ApproveAndClose(r.Context(), p, r.PathValue("id"), in.FinalResponse, clientSource(r, "console"))
 		if e != nil {
 			writeErr(w, e)
 			return
@@ -198,4 +200,15 @@ func withAuth(a auth.Authenticator, h authedHandler) http.HandlerFunc {
 		}
 		h(w, r, p)
 	}
+}
+
+// withAdmin restricts a route to the ADMIN role (403 for specialists).
+func withAdmin(a auth.Authenticator, h authedHandler) http.HandlerFunc {
+	return withAuth(a, func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if !p.IsAdmin() {
+			writeErr(w, bad(http.StatusForbidden, "forbidden", "This section is available to workspace administrators only."))
+			return
+		}
+		h(w, r, p)
+	})
 }

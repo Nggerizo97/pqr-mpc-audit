@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,60 +15,94 @@ import (
 )
 
 func storeErr(w http.ResponseWriter, err error) {
-	if errors.Is(err, repository.ErrNotFound) {
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
 		writeErr(w, bad(404, "not_found", "not found"))
-		return
-	}
-	if errors.Is(err, repository.ErrConflict) {
+	case errors.Is(err, repository.ErrConflict):
 		writeErr(w, bad(409, "conflict", "the item changed state; reload and retry"))
-		return
+	default:
+		writeErr(w, bad(500, "internal", "storage error"))
 	}
-	writeErr(w, bad(500, "internal", "storage error"))
 }
 
-// RegisterConsole mounts the tenant dashboard REST API used by the Next.js app
-// in local mode (in AWS the same reads go through AppSync with Cognito auth).
-func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) {
-	h := func(pattern string, fn authedHandler) { mux.HandleFunc(pattern, withAuth(a, fn)) }
+func meResponse(ctx context.Context, d *service.Deps, p auth.Principal) (map[string]any, error) {
+	t, err := d.Store.GetTenant(ctx, p.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	u, err := d.Store.GetUser(ctx, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	areas, _ := d.Store.ListAreas(ctx, p.TenantID)
+	out := map[string]any{"tenant": tenantView(t, p.IsAdmin()), "user": userView(u, areas)}
+	if p.IsAdmin() {
+		out["areas"] = areaViews(areas)
+	}
+	return out, nil
+}
 
-	h("GET /v1/console/me", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		t, err := d.Store.GetTenant(r.Context(), p.TenantID)
+// loadCase fetches a case and enforces RBAC (404 rather than 403 so a
+// specialist cannot probe for other areas' case ids).
+func loadCase(w http.ResponseWriter, r *http.Request, d *service.Deps, p auth.Principal) (domain.PqrCase, bool) {
+	c, err := d.Store.GetPqrCase(r.Context(), p.TenantID, r.PathValue("id"))
+	if err != nil || !service.CanAccessCase(p, c) {
+		writeErr(w, bad(404, "not_found", "case not found"))
+		return domain.PqrCase{}, false
+	}
+	return c, true
+}
+
+// RegisterConsole mounts the tenant dashboard API (local server and the AWS
+// console-api Lambda). Every handler is RBAC-guarded and returns masked views.
+func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) {
+	any_ := func(pattern string, fn authedHandler) { mux.HandleFunc(pattern, withAuth(a, fn)) }
+	admin := func(pattern string, fn authedHandler) { mux.HandleFunc(pattern, withAdmin(a, fn)) }
+
+	any_("GET /v1/console/me", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		me, err := meResponse(r.Context(), d, p)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		areas, _ := d.Store.ListAreas(r.Context(), p.TenantID)
-		writeJSON(w, 200, map[string]any{"tenant": t, "areas": areas, "user": p.Email})
+		writeJSON(w, 200, me)
 	})
 
-	h("GET /v1/console/pqr", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	any_("GET /v1/console/pqr", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		cases, err := d.Store.ListPqrCases(r.Context(), p.TenantID)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		for i := range cases {
-			if cases[i].SlaDeadline != nil && cases[i].Status != domain.StatusClosed {
-				cases[i].BusinessDaysRemaining = sla.BusinessDaysBetween(timeNow(), *cases[i].SlaDeadline)
+		out := []CaseView{}
+		for _, c := range cases {
+			if !service.CanAccessCase(p, c) {
+				continue
 			}
+			if c.SlaDeadline != nil && c.Status != domain.StatusClosed {
+				c.BusinessDaysRemaining = sla.BusinessDaysBetween(timeNow(), *c.SlaDeadline)
+			}
+			out = append(out, caseView(c))
 		}
-		writeJSON(w, 200, map[string]any{"items": cases})
+		writeJSON(w, 200, map[string]any{"items": out})
 	})
 
-	h("GET /v1/console/pqr/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		c, err := d.Store.GetPqrCase(r.Context(), p.TenantID, r.PathValue("id"))
-		if err != nil {
-			storeErr(w, err)
+	any_("GET /v1/console/pqr/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		c, ok := loadCase(w, r, d, p)
+		if !ok {
 			return
 		}
 		if c.SlaDeadline != nil && c.Status != domain.StatusClosed {
 			c.BusinessDaysRemaining = sla.BusinessDaysBetween(timeNow(), *c.SlaDeadline)
 		}
 		traces, _ := d.Store.ListMcpTraces(r.Context(), p.TenantID, c.ID)
-		writeJSON(w, 200, map[string]any{"case": c, "traces": traces})
+		if traces == nil {
+			traces = []domain.McpTraceLog{}
+		}
+		writeJSON(w, 200, map[string]any{"case": caseView(c), "traces": traces})
 	})
 
-	h("PUT /v1/console/pqr/{id}/draft", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	any_("PUT /v1/console/pqr/{id}/draft", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		var in struct {
 			DraftResponse string `json:"draftResponse"`
 		}
@@ -75,9 +110,8 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			writeErr(w, e)
 			return
 		}
-		c, err := d.Store.GetPqrCase(r.Context(), p.TenantID, r.PathValue("id"))
-		if err != nil {
-			storeErr(w, err)
+		c, ok := loadCase(w, r, d, p)
+		if !ok {
 			return
 		}
 		if c.Status != domain.StatusReadyForReview {
@@ -89,10 +123,11 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			storeErr(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"case": c})
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
 	})
 
-	h("GET /v1/console/ledger", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	// ---- ADMIN only -----------------------------------------------------------
+	admin("GET /v1/console/ledger", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		l, err := d.Store.ListLedger(r.Context(), p.TenantID)
 		if err != nil {
 			storeErr(w, err)
@@ -101,16 +136,20 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		writeJSON(w, 200, map[string]any{"items": l})
 	})
 
-	h("GET /v1/console/apikeys", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	admin("GET /v1/console/apikeys", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		ks, err := d.Store.ListApiKeys(r.Context(), p.TenantID)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"items": ks})
+		out := []KeyView{}
+		for _, k := range ks {
+			out = append(out, keyView(k))
+		}
+		writeJSON(w, 200, map[string]any{"items": out})
 	})
 
-	h("POST /v1/console/apikeys", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	admin("POST /v1/console/apikeys", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		var in struct {
 			Label string `json:"label"`
 		}
@@ -118,129 +157,224 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			writeErr(w, e)
 			return
 		}
-		k, raw, err := d.CreateApiKey(r.Context(), p.TenantID, in.Label, "")
+		k, raw, err := d.CreateApiKey(r.Context(), p.TenantID, in.Label)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		writeJSON(w, 201, map[string]any{"apiKey": k, "rawApiKey": raw})
+		d.AuditAs(r.Context(), p, domain.AuditApiKeyMinted, k.ID, clientSource(r, "console"))
+		// The raw key appears in exactly this one response and is never stored.
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 201, map[string]any{"apiKey": keyView(k), "rawApiKey": raw})
 	})
 
-	h("POST /v1/console/apikeys/{id}/revoke", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	admin("POST /v1/console/apikeys/{id}/revoke", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if err := d.Store.SetApiKeyActive(r.Context(), p.TenantID, r.PathValue("id"), false); err != nil {
 			storeErr(w, err)
 			return
 		}
+		d.AuditAs(r.Context(), p, domain.AuditApiKeyRevoked, r.PathValue("id"), clientSource(r, "console"))
 		writeJSON(w, 200, map[string]any{"revoked": true})
 	})
 
-	saveArea := func(w http.ResponseWriter, r *http.Request, p auth.Principal, id string) {
-		var in domain.DepartmentArea
+	admin("GET /v1/console/areas", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		areas, err := d.Store.ListAreas(r.Context(), p.TenantID)
+		if err != nil {
+			storeErr(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": areaViews(areas)})
+	})
+
+	saveArea := func(w http.ResponseWriter, r *http.Request, p auth.Principal, existing *domain.DepartmentArea) {
+		var in struct {
+			Name            string `json:"name"`
+			Kind            string `json:"kind"`
+			SpecialistName  string `json:"specialistName"`
+			SpecialistEmail string `json:"specialistEmail"` // empty on update = keep current
+			SlaBusinessDays int    `json:"slaBusinessDays"`
+		}
 		if e := decodeJSON(w, r, 8<<10, &in); e != nil {
 			writeErr(w, e)
 			return
 		}
-		in.ID, in.TenantID = id, p.TenantID // never trust ids from the body
-		in.Name = security.CleanText(in.Name, 80)
-		in.SpecialistName = security.CleanText(in.SpecialistName, 80)
-		in.Kind = strings.ToUpper(in.Kind)
+		a := domain.DepartmentArea{ID: repository.NewID(), TenantID: p.TenantID}
+		if existing != nil {
+			a = *existing
+		}
+		a.Name, a.SpecialistName = security.CleanText(in.Name, 80), security.CleanText(in.SpecialistName, 80)
+		a.Kind, a.SlaBusinessDays = strings.ToUpper(in.Kind), in.SlaBusinessDays
+		email := strings.TrimSpace(in.SpecialistEmail)
 		switch {
-		case in.Name == "":
-			writeErr(w, bad(400, "validation_error", "name is required"))
+		case a.Name == "":
+			writeErr(w, bad(400, "validation_error", "Department name is required."))
 			return
-		case !security.ValidEmail(in.SpecialistEmail):
-			writeErr(w, bad(400, "validation_error", "specialistEmail must be valid"))
+		case email == "" && existing == nil:
+			writeErr(w, bad(400, "validation_error", "Specialist email is required."))
 			return
-		case in.SlaBusinessDays < 1 || in.SlaBusinessDays > 30:
-			writeErr(w, bad(400, "validation_error", "slaBusinessDays must be between 1 and 30"))
+		case email != "" && !security.ValidEmail(email):
+			writeErr(w, bad(400, "validation_error", "Specialist email must be valid."))
 			return
-		}
-		if in.Kind != domain.AreaBilling && in.Kind != domain.AreaMaintenance && in.Kind != domain.AreaLegal {
-			in.Kind = domain.AreaGeneral
-		}
-		if err := d.Store.PutArea(r.Context(), in); err != nil {
-			storeErr(w, err)
+		case a.SlaBusinessDays < 1 || a.SlaBusinessDays > 30:
+			writeErr(w, bad(400, "validation_error", "Internal SLA must be between 1 and 30 business days."))
 			return
 		}
-		writeJSON(w, 200, map[string]any{"area": in})
-	}
-	h("POST /v1/console/areas", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		saveArea(w, r, p, repository.NewID())
-	})
-	h("PUT /v1/console/areas/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		areas, _ := d.Store.ListAreas(r.Context(), p.TenantID)
-		for _, a := range areas {
-			if a.ID == r.PathValue("id") {
-				saveArea(w, r, p, a.ID)
+		if a.Kind != domain.AreaBilling && a.Kind != domain.AreaMaintenance && a.Kind != domain.AreaLegal {
+			a.Kind = domain.AreaGeneral
+		}
+		if email != "" {
+			if err := d.SealArea(r.Context(), &a, email); err != nil {
+				writeErr(w, bad(500, "internal", "could not protect specialist email"))
 				return
 			}
 		}
-		writeErr(w, bad(404, "not_found", "area not found"))
+		if err := d.Store.PutArea(r.Context(), a); err != nil {
+			storeErr(w, err)
+			return
+		}
+		d.AuditAs(r.Context(), p, domain.AuditAreaChanged, a.ID, clientSource(r, "console"))
+		writeJSON(w, 200, map[string]any{"area": areaView(a)})
+	}
+	findArea := func(ctx context.Context, tenantID, id string) *domain.DepartmentArea {
+		areas, _ := d.Store.ListAreas(ctx, tenantID)
+		for _, a := range areas {
+			if a.ID == id {
+				return &a
+			}
+		}
+		return nil
+	}
+	admin("POST /v1/console/areas", func(w http.ResponseWriter, r *http.Request, p auth.Principal) { saveArea(w, r, p, nil) })
+	admin("PUT /v1/console/areas/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		a := findArea(r.Context(), p.TenantID, r.PathValue("id"))
+		if a == nil {
+			writeErr(w, bad(404, "not_found", "area not found"))
+			return
+		}
+		saveArea(w, r, p, a)
 	})
-	h("DELETE /v1/console/areas/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	admin("DELETE /v1/console/areas/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if err := d.Store.DeleteArea(r.Context(), p.TenantID, r.PathValue("id")); err != nil {
 			storeErr(w, err)
 			return
 		}
+		d.AuditAs(r.Context(), p, domain.AuditAreaChanged, r.PathValue("id"), clientSource(r, "console"))
 		writeJSON(w, 200, map[string]any{"deleted": true})
 	})
 
-	h("PUT /v1/console/settings", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	admin("PUT /v1/console/settings", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		var in struct {
-			McpEndpointURL   string `json:"mcpEndpointUrl"`
-			AutoTopUpEnabled bool   `json:"autoTopUpEnabled"`
+			McpEndpointURL   *string `json:"mcpEndpointUrl"` // nil = unchanged, "" = reset to reference server
+			AutoTopUpEnabled bool    `json:"autoTopUpEnabled"`
 		}
 		if e := decodeJSON(w, r, 4<<10, &in); e != nil {
 			writeErr(w, e)
 			return
 		}
-		in.McpEndpointURL = strings.TrimSpace(in.McpEndpointURL)
-		if in.McpEndpointURL != "" {
-			if err := security.ValidateMcpURL(in.McpEndpointURL, d.Config.AllowLocalNetwork); err != nil {
-				writeErr(w, bad(400, "validation_error", "mcpEndpointUrl: "+err.Error()))
-				return
+		t, err := d.Store.GetTenant(r.Context(), p.TenantID)
+		if err != nil {
+			storeErr(w, err)
+			return
+		}
+		enc, masked, changed := t.McpEndpointEnc, t.McpEndpointMasked, false
+		if in.McpEndpointURL != nil {
+			u := strings.TrimSpace(*in.McpEndpointURL)
+			changed = true
+			enc, masked = "", ""
+			if u != "" {
+				if err := security.ValidateMcpURL(u, d.Config.AllowLocalNetwork); err != nil {
+					writeErr(w, bad(400, "validation_error", "MCP server URL: "+err.Error()))
+					return
+				}
+				if enc, err = d.ConfigCipher.Seal(r.Context(), u, security.AAD(p.TenantID, "tenant.mcpEndpointUrl")); err != nil {
+					writeErr(w, bad(500, "internal", "could not protect MCP URL"))
+					return
+				}
+				masked = security.MaskURL(u)
 			}
 		}
-		t, err := d.Store.UpdateTenantSettings(r.Context(), p.TenantID, in.McpEndpointURL, in.AutoTopUpEnabled)
+		t, err = d.Store.UpdateTenantSettings(r.Context(), p.TenantID, enc, masked, in.AutoTopUpEnabled)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"tenant": t})
+		if changed {
+			d.AuditAs(r.Context(), p, domain.AuditMcpURLUpdated, p.TenantID, clientSource(r, "console"))
+		}
+		writeJSON(w, 200, map[string]any{"tenant": tenantView(t, true)})
 	})
-}
 
-// RegisterDevAuth mounts local-only sign-up / 1-click demo login. Never mounted in AWS.
-func RegisterDevAuth(mux *http.ServeMux, d *service.Deps, tokens auth.DevTokens, demoTenantID, demoAPIKey string) {
-	mux.HandleFunc("POST /v1/dev/login", func(w http.ResponseWriter, r *http.Request) {
-		t, err := d.Store.GetTenant(r.Context(), demoTenantID)
+	admin("GET /v1/console/team", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		users, err := d.Store.ListUsers(r.Context(), p.TenantID)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		email := "jurado@demo.pqr-mcp-audit.dev"
-		// demoApiKey is a local-only, non-secret demo key so the Playground works after 1-click login.
-		writeJSON(w, 200, map[string]any{"token": tokens.Issue(t.ID, email), "tenant": t, "user": email, "demoApiKey": demoAPIKey})
-	})
-	mux.HandleFunc("POST /v1/dev/signup", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			CompanyName string `json:"companyName"`
-			NitOrTaxID  string `json:"nitOrTaxId"`
-			Email       string `json:"email"`
+		areas, _ := d.Store.ListAreas(r.Context(), p.TenantID)
+		out := []UserView{}
+		for _, u := range users {
+			out = append(out, userView(u, areas))
 		}
-		if e := decodeJSON(w, r, 4<<10, &in); e != nil {
+		writeJSON(w, 200, map[string]any{"items": out})
+	})
+
+	admin("POST /v1/console/team", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var in service.InviteInput
+		if e := decodeJSON(w, r, 8<<10, &in); e != nil {
 			writeErr(w, e)
 			return
 		}
-		if !security.ValidEmail(in.Email) {
-			writeErr(w, bad(400, "validation_error", "email must be valid"))
+		u, e := d.InviteUser(r.Context(), p, in, clientSource(r, "console"))
+		if e != nil {
+			writeErr(w, e)
 			return
 		}
-		res, err := d.ProvisionTenant(r.Context(), repository.NewID(), in.CompanyName, in.NitOrTaxID, in.Email, "")
+		areas, _ := d.Store.ListAreas(r.Context(), p.TenantID)
+		writeJSON(w, 201, map[string]any{"user": userView(u, areas)})
+	})
+
+	admin("POST /v1/console/team/{id}/deactivate", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		if e := d.DeactivateUser(r.Context(), p, r.PathValue("id"), clientSource(r, "console")); e != nil {
+			writeErr(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"deactivated": true})
+	})
+
+	admin("GET /v1/console/audit", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		l, err := d.Store.ListAudit(r.Context(), p.TenantID, 200)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		writeJSON(w, 201, map[string]any{"token": tokens.Issue(res.Tenant.ID, in.Email), "user": in.Email, "provisioned": res})
+		if l == nil {
+			l = []domain.SecurityAuditLog{}
+		}
+		writeJSON(w, 200, map[string]any{"items": l})
+	})
+
+	// Playground: authenticated by the admin session (no raw API key in the
+	// browser). Runs the exact webhook pipeline and spends a credit.
+	admin("POST /v1/console/playground/simulate", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var req domain.IngestRequest
+		if e := decodeJSON(w, r, security.MaxPayloadBytes, &req); e != nil {
+			writeErr(w, e)
+			return
+		}
+		t, err := d.Store.GetTenant(r.Context(), p.TenantID)
+		if err != nil {
+			storeErr(w, err)
+			return
+		}
+		res, e := d.IngestFor(r.Context(), t, "", req)
+		if e != nil {
+			if e.Status == http.StatusUnprocessableEntity {
+				writeJSON(w, e.Status, map[string]any{"error": e, "result": res})
+				return
+			}
+			writeErr(w, e)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, res)
 	})
 }

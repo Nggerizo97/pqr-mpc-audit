@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	d, err := bootstrap.Build(context.Background(), bootstrap.Options{})
+	d, _, err := bootstrap.Build(context.Background(), bootstrap.Options{})
 	if err != nil {
 		log.Fatal(err)
 	}

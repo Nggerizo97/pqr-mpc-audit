@@ -1,12 +1,14 @@
 import { defineBackend, secret } from "@aws-amplify/backend";
-import { CfnOutput, Duration, Stack } from "aws-cdk-lib";
+import { CfnOutput, Duration, RemovalPolicy, Stack } from "aws-cdk-lib";
 import { CfnGuardrail, CfnGuardrailVersion } from "aws-cdk-lib/aws-bedrock";
+import type { CfnUserPool, CfnUserPoolClient } from "aws-cdk-lib/aws-cognito";
 import { Effect, PolicyStatement } from "aws-cdk-lib/aws-iam";
+import { Key } from "aws-cdk-lib/aws-kms";
 import { FunctionUrlAuthType, HttpMethod, type IFunction, type Function as LambdaFunction } from "aws-cdk-lib/aws-lambda";
+import type { ITable } from "aws-cdk-lib/aws-dynamodb";
 import { auth } from "./auth/resource";
 import { data } from "./data/resource";
 import { storage } from "./storage/resource";
-import { postConfirmation } from "./auth/post-confirmation/resource";
 import { pqrIngestWebhook } from "./functions/pqr-ingest-webhook/resource";
 import { pqrMcpAgentWorker } from "./functions/pqr-mcp-agent-worker/resource";
 import { pqrMcpServerDemo } from "./functions/pqr-mcp-server-demo/resource";
@@ -15,13 +17,13 @@ import { billingWebhookSim } from "./functions/billing-webhook-sim/resource";
 import { consoleApi } from "./functions/console-api/resource";
 
 const backend = defineBackend({
-  auth, data, storage, postConfirmation, consoleApi,
-  pqrIngestWebhook, pqrMcpAgentWorker, pqrMcpServerDemo, pqrCloseNotifier, billingWebhookSim,
+  auth, data, storage,
+  pqrIngestWebhook, pqrMcpAgentWorker, pqrMcpServerDemo, pqrCloseNotifier, billingWebhookSim, consoleApi,
 });
 
 const BEDROCK_MODEL_ID = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0";
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS ?? "http://localhost:3000";
-const SES_FROM_EMAIL = process.env.SES_FROM_EMAIL ?? ""; // empty => emails are logged (sandbox fallback)
+const SES_FROM_EMAIL = process.env.SES_FROM_EMAIL ?? ""; // empty => emails are logged (masked) instead of sent
 
 const fn = (f: { resources: { lambda: IFunction } }) => f.resources.lambda as LambdaFunction;
 const ingest = fn(backend.pqrIngestWebhook);
@@ -29,46 +31,111 @@ const worker = fn(backend.pqrMcpAgentWorker);
 const mcpDemo = fn(backend.pqrMcpServerDemo);
 const closer = fn(backend.pqrCloseNotifier);
 const billing = fn(backend.billingWebhookSim);
-const goFns = [ingest, worker, closer, billing];
+const consoleFn = fn(backend.consoleApi);
+const goFns = [ingest, worker, closer, billing, consoleFn];
+const stack = Stack.of(consoleFn);
 
-// ---- DynamoDB tables (Amplify Data) -> Go Lambdas, least privilege ----------
-const tables = backend.data.resources.tables;
+// ---- Secrets (SSM; resolved at runtime by internal/bootstrap/secrets.go) ------
+// npx ampx sandbox secret set API_KEY_HMAC_PEPPER | BILLING_WEBHOOK_SECRET | MCP_SHARED_TOKEN | SANDBOX_PASSWORD
+for (const f of [backend.pqrIngestWebhook, backend.consoleApi]) f.addEnvironment("API_KEY_HMAC_PEPPER", secret("API_KEY_HMAC_PEPPER"));
+for (const f of [backend.pqrMcpAgentWorker, backend.pqrCloseNotifier, backend.billingWebhookSim]) {
+  f.addEnvironment("API_KEY_HMAC_PEPPER", secret("API_KEY_HMAC_PEPPER")); // required by bootstrap; unused for hashing here
+}
+backend.billingWebhookSim.addEnvironment("BILLING_WEBHOOK_SECRET", secret("BILLING_WEBHOOK_SECRET"));
+backend.consoleApi.addEnvironment("BILLING_WEBHOOK_SECRET", secret("BILLING_WEBHOOK_SECRET"));
+backend.consoleApi.addEnvironment("SANDBOX_PASSWORD", secret("SANDBOX_PASSWORD"));
+backend.pqrMcpServerDemo.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_TOKEN"));
+backend.pqrMcpAgentWorker.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_TOKEN"));
+
+// ---- KMS envelope encryption ------------------------------------------------------
+// Writers get kms:GenerateDataKey only. kms:Decrypt on the PII key is granted to
+// pqr-close-notifier alone; kms:Decrypt on the config key to the worker alone.
+const piiKey = new Key(stack, "PqrPiiKey", { enableKeyRotation: true, description: "PQR remitter/specialist/user PII", removalPolicy: RemovalPolicy.RETAIN });
+const configKey = new Key(stack, "PqrConfigKey", { enableKeyRotation: true, description: "Tenant integration settings (MCP URL)", removalPolicy: RemovalPolicy.RETAIN });
+for (const f of goFns) {
+  f.addEnvironment("PII_KMS_KEY_ID", piiKey.keyArn);
+  f.addEnvironment("CONFIG_KMS_KEY_ID", configKey.keyArn);
+}
+const generate = (k: Key, f: LambdaFunction) =>
+  f.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["kms:GenerateDataKey"], resources: [k.keyArn] }));
+const decrypt = (k: Key, f: LambdaFunction) =>
+  f.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["kms:Decrypt"], resources: [k.keyArn] }));
+generate(piiKey, ingest);      // remitter name/email
+generate(piiKey, consoleFn);   // user + specialist emails
+generate(configKey, consoleFn); // MCP URL
+decrypt(piiKey, closer);       // the ONLY reader of PII
+decrypt(configKey, worker);    // the ONLY reader of the MCP URL
+
+// ---- DynamoDB (least privilege) -----------------------------------------------------
+const t = backend.data.resources.tables;
 const tableEnv: Record<string, string> = {
-  TENANT_TABLE: "Tenant", APIKEY_TABLE: "ApiKey", AREA_TABLE: "DepartmentArea",
-  PQRCASE_TABLE: "PqrCase", MCPTRACE_TABLE: "McpTraceLog", LEDGER_TABLE: "BillingLedger",
+  TENANT_TABLE: "Tenant", APIKEY_TABLE: "ApiKey", AREA_TABLE: "DepartmentArea", PQRCASE_TABLE: "PqrCase",
+  MCPTRACE_TABLE: "McpTraceLog", LEDGER_TABLE: "BillingLedger", USER_TABLE: "UserAccount", AUDIT_TABLE: "SecurityAuditLog",
 };
 for (const f of goFns) {
-  for (const [envName, model] of Object.entries(tableEnv)) f.addEnvironment(envName, tables[model].tableName);
+  for (const [envName, model] of Object.entries(tableEnv)) f.addEnvironment(envName, t[model].tableName);
   f.addEnvironment("USE_LOCAL_MOCKS", "false");
 }
-tables.Tenant.grantReadWriteData(ingest);        // atomic credit decrement
-tables.ApiKey.grantReadWriteData(ingest);        // hash lookup + lastUsedAt
-tables.PqrCase.grantReadWriteData(ingest);
-tables.BillingLedger.grantWriteData(ingest);
-tables.Tenant.grantReadData(worker);
-tables.DepartmentArea.grantReadData(worker);
-tables.PqrCase.grantReadWriteData(worker);
-tables.McpTraceLog.grantWriteData(worker);
-tables.Tenant.grantReadData(closer);
-tables.DepartmentArea.grantReadData(closer);
-tables.PqrCase.grantReadWriteData(closer);
-tables.McpTraceLog.grantReadData(closer);
-tables.Tenant.grantReadWriteData(billing);       // atomic, idempotent top-up
-tables.BillingLedger.grantWriteData(billing);
+const appendOnly = (table: ITable, f: LambdaFunction) =>
+  f.addToRolePolicy(new PolicyStatement({
+    effect: Effect.ALLOW, actions: ["dynamodb:PutItem", "dynamodb:Query"], resources: [table.tableArn, `${table.tableArn}/index/*`],
+  }));
 
-// ---- Storage ----------------------------------------------------------------
+t.Tenant.grantReadWriteData(ingest);
+t.ApiKey.grantReadWriteData(ingest);
+t.PqrCase.grantReadWriteData(ingest);
+t.BillingLedger.grantWriteData(ingest);
+
+t.Tenant.grantReadData(worker);
+t.DepartmentArea.grantReadData(worker);
+t.PqrCase.grantReadWriteData(worker);
+t.McpTraceLog.grantWriteData(worker);
+
+t.Tenant.grantReadData(closer);
+t.DepartmentArea.grantReadData(closer);
+t.PqrCase.grantReadWriteData(closer);
+t.McpTraceLog.grantReadData(closer);
+
+t.Tenant.grantReadWriteData(billing);
+t.BillingLedger.grantWriteData(billing);
+appendOnly(t.SecurityAuditLog, billing);
+
+for (const m of ["Tenant", "ApiKey", "DepartmentArea", "PqrCase", "UserAccount", "BillingLedger"]) t[m].grantReadWriteData(consoleFn);
+t.McpTraceLog.grantReadData(consoleFn);
+appendOnly(t.SecurityAuditLog, consoleFn); // no Update/Delete: the audit log is immutable
+
+// ---- Storage --------------------------------------------------------------------------
 const bucket = backend.storage.resources.bucket;
-for (const f of [ingest, closer]) {
+for (const f of [ingest, closer, consoleFn]) {
   f.addEnvironment("STORAGE_BUCKET_NAME", bucket.bucketName);
   bucket.grantPut(f, "tenants/*");
 }
 
-// ---- Async dispatch ingest -> worker -----------------------------------------
+// ---- Async dispatch ----------------------------------------------------------------------
 worker.grantInvoke(ingest);
+worker.grantInvoke(consoleFn); // Test Console submissions
 ingest.addEnvironment("WORKER_FUNCTION_NAME", worker.functionName);
-ingest.addEnvironment("ALLOWED_ORIGINS", ALLOWED_ORIGINS);
+consoleFn.addEnvironment("WORKER_FUNCTION_NAME", worker.functionName);
+closer.grantInvoke(consoleFn);
+consoleFn.addEnvironment("CLOSE_NOTIFIER_FUNCTION_NAME", closer.functionName);
 
-// ---- Bedrock + Guardrails (Prompt Attack = HIGH) -----------------------------
+// ---- Cognito: admin-created users only + sandbox password auth ---------------------------
+const userPool = backend.auth.resources.userPool;
+const cfnPool = backend.auth.resources.cfnResources.cfnUserPool as CfnUserPool;
+cfnPool.adminCreateUserConfig = { allowAdminCreateUserOnly: true };
+const cfnClient = backend.auth.resources.cfnResources.cfnUserPoolClient as CfnUserPoolClient;
+cfnClient.explicitAuthFlows = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_ADMIN_USER_PASSWORD_AUTH"];
+consoleFn.addEnvironment("USER_POOL_ID", userPool.userPoolId);
+consoleFn.addEnvironment("USER_POOL_CLIENT_ID", backend.auth.resources.userPoolClient.userPoolClientId);
+consoleFn.addEnvironment("SANDBOX_ENABLED", process.env.SANDBOX_ENABLED ?? "true");
+consoleFn.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW,
+  actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminDeleteUser",
+    "cognito-idp:AdminDisableUser", "cognito-idp:AdminInitiateAuth"],
+  resources: [userPool.userPoolArn],
+}));
+
+// ---- Bedrock + Guardrails (Prompt Attack = HIGH) ---------------------------------------------
 const aiStack = Stack.of(worker);
 const guardrail = new CfnGuardrail(aiStack, "PqrPromptGuardrail", {
   name: `pqr-prompt-guardrail-${aiStack.stackName}`.slice(0, 50),
@@ -98,37 +165,38 @@ worker.addToRolePolicy(new PolicyStatement({
 }));
 worker.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn] }));
 
-// ---- MCP reference server (Function URL) --------------------------------------
+// ---- MCP reference server --------------------------------------------------------------------
 const mcpUrl = mcpDemo.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
 mcpDemo.addEnvironment("MCP_DEMO_LATENCY", "40ms");
-backend.pqrMcpServerDemo.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_TOKEN"));
-backend.pqrMcpAgentWorker.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_TOKEN"));
 worker.addEnvironment("MCP_DEMO_URL", mcpUrl.url);
 
-// ---- Public webhook endpoints (Function URLs) ---------------------------------
-const ingestUrl = ingest.addFunctionUrl({
-  authType: FunctionUrlAuthType.NONE, // authenticated by X-API-Key (SHA-256 lookup) in Go
-  cors: {
-    allowedOrigins: ALLOWED_ORIGINS.split(","),
-    allowedMethods: [HttpMethod.POST],
-    allowedHeaders: ["content-type", "x-api-key"],
-    maxAge: Duration.minutes(10),
-  },
+// ---- Public endpoints (Function URLs) --------------------------------------------------------
+const cors = (methods: HttpMethod[], headers: string[]) => ({
+  allowedOrigins: ALLOWED_ORIGINS.split(","), allowedMethods: methods, allowedHeaders: headers, maxAge: Duration.minutes(10),
 });
+const ingestUrl = ingest.addFunctionUrl({ authType: FunctionUrlAuthType.NONE, cors: cors([HttpMethod.POST], ["content-type", "x-api-key"]) });
+ingest.addEnvironment("ALLOWED_ORIGINS", ALLOWED_ORIGINS);
+const consoleUrl = consoleFn.addFunctionUrl({
+  authType: FunctionUrlAuthType.NONE, // Cognito ID tokens verified in Go (JWKS, iss, aud, token_use, exp)
+  cors: cors([HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE], ["content-type", "authorization"]),
+});
+consoleFn.addEnvironment("ALLOWED_ORIGINS", ALLOWED_ORIGINS);
 const billingUrl = billing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE }); // HMAC-signed gateway events
-backend.billingWebhookSim.addEnvironment("BILLING_WEBHOOK_SECRET", secret("BILLING_WEBHOOK_SECRET"));
 
-// ---- SES ------------------------------------------------------------------------
+// ---- SES -----------------------------------------------------------------------------------------
 closer.addEnvironment("SES_FROM_EMAIL", SES_FROM_EMAIL);
 closer.addEnvironment("MAIL_MODE", SES_FROM_EMAIL ? "ses" : "outbox");
 closer.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["ses:SendEmail", "ses:SendRawEmail"], resources: ["*"] }));
 
 // Concurrency caps (denial-of-wallet guard on top of the credit system).
-for (const [f, n] of [[ingest, 20], [worker, 10]] as const) {
+for (const [f, n] of [[ingest, 20], [worker, 10], [consoleFn, 20]] as const) {
   (f.node.defaultChild as { reservedConcurrentExecutions?: number }).reservedConcurrentExecutions = n;
 }
 
 backend.addOutput({
-  custom: { ingestUrl: ingestUrl.url, mcpDemoUrl: mcpUrl.url, billingWebhookUrl: billingUrl.url, bedrockModelId: BEDROCK_MODEL_ID },
+  custom: {
+    consoleApiUrl: consoleUrl.url, ingestUrl: ingestUrl.url, mcpDemoUrl: mcpUrl.url, billingWebhookUrl: billingUrl.url,
+    bedrockModelId: BEDROCK_MODEL_ID,
+  },
 });
 new CfnOutput(aiStack, "PqrGuardrailId", { value: guardrail.attrGuardrailId });

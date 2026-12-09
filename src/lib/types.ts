@@ -1,26 +1,43 @@
-// Mirrors backend-go/internal/domain/models.go and amplify/data/resource.ts.
+// Mirrors the masked view models of backend-go/internal/httpapi/views.go.
+// The console API never returns raw emails, names, API keys or ciphertext.
 export type CaseStatus = "RECEIVED" | "ANALYZING" | "READY_FOR_REVIEW" | "CLOSED" | "REJECTED_SECURITY";
 export type LegalType = "PETICION" | "QUEJA" | "RECLAMO" | "RECURSO";
+export type Role = "ADMIN" | "SPECIALIST";
+export type AreaKind = "BILLING" | "MAINTENANCE" | "LEGAL" | "GENERAL";
 
 export interface Tenant {
   id: string;
   companyName: string;
-  nitOrTaxId: string;
-  plan: "TRIAL" | "PAYG";
-  creditsBalance: number;
-  totalProcessed: number;
-  mcpEndpointUrl: string;
+  // Admin-only fields (absent for specialists):
+  nitOrTaxId?: string;
+  plan?: "TRIAL" | "PAYG";
+  creditsBalance?: number;
+  totalProcessed?: number;
+  mcpEndpointMasked?: string;
+  mcpConfigured: boolean;
   autoTopUpEnabled: boolean;
+  createdAt?: string;
+}
+
+export interface UserView {
+  id: string;
+  shortId: string;
+  role: Role;
+  areaId?: string;
+  areaName?: string;
+  emailMasked: string;
+  fullNameMasked: string;
+  isActive: boolean;
   createdAt: string;
+  lastLoginAt?: string;
 }
 
 export interface DepartmentArea {
   id: string;
-  tenantId: string;
   name: string;
-  kind: "BILLING" | "MAINTENANCE" | "LEGAL" | "GENERAL";
+  kind: AreaKind;
   specialistName: string;
-  specialistEmail: string;
+  specialistEmailMasked: string;
   slaBusinessDays: number;
 }
 
@@ -32,27 +49,27 @@ export interface AreaWeight {
 
 export interface PqrCase {
   id: string;
-  tenantId: string;
   radicadoNumber: string;
   status: CaseStatus;
   legalType?: LegalType;
-  remitterName: string;
-  remitterEmail: string;
+  remitterNameMasked: string;
+  remitterEmailMasked: string;
   customerRef?: string;
   subject: string;
   rawBody: string;
-  attachmentKeys: string[];
+  attachmentKeys: string[] | null;
   primaryAreaId?: string;
-  areaRouting: AreaWeight[] | null;
+  areaRouting: AreaWeight[];
   slaDeadline?: string;
   slaBusinessDays?: number;
   businessDaysRemaining: number;
   aiSummary?: string;
   draftResponse?: string;
   finalResponse?: string;
-  securityFlags: string[];
-  closedBy?: string;
+  securityFlags: string[] | null;
+  closedByLabel?: string;
   auditReportKey?: string;
+  notificationStatus?: string;
   createdAt: string;
   closedAt?: string;
 }
@@ -97,11 +114,36 @@ export interface CreditPack {
 }
 
 export interface SentEmail {
-  to: string[];
-  subject: string;
-  text: string;
   kind: "REMITTER_RESPONSE" | "SPECIALIST_AUDIT";
+  toMasked: string[];
+  subject: string;
   messageId: string;
   sentAt: string;
   transport: string;
+}
+
+export interface Notification {
+  status: "SENT" | "PARTIAL" | "FAILED" | "QUEUED";
+  emails: SentEmail[] | null;
+  errors: string[] | null;
+}
+
+export type AuditAction =
+  | "USER_LOGIN" | "WORKSPACE_CREATED" | "USER_INVITED" | "USER_DEACTIVATED" | "API_KEY_MINTED"
+  | "API_KEY_REVOKED" | "MCP_URL_UPDATED" | "AREA_CHANGED" | "PQR_APPROVED" | "CREDITS_TOPPED_UP";
+
+export interface AuditEntry {
+  id: string;
+  actorUserId: string;
+  actorMaskedEmail: string;
+  action: AuditAction;
+  targetResourceId: string;
+  ipOrSource: string;
+  timestamp: string;
+}
+
+export interface Me {
+  tenant: Tenant;
+  user: UserView;
+  areas?: DepartmentArea[];
 }

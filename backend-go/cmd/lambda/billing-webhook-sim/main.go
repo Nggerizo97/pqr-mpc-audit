@@ -1,11 +1,9 @@
-// Lambda billing-webhook-sim: signed payment webhook (Function URL) and the
-// authenticated AppSync mutation simulateTopUp(pack).
+// Lambda billing-webhook-sim: HMAC-signed payment gateway webhook (Function URL).
+// The authenticated checkout simulator lives in console-api.
 package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"log"
 	"net/http"
 
@@ -17,24 +15,11 @@ import (
 )
 
 func main() {
-	d, err := bootstrap.Build(context.Background(), bootstrap.Options{})
+	d, _, err := bootstrap.Build(context.Background(), bootstrap.Options{})
 	if err != nil {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	httpapi.RegisterBilling(mux, d, nil) // checkout over HTTP requires a session; in AWS use the AppSync mutation
-	lambda.Start(lambdaadapter.Mixed(lambdaadapter.Handle(mux), func(ctx context.Context, ev lambdaadapter.AppSyncEvent) (any, error) {
-		var args struct {
-			Pack string `json:"pack"`
-		}
-		if err := json.Unmarshal(ev.Arguments, &args); err != nil {
-			return nil, err
-		}
-		res, aerr := d.SimulateCheckout(ctx, ev.Identity.Sub, args.Pack)
-		if aerr != nil {
-			return nil, errors.New(aerr.Error())
-		}
-		b, _ := json.Marshal(res)
-		return string(b), nil
-	}))
+	httpapi.RegisterBilling(mux, d, nil)
+	lambda.Start(lambdaadapter.Handle(mux))
 }

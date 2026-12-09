@@ -22,22 +22,25 @@ flowchart LR
     W -- "Converse + Guardrail\nPrompt Attack = HIGH" --> B[Amazon Bedrock]
     W -- "JSON-RPC 2.0\ngoroutines + errgroup" --> M[MCP server<br/>pqr-mcp-server-demo or client's own]
     W --> D
-    UI[Next.js dashboard<br/>Amplify Hosting] -- "Cognito JWT" --> A[AppSync GraphQL]
-    A --> D
-    A -- "approveAndClosePqr" --> C[pqr-close-notifier<br/>Go]
+    UI[Next.js dashboard<br/>Amplify Hosting] -- "Cognito ID token" --> CA[console-api<br/>Go · RBAC · masked views]
+    UI -- "SRP sign-in" --> Cog[Cognito]
+    CA -- "AdminCreateUser" --> Cog
+    CA --> D
+    CA -- "async: approved case" --> C[pqr-close-notifier<br/>Go · only PII decryptor]
+    C -- "kms:Decrypt" --> K[KMS PII key]
     C --> SES[Amazon SES<br/>remitter + specialists]
     C --> S3
     G[Wompi / Stripe] -- "HMAC-signed webhook" --> P[billing-webhook-sim<br/>Go]
     P --> D
-    Cog[Cognito] -- PostConfirmation --> PC[post-confirmation<br/>5 trial credits, areas, test key]
   end
 ```
 
 | Layer | Technology |
 |---|---|
 | Frontend | Next.js 16 (App Router, TypeScript, Tailwind CSS 4) → AWS Amplify Hosting |
-| Auth / multi-tenancy | Amplify Auth (Cognito) + `PostConfirmation` trigger; `tenantId` = Cognito `sub` |
-| Data | Amplify Data (AppSync + DynamoDB), owner-scoped, read-only for balances/cases/ledger |
+| Auth / multi-tenancy | Amplify Auth (Cognito, admin-created users only) + `UserAccount` (tenant, role, department) |
+| Access control | `ADMIN` (keys, integration, billing, team, audit) and `SPECIALIST` (only PQRs routed to their department) |
+| Data | Amplify Data (DynamoDB tables); browser access only through the Go console API |
 | Files | Amplify Storage (S3), written only by Lambdas under `tenants/{tenantId}/` |
 | Workers + MCP | Go 1.22, `provided.al2023` / `arm64` static binaries, concurrent MCP calls |
 | AI | Amazon Bedrock Converse (`amazon.nova-lite-v1:0` by default) + Bedrock Guardrails |
@@ -51,7 +54,7 @@ amplify/                  Amplify Gen 2 backend (auth, data, storage, functions,
   functions/*/resource.ts   one per Lambda; the Go sources live in backend-go/cmd/lambda/<name>
 backend-go/
   cmd/local-server/       every Lambda on http://localhost:8080 for offline E2E
-  cmd/lambda/<name>/      the 5 Lambda entrypoints
+  cmd/lambda/<name>/      the 6 Lambda entrypoints (incl. console-api)
   internal/domain         shared models (mirror the Amplify schema)
   internal/security       size limits, MIME allowlist + magic bytes, PDF active-content scanner,
                           XML isolation, prompt-injection pre-filter, SSRF-safe HTTP client
@@ -91,11 +94,14 @@ Terminal 2 — Next.js:
 npm run dev
 ```
 
-Open http://localhost:3000 and click **⚡ 1-Click Judge Demo Login** (seeded tenant with 5 trial credits), or create a workspace.
-Then use **Webhook Playground** to fire realistic PQRs (including a malicious PDF, a prompt-injection attack and an executable disguised as a PNG),
-watch the MCP timeline in **PQR Inbox**, approve a case, run out of credits (HTTP 402) and top up in **Billing**.
+Open http://localhost:3000 and either **Create company workspace** (company, NIT, your name, email, password: you become the `ADMIN`),
+or click **Launch Interactive Sandbox** (seeded admin) / *explore the sandbox as a department specialist* (seeded maintenance `SPECIALIST`).
+As admin: send realistic PQRs from the **Test Console** (including a malicious PDF, a prompt-injection attack and an executable disguised as a PNG),
+create API keys and teammates in **Settings**, approve a case in **PQR Inbox**, run out of credits (HTTP 402) and buy more in **Billing**.
+As a specialist you only see the PQRs routed to your department.
 
-Local state lives in `local-data/` (`db.json`, `outbox.jsonl` with every email, `blobs/` with attachments and audit reports). Delete the folder to reset.
+Local state lives in `local-data/` (`db.json` with PII encrypted, `outbox.jsonl` with masked recipients, `blobs/`, and generated
+secrets in `.secrets/`). Delete the folder to reset.
 
 ## Tests
 
@@ -104,12 +110,14 @@ npm run test:go      # unit + HTTP flow tests, with -race
 ```
 
 ```bash
-npm run test:e2e     # builds and starts the Go server on :8089 and runs 36 curl assertions
+npm run test:e2e     # builds and starts the Go server on :8089 and runs 64 curl assertions
 ```
 
-What is covered: malicious-PDF rejection (incl. `#xx`-obfuscated names), magic-byte mismatches, prompt-injection blocking,
-no double-spend under 200 concurrent ingests, idempotent top-ups, the Colombian holiday calendar (2025/2026 verified),
-business-day deadlines, MCP tenant binding, MCP concurrency, cross-tenant isolation, 401/402/409/413/422 paths.
+What is covered: sign-up with duplicate-NIT/email rejection, Argon2id login and rate limiting, RBAC (specialists blocked from
+admin routes and from other departments' cases), PII encrypted at rest (no raw email/name in `db.json` or the outbox), masked API
+responses, raw API keys shown once, the immutable audit log, Cognito ID-token verification, KMS envelope encryption (with a fake KMS),
+malicious-PDF rejection (incl. `#xx`-obfuscated names), magic-byte mismatches, prompt-injection blocking, no double-spend under 200
+concurrent ingests, idempotent top-ups, the Colombian holiday calendar, business-day deadlines, MCP tenant binding and concurrency.
 
 ## Webhook API
 
@@ -141,8 +149,12 @@ body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUs
 
 ## Security model
 
-- **No AWS credentials in the browser.** The dashboard uses Cognito JWTs via AppSync (local mode: HMAC dev session tokens). No `NEXT_PUBLIC_*` secrets.
-- **Webhook auth:** API keys are stored only as SHA-256 hashes; the raw key is shown once.
+- **No AWS credentials in the browser.** The console API verifies Cognito ID tokens (signature, issuer, audience, `token_use`, expiry) and then loads the `UserAccount`, so role, tenant and department come from the server and deactivation is immediate. Locally, an Argon2id password check issues HMAC-signed session tokens. Sessions live in tab-scoped storage. No `NEXT_PUBLIC_*` secrets.
+- **RBAC:** `ADMIN` manages API keys, the integration URL, billing, the team and the audit log. `SPECIALIST` is bound to one department and can only list, open, edit and approve PQRs routed to it (other cases return 404).
+- **Sign-up:** one workspace per NIT. A second sign-up with the same NIT or email is rejected (409) inside one DynamoDB transaction, never merged.
+- **Immutable audit log:** `USER_LOGIN`, `WORKSPACE_CREATED`, `USER_INVITED`, `USER_DEACTIVATED`, `API_KEY_MINTED`, `API_KEY_REVOKED`, `MCP_URL_UPDATED`, `AREA_CHANGED`, `PQR_APPROVED` and `CREDITS_TOPPED_UP`, each with a masked actor and source IP. The Lambda roles can only `PutItem`/`Query` that table.
+- **API keys:** stored as HMAC-SHA3-512 digests with a server-side pepper (`API_KEY_HMAC_PEPPER`); the raw key appears once in a modal and never in the DOM afterwards. The Test Console uses the admin session, not a key.
+- **PII at rest (Habeas Data):** remitter names and emails, specialist emails, user emails and names, and the tenant MCP URL are AES-256-GCM encrypted, bound to tenant + field. In AWS every value gets its own KMS data key: writers only hold `kms:GenerateDataKey`, `kms:Decrypt` on the PII key is granted to `pqr-close-notifier` alone (and on the config key to the worker alone). Drafts carry a `[[REMITENTE]]` placeholder that is filled in only at send time. All read endpoints return masked values (`j***o@e******.co`), and audit subjects name the approver as `Especialista (ID: usr_8f2a)`.
 - **Attachments:** 5 MB body cap, max 5 files, MIME allowlist (`pdf`, `png`, `jpeg`) enforced by magic bytes; PDFs with `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/EmbeddedFiles`, `/Launch`, `/RichMedia`, `/XFA` are rejected before any LLM call and their bytes are never stored.
 - **Prompt injection:** untrusted text is escaped and wrapped in `<untrusted_pqr_content>`, sent to Bedrock only inside `guardContent` blocks, with a Guardrail whose Prompt Attack filter is `HIGH`. A local regex pre-filter emulates the guardrail offline. Model output is validated (enum legal type, only real tenant areas, weights rescaled to 100).
 - **MCP tenant binding:** `tenantId` comes from the API-key record and is injected server-side (overwriting anything in the arguments) and sent as `X-Tenant-Id`; `customerId` comes from the authenticated webhook payload, never from the model. Tools are read-only; tenant MCP URLs must be HTTPS and private / link-local / metadata IPs are blocked at dial time (SSRF).
@@ -155,6 +167,10 @@ body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUs
 The backend definition synthesizes cleanly offline, but it has **not been deployed yet**. Steps once AWS credentials are configured:
 
 ```bash
+npx ampx sandbox secret set API_KEY_HMAC_PEPPER
+```
+
+```bash
 npx ampx sandbox secret set BILLING_WEBHOOK_SECRET
 ```
 
@@ -163,10 +179,15 @@ npx ampx sandbox secret set MCP_SHARED_TOKEN
 ```
 
 ```bash
+npx ampx sandbox secret set SANDBOX_PASSWORD
+```
+
+```bash
 npx ampx sandbox
 ```
 
-Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain).
+Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `SANDBOX_ENABLED`.
+Point the frontend at the `consoleApiUrl` output with `NEXT_PUBLIC_API_BASE_URL`, and set `NEXT_PUBLIC_AUTH_MODE=cognito` plus the user pool and client ids.
 Enable model access for the chosen Bedrock model in `us-east-1` first.
 
 ## Legal basis for SLAs

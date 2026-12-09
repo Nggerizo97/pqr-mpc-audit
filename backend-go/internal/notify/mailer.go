@@ -14,22 +14,39 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
+
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 )
 
-// Email is one outbound message.
+// Email is one outbound message. To holds decrypted addresses and lives only
+// in memory for the duration of the send.
 type Email struct {
-	To      []string `json:"to"`
-	Subject string   `json:"subject"`
-	Text    string   `json:"text"`
-	Kind    string   `json:"kind"` // REMITTER_RESPONSE | SPECIALIST_AUDIT
+	To      []string
+	Subject string
+	Text    string
+	Kind    string // REMITTER_RESPONSE | SPECIALIST_AUDIT
 }
 
-// Sent records a delivery attempt.
+// Sent is the delivery receipt. It never contains raw addresses.
 type Sent struct {
-	Email
+	Kind      string    `json:"kind"`
+	ToMasked  []string  `json:"toMasked"`
+	Subject   string    `json:"subject"`
 	MessageID string    `json:"messageId"`
 	SentAt    time.Time `json:"sentAt"`
 	Transport string    `json:"transport"`
+}
+
+func maskAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, e := range in {
+		out[i] = security.MaskEmail(e)
+	}
+	return out
+}
+
+func receipt(e Email, id, transport string) Sent {
+	return Sent{Kind: e.Kind, ToMasked: maskAll(e.To), Subject: e.Subject, MessageID: id, SentAt: time.Now().UTC(), Transport: transport}
 }
 
 // Mailer delivers emails.
@@ -37,8 +54,8 @@ type Mailer interface {
 	Send(ctx context.Context, e Email) (Sent, error)
 }
 
-// OutboxMailer logs emails to the console and appends them to a JSONL outbox
-// file. Used locally and in sandboxes without SES production access.
+// OutboxMailer logs emails and appends them to a JSONL outbox file (local
+// mode, or AWS without a verified SES sender). Recipients are written masked.
 type OutboxMailer struct {
 	Path string
 	mu   sync.Mutex
@@ -49,8 +66,8 @@ func (m *OutboxMailer) Send(_ context.Context, e Email) (Sent, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.n++
-	s := Sent{Email: e, MessageID: fmt.Sprintf("local-%d-%d", time.Now().UnixNano(), m.n), SentAt: time.Now().UTC(), Transport: "outbox"}
-	log.Printf("[mail:%s] to=%v subject=%q", e.Kind, e.To, e.Subject)
+	s := receipt(e, fmt.Sprintf("local-%d-%d", time.Now().UnixNano(), m.n), "outbox")
+	log.Printf("[mail:%s] to=%v subject=%q", e.Kind, s.ToMasked, e.Subject)
 	if m.Path == "" {
 		return s, nil
 	}
@@ -62,7 +79,10 @@ func (m *OutboxMailer) Send(_ context.Context, e Email) (Sent, error) {
 		return s, err
 	}
 	defer f.Close()
-	b, _ := json.Marshal(s)
+	b, _ := json.Marshal(struct {
+		Sent
+		Text string `json:"text"`
+	}{s, e.Text})
 	_, err = f.Write(append(b, '\n'))
 	return s, err
 }
@@ -85,5 +105,5 @@ func (m *SESMailer) Send(ctx context.Context, e Email) (Sent, error) {
 	if err != nil {
 		return Sent{}, err
 	}
-	return Sent{Email: e, MessageID: aws.ToString(out.MessageId), SentAt: time.Now().UTC(), Transport: "ses"}, nil
+	return receipt(e, aws.ToString(out.MessageId), "ses"), nil
 }

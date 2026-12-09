@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AppShell, Card, Modal, useTenant } from "@/components/AppShell";
+import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
 import { LegalBadge, RoutingPills, SecurityStatusBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { McpTimeline } from "@/components/McpTimeline";
-import { api, ApiError } from "@/lib/api";
-import type { CaseStatus, McpTraceLog, PqrCase, SentEmail } from "@/lib/types";
+import { api, errorText } from "@/lib/api";
+import type { CaseStatus, McpTraceLog, Notification, PqrCase } from "@/lib/types";
 import { cx, fmtDateTime } from "@/lib/format";
 
 const filters: { k: "ALL" | CaseStatus; l: string }[] = [
@@ -26,6 +26,7 @@ export default function DashboardPage() {
 }
 
 function Inbox() {
+  const { isAdmin, me } = useMe();
   const [cases, setCases] = useState<PqrCase[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -65,7 +66,8 @@ function Inbox() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <Card title="PQR queue" actions={<Link href="/playground" className="text-xs font-medium text-indigo-600 hover:underline">+ Send test PQR</Link>} className="lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)] lg:overflow-hidden">
+        <Card title={isAdmin ? "PQR queue" : `My department${me?.user.areaName ? ` · ${me.user.areaName}` : ""}`}
+          actions={isAdmin ? <Link href="/playground" className="text-xs font-medium text-indigo-600 hover:underline">+ Send test PQR</Link> : undefined} className="lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)] lg:overflow-hidden">
           <div className="-mx-4 -mt-4 mb-3 flex gap-1 overflow-x-auto border-b border-slate-100 px-3 py-2">
             {filters.map((f) => (
               <button key={f.k} onClick={() => setFilter(f.k)}
@@ -78,7 +80,9 @@ function Inbox() {
             {!loaded && <li className="p-4 text-sm text-slate-500">Loading…</li>}
             {loaded && visible.length === 0 && (
               <li className="p-6 text-center text-sm text-slate-500">
-                No PQRs yet. Fire one from the <Link className="text-indigo-600 underline" href="/playground">Webhook Playground</Link>.
+                {isAdmin
+                  ? <>No PQRs yet. Send one from the <Link className="text-indigo-600 underline" href="/playground">Test Console</Link>.</>
+                  : "No PQRs are currently routed to your department."}
               </li>
             )}
             {visible.map((c) => (
@@ -121,7 +125,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "in
 }
 
 function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
-  const { areas, refreshTenant } = useTenant();
+  const { areas, isAdmin, refreshMe } = useMe();
   const [c, setC] = useState<PqrCase | null>(null);
   const [traces, setTraces] = useState<McpTraceLog[]>([]);
   const [draft, setDraft] = useState("");
@@ -129,7 +133,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [sent, setSent] = useState<SentEmail[] | null>(null);
+  const [notification, setNotification] = useState<Notification | null>(null);
 
   const load = useCallback(
     () =>
@@ -153,7 +157,9 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
 
   if (!c) return <Card><p className="text-sm text-slate-500">Loading case…</p></Card>;
 
-  const specialists = (c.areaRouting ?? []).map((r) => areas.find((a) => a.id === r.areaId)).filter(Boolean);
+  const routed = (c.areaRouting ?? []).map((r) => ({ r, area: areas.find((a) => a.id === r.areaId) }));
+  const flags = c.securityFlags ?? [];
+  const attachments = c.attachmentKeys ?? [];
   const editable = c.status === "READY_FOR_REVIEW";
 
   async function saveDraft() {
@@ -163,7 +169,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       setDirty(false);
       setMsg({ ok: true, t: "Draft saved." });
     } catch (e) {
-      setMsg({ ok: false, t: e instanceof ApiError ? e.message : String(e) });
+      setMsg({ ok: false, t: errorText(e) });
     } finally {
       setBusy(null);
     }
@@ -174,14 +180,19 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
     try {
       const r = await api.approve(id, draft);
       setC(r.case);
-      setSent(r.emails);
+      setNotification(r.notification);
       setDirty(false);
       setConfirm(false);
-      setMsg({ ok: r.errors.length === 0, t: r.errors.length ? `Closed with warnings: ${r.errors.join("; ")}` : `Closed. ${r.emails.length} emails dispatched.` });
+      const n = r.notification;
+      const errs = n.errors ?? [];
+      setMsg({
+        ok: n.status === "SENT" || n.status === "QUEUED",
+        t: n.status === "QUEUED" ? "Approved. The response emails are being sent." : errs.length ? `Closed with delivery warnings: ${errs.join("; ")}` : `Closed. ${(n.emails ?? []).length} emails sent.`,
+      });
       onChanged();
-      refreshTenant();
+      if (isAdmin) refreshMe();
     } catch (e) {
-      setMsg({ ok: false, t: e instanceof ApiError ? e.message : String(e) });
+      setMsg({ ok: false, t: errorText(e) });
       setConfirm(false);
     } finally {
       setBusy(null);
@@ -200,7 +211,8 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
             </div>
             <h1 className="mt-1 text-lg font-semibold text-slate-900">{c.subject}</h1>
             <p className="text-sm text-slate-500">
-              {c.remitterName} &lt;{c.remitterEmail}&gt; {c.customerRef && <>· customer <span className="font-mono">{c.customerRef}</span></>} · received {fmtDateTime(c.createdAt)}
+              <span title="Personal data is encrypted and masked">🔒 {c.remitterNameMasked} &lt;{c.remitterEmailMasked}&gt;</span>{" "}
+              {c.customerRef && <>· customer <span className="font-mono">{c.customerRef}</span></>} · received {fmtDateTime(c.createdAt)}
             </p>
           </div>
           {c.status !== "REJECTED_SECURITY" && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED"} />}
@@ -212,7 +224,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
           </div>
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Security</p>
-            <SecurityStatusBadge flags={c.securityFlags} />
+            <SecurityStatusBadge flags={flags} />
           </div>
         </div>
         {c.aiSummary && (
@@ -221,9 +233,9 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
           </div>
         )}
         <details className="mt-3">
-          <summary className="cursor-pointer text-xs font-medium text-slate-500">Original message (untrusted content){c.attachmentKeys.length ? ` · ${c.attachmentKeys.length} attachment(s)` : ""}</summary>
+          <summary className="cursor-pointer text-xs font-medium text-slate-500">Original message{attachments.length ? ` · ${attachments.length} attachment(s)` : ""}</summary>
           <p className="mt-2 whitespace-pre-wrap rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-700">{c.rawBody}</p>
-          {c.attachmentKeys.map((k) => <p key={k} className="mt-1 font-mono text-[11px] text-slate-500">📎 {k}</p>)}
+          {attachments.map((k) => <p key={k} className="mt-1 font-mono text-[11px] text-slate-500">📎 {k}</p>)}
         </details>
       </Card>
 
@@ -237,9 +249,14 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
 
       {c.status !== "REJECTED_SECURITY" && (
         <Card title={c.status === "CLOSED" ? "Final response sent" : "Draft response (editable)"}
-          actions={c.closedAt && <span className="text-xs text-slate-500">Closed {fmtDateTime(c.closedAt)} by {c.closedBy}</span>}>
+          actions={c.closedAt && <span className="text-xs text-slate-500">Closed {fmtDateTime(c.closedAt)} by {c.closedByLabel}</span>}>
           <textarea value={draft} readOnly={!editable} onChange={(e) => { setDraft(e.target.value); setDirty(true); }}
             className={cx("h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[13px] leading-relaxed outline-none focus:border-indigo-500", !editable && "bg-slate-50")} />
+          {editable && (
+            <p className="mt-2 text-xs text-slate-500">
+              <code className="rounded bg-slate-100 px-1">[[REMITENTE]]</code> is replaced with the customer&apos;s name only when the email is sent. Names and emails stay encrypted until then.
+            </p>
+          )}
           {editable && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button onClick={saveDraft} disabled={!!busy || !dirty} className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50">
@@ -249,7 +266,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
                 className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
                 ✓ Approve & Send Dual Email
               </button>
-              <span className="text-xs text-slate-500">Only a signed-in specialist can send email or close a case — never the AI.</span>
+              <span className="text-xs text-slate-500">Only a person can approve and send — never the AI.</span>
             </div>
           )}
           {msg && <p className={cx("mt-3 rounded-md px-3 py-2 text-sm", msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-700")}>{msg.t}</p>}
@@ -257,14 +274,14 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         </Card>
       )}
 
-      {sent && (
+      {notification && (notification.emails ?? []).length > 0 && (
         <Card title="Dispatched emails">
           <ul className="space-y-2 text-sm">
-            {sent.map((e) => (
+            {(notification.emails ?? []).map((e) => (
               <li key={e.messageId} className="rounded-lg border border-slate-200 p-3">
-                <p className="text-xs font-semibold text-slate-500">{e.kind === "REMITTER_RESPONSE" ? "To remitter (official response)" : "To area specialists (audit trail)"} · via {e.transport}</p>
+                <p className="text-xs font-semibold text-slate-500">{e.kind === "REMITTER_RESPONSE" ? "To the customer (official response)" : "To the departments involved (audit trail)"}</p>
                 <p className="mt-1 font-medium">{e.subject}</p>
-                <p className="text-xs text-slate-500">→ {e.to.join(", ")}</p>
+                <p className="text-xs text-slate-500">→ {e.toMasked.join(", ")}</p>
               </li>
             ))}
           </ul>
@@ -272,10 +289,10 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       )}
 
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Approve & close this PQR?">
-        <p className="text-sm text-slate-600">This sends two emails and closes <b>{c.radicadoNumber}</b>. It cannot be undone.</p>
+        <p className="text-sm text-slate-600">This closes <b>{c.radicadoNumber}</b> and sends the official response. It cannot be undone.</p>
         <ul className="mt-3 space-y-1 text-sm">
-          <li>📨 Remitter: <b>{c.remitterEmail}</b></li>
-          {specialists.map((a) => a && <li key={a.id}>🗂 {a.name}: <b>{a.specialistEmail}</b></li>)}
+          <li>📨 Customer: <b>{c.remitterEmailMasked}</b></li>
+          {routed.map(({ r, area }) => <li key={r.areaId}>🗂 {r.area}{area ? <>: <b>{area.specialistEmailMasked}</b></> : " (department contact)"}</li>)}
         </ul>
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={() => setConfirm(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Cancel</button>

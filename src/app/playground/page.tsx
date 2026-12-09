@@ -3,13 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { AppShell, Card } from "@/components/AppShell";
-import { API_BASE, ingestWebhook, session } from "@/lib/api";
+import { Alert, Spinner } from "@/components/ui";
+import { API_BASE, api, errorText } from "@/lib/api";
 import { templates } from "@/lib/templates";
 import { cx } from "@/lib/format";
 
 export default function PlaygroundPage() {
   return (
-    <AppShell>
+    <AppShell adminOnly>
       <Playground />
     </AppShell>
   );
@@ -24,8 +25,6 @@ interface Shot {
 }
 
 function Playground() {
-  // AppShell renders children only after mount, so browser storage is available here.
-  const [apiKey, setApiKey] = useState(() => session.playgroundKey());
   const [tpl, setTpl] = useState(templates[0].id);
   const [payload, setPayload] = useState(() => JSON.stringify(templates[0].build(), null, 2));
   const [busy, setBusy] = useState(false);
@@ -43,40 +42,34 @@ function Playground() {
     try {
       body = JSON.parse(payload);
     } catch {
-      setErr("Payload is not valid JSON.");
+      setErr("The payload is not valid JSON.");
       return;
     }
     setBusy(true);
     try {
-      const r = await ingestWebhook(apiKey.trim(), body);
+      const r = await api.simulate(body);
       setHistory((h) => [{ at: new Date().toLocaleTimeString(), template: tpl, ...r }, ...h].slice(0, 20));
       window.dispatchEvent(new Event("pqr-credits"));
     } catch (e) {
-      setErr(`Network error: ${e instanceof Error ? e.message : e}`);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
   }
 
-  const masked = apiKey ? `${apiKey.slice(0, 12)}…${apiKey.slice(-4)}` : "<your sk_test_ key>";
-  const curl = `curl -X POST ${API_BASE}/v1/pqr/ingest \\\n  -H "Content-Type: application/json" \\\n  -H "X-API-Key: ${masked}" \\\n  --data @pqr.json`;
+  const curl = `curl -X POST ${API_BASE}/v1/pqr/ingest \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: $PQR_API_KEY" \\
+  --data @pqr.json`;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
       <div className="space-y-4">
-        <Card title="1 · Authenticate like a client system">
-          <label className="block text-sm">
-            <span className="mb-1 block font-medium text-slate-700">X-API-Key</span>
-            <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk_test_…" spellCheck={false}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-indigo-500" />
-          </label>
-          <p className="mt-2 text-xs text-slate-500">
-            Keys are stored only as SHA-256 hashes; the raw key is shown once. Create or rotate keys in <Link href="/settings" className="text-indigo-600 underline">Settings</Link>.
+        <Card title="Test Console">
+          <p className="text-sm text-slate-600">
+            Send realistic PQRs through the exact production pipeline, authenticated with your admin session. Each test uses one credit.
           </p>
-        </Card>
-
-        <Card title="2 · Pick a realistic PQR">
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {templates.map((t) => (
               <button key={t.id} onClick={() => pick(t.id)}
                 className={cx("rounded-lg border p-3 text-left text-sm transition",
@@ -88,18 +81,29 @@ function Playground() {
             ))}
           </div>
         </Card>
+
+        <Card title="Connect your own system">
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">
+            <li>Create an API key in <Link href="/settings" className="text-indigo-600 underline">Settings → API keys</Link> and store it in your secrets manager.</li>
+            <li>Forward every incoming PQR as JSON to the ingest endpoint:</li>
+          </ol>
+          <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-3 text-[11px] leading-relaxed text-slate-200">{curl}</pre>
+          <p className="mt-2 text-xs text-slate-500">
+            Responses: <b>202</b> accepted · <b>401</b> invalid key · <b>402</b> no credits · <b>413</b> over 5 MB · <b>422</b> unsafe attachment.
+            Keys are shown only once and are never displayed again.
+          </p>
+        </Card>
       </div>
 
       <div className="space-y-4">
-        <Card title="3 · Fire POST /v1/pqr/ingest" actions={
-          <button onClick={fire} disabled={busy || !apiKey} className="rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
-            {busy ? "Sending…" : "Send webhook ▶"}
+        <Card title="Request" actions={
+          <button onClick={fire} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+            {busy ? <><Spinner /> Sending…</> : "Send test PQR ▶"}
           </button>
         }>
-          <pre className="mb-3 overflow-x-auto rounded-lg bg-slate-950 p-3 text-[11px] text-slate-300">{curl}</pre>
-          <textarea value={payload} onChange={(e) => setPayload(e.target.value)} spellCheck={false}
-            className="h-72 w-full rounded-lg border border-slate-300 p-3 font-mono text-[11px] leading-relaxed outline-none focus:border-indigo-500" />
-          {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
+          <textarea value={payload} onChange={(e) => setPayload(e.target.value)} spellCheck={false} aria-label="Request payload"
+            className="h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[11px] leading-relaxed outline-none focus:border-indigo-500" />
+          {err && <div className="mt-2"><Alert>{err}</Alert></div>}
         </Card>
 
         <Card title="Responses">
@@ -117,7 +121,7 @@ function Playground() {
                     </span>
                     <span className="text-slate-500">{h.at} · {h.latencyMs} ms · {h.template}</span>
                     {caseId && <Link href="/dashboard" className="ml-auto text-indigo-600 hover:underline">Open in inbox →</Link>}
-                    {h.status === 402 && <Link href="/billing" className="ml-auto font-medium text-amber-700 hover:underline">Top up credits →</Link>}
+                    {h.status === 402 && <Link href="/billing" className="ml-auto font-medium text-amber-700 hover:underline">Buy credits →</Link>}
                   </div>
                   <pre className="max-h-48 overflow-auto rounded bg-slate-50 p-2 text-[11px]">{JSON.stringify(h.body, null, 2)}</pre>
                 </li>

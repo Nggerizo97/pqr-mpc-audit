@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
 )
@@ -62,6 +63,10 @@ type TopUpResult struct {
 // HandlePaymentWebhook verifies the HMAC signature over the raw body and
 // applies the credit top-up exactly once per reference.
 func (d *Deps) HandlePaymentWebhook(ctx context.Context, body []byte, signature string) (TopUpResult, *APIError) {
+	return d.handlePayment(ctx, body, signature, auth.Principal{UserID: "payment-gateway"}, "payment-gateway")
+}
+
+func (d *Deps) handlePayment(ctx context.Context, body []byte, signature string, actor auth.Principal, source string) (TopUpResult, *APIError) {
 	if d.Config.BillingWebhookSecret == "" {
 		return TopUpResult{}, apiErr(500, "misconfigured", "billing webhook secret not configured")
 	}
@@ -93,13 +98,15 @@ func (d *Deps) HandlePaymentWebhook(ctx context.Context, body []byte, signature 
 		CreditsDelta: ev.Credits, BalanceAfter: bal, AmountUSD: ev.AmountUSD, ReferenceCode: ev.Reference, CreatedAt: d.now(),
 	}
 	_ = d.Store.AppendLedger(ctx, e)
+	d.Audit(ctx, ev.TenantID, actor.UserID, actor.MaskedEmail, domain.AuditCreditsToppedUp, ev.Reference, source)
 	return TopUpResult{Applied: true, BalanceAfter: bal, Entry: &e}, nil
 }
 
 // SimulateCheckout plays the role of the payment gateway for an authenticated
 // tenant: it creates an APPROVED event for a pack, signs it with the webhook
 // secret and feeds it through the same verification path as a real gateway.
-func (d *Deps) SimulateCheckout(ctx context.Context, tenantID, packID string) (TopUpResult, *APIError) {
+func (d *Deps) SimulateCheckout(ctx context.Context, p auth.Principal, packID, source string) (TopUpResult, *APIError) {
+	tenantID := p.TenantID
 	var pack *CreditPack
 	for i := range Packs {
 		if Packs[i].ID == packID {
@@ -115,5 +122,5 @@ func (d *Deps) SimulateCheckout(ctx context.Context, tenantID, packID string) (T
 		Credits:   pack.Credits, AmountUSD: pack.AmountUSD,
 	}
 	body, _ := json.Marshal(ev)
-	return d.HandlePaymentWebhook(ctx, body, Sign(d.Config.BillingWebhookSecret, body))
+	return d.handlePayment(ctx, body, Sign(d.Config.BillingWebhookSecret, body), p, source)
 }

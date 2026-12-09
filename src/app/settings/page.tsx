@@ -1,176 +1,369 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AppShell, Card, useTenant } from "@/components/AppShell";
-import { api, ApiError, session } from "@/lib/api";
-import type { ApiKey, DepartmentArea } from "@/lib/types";
-import { cx, fmtDateTime } from "@/lib/format";
+import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
+import { Alert, Field, inputCls, Spinner } from "@/components/ui";
+import { api, errorText } from "@/lib/api";
+import type { ApiKey, AuditAction, AuditEntry, DepartmentArea, Role, UserView } from "@/lib/types";
+import { cx, fmtDateTime, maskKey } from "@/lib/format";
 
 export default function SettingsPage() {
   return (
-    <AppShell>
+    <AppShell adminOnly>
       <Settings />
     </AppShell>
   );
 }
 
-const input = "w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:border-indigo-500";
+type Report = (ok: boolean, t: string) => void;
 
 function Settings() {
-  const { tenant, areas, refreshTenant } = useTenant();
-  const [keys, setKeys] = useState<ApiKey[]>([]);
-  // AppShell renders children only after mount, so browser storage is available here.
-  const [welcome] = useState(() => window.sessionStorage.getItem("pqr.welcome") === "1");
-  const [newKey, setNewKey] = useState<string | null>(() => (welcome ? session.playgroundKey() : null));
-  const [label, setLabel] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-
-  const loadKeys = useCallback(() => api.listKeys().then((r) => setKeys(r.items)), []);
-  useEffect(() => {
-    window.sessionStorage.removeItem("pqr.welcome");
-    loadKeys().catch(() => {});
-  }, [loadKeys]);
-
-  const report = (ok: boolean, t: string) => setMsg({ ok, t });
-  const errText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
-
-  async function createKey() {
-    try {
-      const r = await api.createKey(label || "Integración");
-      setNewKey(r.rawApiKey);
-      session.setPlaygroundKey(r.rawApiKey);
-      setLabel("");
-      loadKeys();
-    } catch (e) {
-      report(false, errText(e));
-    }
-  }
-
-
+  const [auditTick, setAuditTick] = useState(0);
+  const report: Report = (ok, t) => {
+    setMsg({ ok, t });
+    setAuditTick((n) => n + 1);
+  };
   return (
     <div className="space-y-4">
-      {welcome && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          🎉 Workspace created with <b>5 trial credits</b>, three default departments and a test API key. Copy the key below — it will not be shown again.
-        </div>
-      )}
-      {msg && <p className={cx("rounded-md px-3 py-2 text-sm", msg.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-700")}>{msg.t}</p>}
-
-      <Card title="Webhook API keys">
-        {newKey && (
-          <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
-            <p className="text-xs font-semibold text-amber-900">New secret key — copy it now, only its SHA-256 hash is stored:</p>
-            <div className="mt-2 flex gap-2">
-              <code className="flex-1 overflow-x-auto rounded bg-white px-2 py-1.5 font-mono text-xs">{newKey}</code>
-              <button onClick={() => navigator.clipboard.writeText(newKey)} className="rounded-md bg-amber-600 px-3 text-xs font-semibold text-white">Copy</button>
-            </div>
-          </div>
-        )}
-        <div className="mb-3 flex gap-2">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (e.g. Formulario web, Zendesk)" className={input} />
-          <button onClick={createKey} className="whitespace-nowrap rounded-md bg-slate-900 px-3 text-sm font-semibold text-white">Create key</button>
-        </div>
-        <div className="-mx-4 -mb-4 overflow-x-auto">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-              <tr><th className="px-4 py-2">Key</th><th className="px-4 py-2">Label</th><th className="px-4 py-2">Last used</th><th className="px-4 py-2">Status</th><th /></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {keys.map((k) => (
-                <tr key={k.id}>
-                  <td className="px-4 py-2 font-mono text-xs">{k.keyPrefix}••••••••</td>
-                  <td className="px-4 py-2">{k.label}</td>
-                  <td className="px-4 py-2 text-slate-500">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : "never"}</td>
-                  <td className="px-4 py-2">{k.isActive ? <span className="text-emerald-700">Active</span> : <span className="text-slate-400">Revoked</span>}</td>
-                  <td className="px-4 py-2 text-right">
-                    {k.isActive && (
-                      <button onClick={async () => { await api.revokeKey(k.id); loadKeys(); }} className="text-xs text-rose-600 hover:underline">Revoke</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      {tenant && <McpSettings key={tenant.id} initialUrl={tenant.mcpEndpointUrl ?? ""} initialAuto={tenant.autoTopUpEnabled} onSaved={refreshTenant} report={report} />}
-
-      <Card title="Departments & specialists (routing targets)">
-        <div className="space-y-2">
-          {areas.map((a) => <AreaRow key={a.id} area={a} onSaved={refreshTenant} onError={(t) => report(false, t)} />)}
-          <AreaRow onSaved={refreshTenant} onError={(t) => report(false, t)} />
-        </div>
-      </Card>
+      <div>
+        <h1 className="text-xl font-semibold text-slate-900">Workspace settings</h1>
+        <p className="text-sm text-slate-500">Visible to administrators only. Every change is recorded in the activity log.</p>
+      </div>
+      {msg && <Alert tone={msg.ok ? "success" : "error"} onClose={() => setMsg(null)}>{msg.t}</Alert>}
+      <ApiKeys report={report} />
+      <Team report={report} />
+      <Departments report={report} />
+      <McpIntegration report={report} />
+      <AuditLog tick={auditTick} />
     </div>
   );
 }
 
-function McpSettings({ initialUrl, initialAuto, onSaved, report }: {
-  initialUrl: string; initialAuto: boolean; onSaved: () => Promise<void>; report: (ok: boolean, t: string) => void;
-}) {
-  const [mcpUrl, setMcpUrl] = useState(initialUrl);
-  const [auto, setAuto] = useState(initialAuto);
-  async function save() {
+function ApiKeys({ report }: { report: Report }) {
+  const [keys, setKeys] = useState<ApiKey[]>([]);
+  const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revealed, setRevealed] = useState<{ raw: string; prefix: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const load = useCallback(() => api.listKeys().then((r) => setKeys(r.items)), []);
+  useEffect(() => {
+    load().catch((e) => report(false, errorText(e)));
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function mint() {
+    setBusy(true);
     try {
-      await api.saveSettings(mcpUrl, auto);
-      await onSaved();
-      report(true, "Integration settings saved.");
+      const r = await api.mintKey(label || "Integración");
+      setRevealed({ raw: r.rawApiKey, prefix: r.apiKey.keyPrefix });
+      setCopied(false);
+      setLabel("");
+      await load();
     } catch (e) {
-      report(false, e instanceof ApiError ? e.message : String(e));
+      report(false, errorText(e));
+    } finally {
+      setBusy(false);
     }
   }
+
+  function closeReveal() {
+    setRevealed(null); // the raw key leaves memory; only the prefix is ever shown again
+    report(true, "API key created. Only its prefix is shown from now on.");
+  }
+
   return (
-    <Card title="MCP integration">
-      <label className="block text-sm">
-        <span className="mb-1 block font-medium text-slate-700">Your MCP server URL (JSON-RPC 2.0 over HTTPS)</span>
-        <input value={mcpUrl} onChange={(e) => setMcpUrl(e.target.value)} placeholder="Leave empty to use the reference Real-Estate/HOA MCP server" className={input} />
-      </label>
-      <p className="mt-1 text-xs text-slate-500">
-        Must expose <code>consultar_estado_cartera</code>, <code>verificar_garantia_inmueble</code>, <code>calcular_ajuste_tarifa</code>, <code>calcular_dias_habiles_co</code>.
-        Requests carry <code>X-Tenant-Id</code>; private/metadata IP ranges are blocked (SSRF protection).
-      </p>
-      <label className="mt-3 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-        Auto top-up preference (stored; requires a tokenized payment method with a real gateway)
-      </label>
-      <button onClick={save} className="mt-3 rounded-md bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white">Save</button>
+    <Card title="API keys" actions={<span className="text-xs text-slate-500">Used by your systems to send PQRs</span>}>
+      <div className="mb-3 flex gap-2">
+        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Key name (e.g. Website form, Zendesk)" className={inputCls} />
+        <button onClick={mint} disabled={busy} className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-60">
+          {busy && <Spinner />} Create key
+        </button>
+      </div>
+      <div className="-mx-4 -mb-4 overflow-x-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+            <tr><th className="px-4 py-2">Key</th><th className="px-4 py-2">Name</th><th className="px-4 py-2">Last used</th><th className="px-4 py-2">Status</th><th /></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {keys.length === 0 && <tr><td colSpan={5} className="px-4 py-4 text-sm text-slate-500">No keys yet. Create one to connect your intake channels.</td></tr>}
+            {keys.map((k) => (
+              <tr key={k.id}>
+                <td className="px-4 py-2 font-mono text-xs">{maskKey(k.keyPrefix)}</td>
+                <td className="px-4 py-2">{k.label}</td>
+                <td className="px-4 py-2 text-slate-500">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : "Never"}</td>
+                <td className="px-4 py-2">{k.isActive ? <span className="text-emerald-700">Active</span> : <span className="text-slate-400">Revoked</span>}</td>
+                <td className="px-4 py-2 text-right">
+                  {k.isActive && (
+                    <button onClick={async () => {
+                      if (!window.confirm(`Revoke ${k.label}? Systems using it will stop working immediately.`)) return;
+                      try { await api.revokeKey(k.id); await load(); report(true, "API key revoked."); } catch (e) { report(false, errorText(e)); }
+                    }} className="text-xs text-rose-600 hover:underline">Revoke</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Modal open={!!revealed} onClose={closeReveal} dismissible={false} title="Save your new API key">
+        {revealed && (
+          <div className="space-y-3">
+            <Alert tone="warning">This is the only time the full key is shown. Store it in your secrets manager now.</Alert>
+            <div className="flex gap-2">
+              <code className="flex-1 select-all overflow-x-auto whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs">{revealed.raw}</code>
+              <button onClick={async () => { await navigator.clipboard.writeText(revealed.raw); setCopied(true); }}
+                className="rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white">{copied ? "Copied" : "Copy"}</button>
+            </div>
+            <button onClick={closeReveal} className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white">I&apos;ve stored it safely</button>
+          </div>
+        )}
+      </Modal>
     </Card>
   );
 }
 
-function AreaRow({ area, onSaved, onError }: { area?: DepartmentArea; onSaved: () => void; onError: (t: string) => void }) {
-  const blank: Partial<DepartmentArea> = { name: "", kind: "GENERAL", specialistName: "", specialistEmail: "", slaBusinessDays: 15 };
-  const [a, setA] = useState<Partial<DepartmentArea>>(area ?? blank);
-  const [dirty, setDirty] = useState(false);
-  const set = (p: Partial<DepartmentArea>) => { setA({ ...a, ...p }); setDirty(true); };
+function Team({ report }: { report: Report }) {
+  const { areas, me } = useMe();
+  const [users, setUsers] = useState<UserView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const blank = { fullName: "", email: "", role: "SPECIALIST" as Role, areaId: "", temporaryPassword: "" };
+  const [form, setForm] = useState(blank);
+  const load = useCallback(() => api.team().then((r) => setUsers(r.items)), []);
+  useEffect(() => {
+    load().catch((e) => report(false, errorText(e)));
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function save() {
+  async function invite(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
     try {
-      await api.saveArea(a);
-      setDirty(false);
-      if (!area) setA(blank);
-      onSaved();
-    } catch (e) {
-      onError(e instanceof ApiError ? e.message : String(e));
+      await api.invite({ ...form, areaId: form.role === "SPECIALIST" ? form.areaId || areas[0]?.id || "" : "" });
+      setForm(blank);
+      await load();
+      report(true, "Teammate added. Share the temporary password through a secure channel; they set their own at first sign-in.");
+    } catch (err) {
+      report(false, errorText(err));
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
-    <div className={cx("grid gap-2 rounded-lg border p-3 md:grid-cols-[1.4fr_0.9fr_1.2fr_1.4fr_0.6fr_auto]", area ? "border-slate-200" : "border-dashed border-slate-300 bg-slate-50")}>
-      <input className={input} placeholder="Department name" value={a.name} onChange={(e) => set({ name: e.target.value })} />
-      <select className={input} value={a.kind} onChange={(e) => set({ kind: e.target.value as DepartmentArea["kind"] })}>
+    <Card title="Team & roles" actions={<span className="text-xs text-slate-500">Specialists only see PQRs routed to their department</span>}>
+      <div className="-mx-4 overflow-x-auto">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+            <tr><th className="px-4 py-2">Name</th><th className="px-4 py-2">Email</th><th className="px-4 py-2">Role</th><th className="px-4 py-2">Last sign-in</th><th /></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {users.map((u) => (
+              <tr key={u.id} className={cx(!u.isActive && "opacity-50")}>
+                <td className="px-4 py-2">{u.fullNameMasked} <span className="font-mono text-[11px] text-slate-400">{u.shortId}</span></td>
+                <td className="px-4 py-2 font-mono text-xs">{u.emailMasked}</td>
+                <td className="px-4 py-2">
+                  <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold", u.role === "ADMIN" ? "bg-indigo-100 text-indigo-700" : "bg-teal-100 text-teal-700")}>
+                    {u.role === "ADMIN" ? "Admin" : `Specialist · ${u.areaName ?? "—"}`}
+                  </span>
+                </td>
+                <td className="px-4 py-2 text-slate-500">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : "Never"}</td>
+                <td className="px-4 py-2 text-right">
+                  {u.isActive && u.id !== me?.user.id ? (
+                    <button onClick={async () => {
+                      if (!window.confirm("Deactivate this user? They lose access immediately.")) return;
+                      try { await api.deactivate(u.id); await load(); report(true, "User deactivated."); } catch (e) { report(false, errorText(e)); }
+                    }} className="text-xs text-rose-600 hover:underline">Deactivate</button>
+                  ) : !u.isActive ? <span className="text-xs text-slate-400">Deactivated</span> : <span className="text-xs text-slate-400">You</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <form onSubmit={invite} className="mt-4 grid gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 md:grid-cols-6">
+        <div className="md:col-span-2"><Field label="Full name"><input required className={inputCls} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field></div>
+        <div className="md:col-span-2"><Field label="Work email"><input required type="email" className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field></div>
+        <div className="md:col-span-2"><Field label="Role">
+          <select className={inputCls} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
+            <option value="SPECIALIST">Specialist (one department)</option><option value="ADMIN">Administrator</option>
+          </select></Field></div>
+        {form.role === "SPECIALIST" && (
+          <div className="md:col-span-3"><Field label="Department">
+            <select className={inputCls} value={form.areaId || areas[0]?.id || ""} onChange={(e) => setForm({ ...form, areaId: e.target.value })}>
+              {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select></Field></div>
+        )}
+        <div className={form.role === "SPECIALIST" ? "md:col-span-3" : "md:col-span-6"}>
+          <Field label="Temporary password" hint="10+ characters. They will be asked to change it at first sign-in.">
+            <input required type="password" minLength={10} autoComplete="new-password" className={inputCls} value={form.temporaryPassword}
+              onChange={(e) => setForm({ ...form, temporaryPassword: e.target.value })} />
+          </Field>
+        </div>
+        <div className="md:col-span-6">
+          <button disabled={busy} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+            {busy && <Spinner />} Add teammate
+          </button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function Departments({ report }: { report: Report }) {
+  const { areas, refreshMe } = useMe();
+  return (
+    <Card title="Departments" actions={<span className="text-xs text-slate-500">Routing targets and their internal SLA</span>}>
+      <div className="space-y-2">
+        {areas.map((a) => <AreaRow key={a.id} area={a} onSaved={refreshMe} report={report} />)}
+        <AreaRow onSaved={refreshMe} report={report} />
+      </div>
+    </Card>
+  );
+}
+
+function AreaRow({ area, onSaved, report }: { area?: DepartmentArea; onSaved: () => Promise<void>; report: Report }) {
+  const blank = { name: "", kind: "GENERAL", specialistName: "", specialistEmail: "", slaBusinessDays: 15 };
+  const init = area ? { name: area.name, kind: area.kind, specialistName: area.specialistName, specialistEmail: "", slaBusinessDays: area.slaBusinessDays } : blank;
+  const [a, setA] = useState(init);
+  const [dirty, setDirty] = useState(false);
+  const set = (p: Partial<typeof a>) => { setA({ ...a, ...p }); setDirty(true); };
+
+  async function save() {
+    try {
+      await api.saveArea(area?.id, { ...a, slaBusinessDays: Number(a.slaBusinessDays) });
+      setDirty(false);
+      setA(area ? { ...a, specialistEmail: "" } : blank);
+      await onSaved();
+      report(true, area ? "Department updated." : "Department added.");
+    } catch (e) {
+      report(false, errorText(e));
+    }
+  }
+
+  return (
+    <div className={cx("grid gap-2 rounded-lg border p-3 md:grid-cols-[1.4fr_0.9fr_1.2fr_1.5fr_0.6fr_auto]", area ? "border-slate-200" : "border-dashed border-slate-300 bg-slate-50")}>
+      <input className={inputCls} placeholder="Department name" aria-label="Department name" value={a.name} onChange={(e) => set({ name: e.target.value })} />
+      <select className={inputCls} aria-label="Type" value={a.kind} onChange={(e) => set({ kind: e.target.value })}>
         <option value="BILLING">Billing</option><option value="MAINTENANCE">Maintenance</option><option value="LEGAL">Legal</option><option value="GENERAL">General</option>
       </select>
-      <input className={input} placeholder="Specialist" value={a.specialistName} onChange={(e) => set({ specialistName: e.target.value })} />
-      <input className={input} placeholder="specialist@empresa.co" value={a.specialistEmail} onChange={(e) => set({ specialistEmail: e.target.value })} />
-      <input className={input} type="number" min={1} max={30} title="Internal SLA (business days)" value={a.slaBusinessDays} onChange={(e) => set({ slaBusinessDays: Number(e.target.value) })} />
+      <input className={inputCls} placeholder="Contact name" aria-label="Contact name" value={a.specialistName} onChange={(e) => set({ specialistName: e.target.value })} />
+      <input className={inputCls} type="email" aria-label="Notification email"
+        placeholder={area ? `${area.specialistEmailMasked} (leave blank to keep)` : "notifications@empresa.co"}
+        value={a.specialistEmail} onChange={(e) => set({ specialistEmail: e.target.value })} />
+      <input className={inputCls} type="number" min={1} max={30} title="Internal SLA (business days)" aria-label="Internal SLA in business days"
+        value={a.slaBusinessDays} onChange={(e) => set({ slaBusinessDays: Number(e.target.value) })} />
       <div className="flex gap-1">
         <button disabled={!dirty} onClick={save} className="rounded-md bg-indigo-600 px-3 text-sm font-semibold text-white disabled:opacity-40">{area ? "Save" : "Add"}</button>
         {area && (
-          <button onClick={async () => { await api.deleteArea(area.id); onSaved(); }} className="rounded-md px-2 text-sm text-rose-600 hover:bg-rose-50" aria-label="Delete">✕</button>
+          <button onClick={async () => {
+            if (!window.confirm(`Delete ${area.name}?`)) return;
+            try { await api.deleteArea(area.id); await onSaved(); report(true, "Department deleted."); } catch (e) { report(false, errorText(e)); }
+          }} className="rounded-md px-2 text-sm text-rose-600 hover:bg-rose-50" aria-label="Delete">✕</button>
         )}
       </div>
     </div>
+  );
+}
+
+function McpIntegration({ report }: { report: Report }) {
+  const { me, refreshMe } = useMe();
+  const t = me?.tenant;
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function save(body: { mcpEndpointUrl?: string; autoTopUpEnabled: boolean }, ok: string) {
+    setBusy(true);
+    try {
+      await api.saveSettings(body);
+      setUrl("");
+      await refreshMe();
+      report(true, ok);
+    } catch (e) {
+      report(false, errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!t) return null;
+  return (
+    <Card title="Back-office integration">
+      <p className="text-sm text-slate-600">
+        Connect your billing, warranty and property systems so every PQR is investigated automatically before a specialist opens it.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-slate-500">Current connection:</span>
+        {t.mcpConfigured
+          ? <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-xs text-emerald-800">🔒 {t.mcpEndpointMasked}</span>
+          : <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">Built-in demo data (no system connected)</span>}
+        {t.mcpConfigured && (
+          <button disabled={busy} onClick={() => save({ mcpEndpointUrl: "", autoTopUpEnabled: t.autoTopUpEnabled }, "Disconnected. Using built-in demo data.")}
+            className="text-xs text-rose-600 hover:underline">Disconnect</button>
+        )}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://integrations.your-company.co/mcp" className={inputCls} aria-label="Integration URL" />
+        <button disabled={busy || !url.trim()} onClick={() => save({ mcpEndpointUrl: url.trim(), autoTopUpEnabled: t.autoTopUpEnabled }, "Integration URL saved and encrypted.")}
+          className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50">
+          {busy && <Spinner />} {t.mcpConfigured ? "Replace" : "Connect"}
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-slate-500">The URL is encrypted at rest and only shown masked. HTTPS is required.</p>
+      <label className="mt-4 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={t.autoTopUpEnabled} disabled={busy}
+          onChange={(e) => save({ autoTopUpEnabled: e.target.checked }, "Preference saved.")} />
+        Notify me to top up automatically when credits run low
+      </label>
+      <details className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+        <summary className="cursor-pointer font-medium text-slate-700">Advanced technical reference</summary>
+        <div className="mt-3 space-y-2 text-xs text-slate-600">
+          <p>Your integration endpoint must speak the Model Context Protocol (JSON-RPC 2.0 over HTTPS) and expose these read-only tools:</p>
+          <ul className="list-disc pl-5 font-mono">
+            <li>consultar_estado_cartera(customerId)</li>
+            <li>verificar_garantia_inmueble(customerId, componente)</li>
+            <li>calcular_ajuste_tarifa(customerId, periodo, montoCOP, motivo)</li>
+            <li>calcular_dias_habiles_co(fechaRadicacion, diasHabiles)</li>
+          </ul>
+          <p>Each call identifies your workspace with a tenant-binding header set by our servers (never by the AI). Requests to private or internal network addresses are blocked.</p>
+        </div>
+      </details>
+    </Card>
+  );
+}
+
+const actionLabel: Record<AuditAction, string> = {
+  USER_LOGIN: "Signed in", WORKSPACE_CREATED: "Workspace created", USER_INVITED: "Teammate added", USER_DEACTIVATED: "Teammate deactivated",
+  API_KEY_MINTED: "API key created", API_KEY_REVOKED: "API key revoked", MCP_URL_UPDATED: "Integration URL changed",
+  AREA_CHANGED: "Department changed", PQR_APPROVED: "PQR approved & sent", CREDITS_TOPPED_UP: "Credits purchased",
+};
+
+function AuditLog({ tick }: { tick: number }) {
+  const [items, setItems] = useState<AuditEntry[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    api.audit().then((r) => { setItems(r.items); setErr(null); }, (e) => setErr(errorText(e)));
+  }, [tick]);
+  return (
+    <Card title="Activity & audit log" actions={<span className="text-xs text-slate-500">Append-only · last 200 events</span>}>
+      {err && <Alert>{err}</Alert>}
+      <div className="-mx-4 -mb-4 overflow-x-auto">
+        <table className="w-full min-w-[720px] text-sm">
+          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+            <tr><th className="px-4 py-2">When</th><th className="px-4 py-2">Action</th><th className="px-4 py-2">Actor</th><th className="px-4 py-2">Resource</th><th className="px-4 py-2">Source</th></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {items.map((a) => (
+              <tr key={a.id}>
+                <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmtDateTime(a.timestamp)}</td>
+                <td className="px-4 py-2 font-medium text-slate-800">{actionLabel[a.action] ?? a.action}</td>
+                <td className="px-4 py-2 font-mono text-xs">{a.actorMaskedEmail || a.actorUserId}</td>
+                <td className="max-w-[14rem] truncate px-4 py-2 font-mono text-[11px] text-slate-500" title={a.targetResourceId}>{a.targetResourceId}</td>
+                <td className="px-4 py-2 text-xs text-slate-500">{a.ipOrSource}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

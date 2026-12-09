@@ -1,0 +1,35 @@
+// Lambda console-api: the authenticated tenant console (Cognito ID tokens),
+// sign-up, sandbox, approvals, team, settings, audit and playground proxy.
+// All responses carry masked PII only.
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/aws/aws-lambda-go/lambda"
+
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/bootstrap"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/httpapi"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/lambdaadapter"
+)
+
+func main() {
+	d, x, err := bootstrap.Build(context.Background(), bootstrap.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if x.Cognito == nil || x.Auth == nil {
+		log.Fatal("USER_POOL_ID and USER_POOL_CLIENT_ID are required")
+	}
+	mux := http.NewServeMux()
+	issuer := httpapi.CognitoIssuer{Identity: *x.Cognito, SandboxPassword: d.Config.SandboxPassword}
+	httpapi.RegisterAuth(mux, d, x.Auth, issuer)
+	httpapi.RegisterConsole(mux, d, x.Auth)
+	httpapi.RegisterApprove(mux, d, x.Auth)
+	httpapi.RegisterBilling(mux, d, x.Auth)
+	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", ""), ",")
+	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, mux)))
+}

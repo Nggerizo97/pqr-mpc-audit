@@ -1,47 +1,41 @@
-// Console API client. In local mode the dashboard talks to the Go local server
-// (backend-go/cmd/local-server) with an HMAC dev session token. No AWS
-// credentials ever reach the browser: in AWS the same calls go through
-// AppSync with Cognito JWTs (see amplify/data/resource.ts).
+// Console API client. The same Go handlers serve local mode (HMAC session
+// tokens after an email + password sign-in) and AWS (Cognito ID tokens).
+// No AWS credentials, raw API keys or unmasked PII ever reach the browser.
 import type {
-  ApiKey, BillingEntry, CreditPack, DepartmentArea, McpTraceLog, PqrCase, SentEmail, Tenant,
+  ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, Role, UserView,
 } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
+export const AUTH_MODE: "local" | "cognito" = process.env.NEXT_PUBLIC_AUTH_MODE === "cognito" ? "cognito" : "local";
 
-const TOKEN_KEY = "pqr.session";
-const APIKEY_KEY = "pqr.playgroundKey";
+const SESSION_KEY = "pqr.session.v2";
 
+/** kind "token": bearer issued by our backend (local mode or sandbox); "cognito": Amplify-managed tokens. */
 export interface Session {
-  token: string;
-  user: string;
+  kind: "token" | "cognito";
+  token?: string;
+  role: Role;
   companyName: string;
+  emailMasked: string;
 }
 
+// Tab-scoped storage: sessions do not outlive the browser tab.
 export const session = {
   get(): Session | null {
     if (typeof window === "undefined") return null;
     try {
-      return JSON.parse(window.localStorage.getItem(TOKEN_KEY) ?? "null");
+      return JSON.parse(window.sessionStorage.getItem(SESSION_KEY) ?? "null");
     } catch {
       return null;
     }
   },
   set(s: Session) {
-    window.localStorage.setItem(TOKEN_KEY, JSON.stringify(s));
+    window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
     window.dispatchEvent(new Event("pqr-session"));
   },
   clear() {
-    window.localStorage.removeItem(TOKEN_KEY);
-    window.sessionStorage.removeItem(APIKEY_KEY);
+    window.sessionStorage.removeItem(SESSION_KEY);
     window.dispatchEvent(new Event("pqr-session"));
-  },
-  // Raw API keys are shown once; we keep the latest one only for this browser
-  // tab (sessionStorage) so the Webhook Playground can use it.
-  setPlaygroundKey(k: string) {
-    window.sessionStorage.setItem(APIKEY_KEY, k);
-  },
-  playgroundKey(): string {
-    return typeof window === "undefined" ? "" : window.sessionStorage.getItem(APIKEY_KEY) ?? "";
   },
 };
 
@@ -51,18 +45,42 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown, auth = true): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+/** Thrown when the backend cannot be reached at all (network/CORS/server down). */
+export class NetworkError extends Error {
+  constructor() {
+    super(`We couldn't reach the PQR Audit service (${API_BASE}). Check your connection or try again in a moment.`);
+  }
+}
+
+async function bearer(): Promise<string | undefined> {
   const s = session.get();
-  if (auth && s) headers.Authorization = `Bearer ${s.token}`;
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: "no-store",
-  });
+  if (!s) return undefined;
+  if (s.kind === "cognito") {
+    const { cognitoIdToken } = await import("./cognito");
+    return cognitoIdToken();
+  }
+  return s.token;
+}
+
+async function call<T>(method: string, path: string, body?: unknown, auth = true, token?: string): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const t = token ?? (auth ? await bearer() : undefined);
+  if (t) headers.Authorization = `Bearer ${t}`;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store",
+    });
+  } catch {
+    throw new NetworkError();
+  }
   const text = await res.text();
-  const json = text ? JSON.parse(text) : {};
+  let json: { error?: { code?: string; message?: string } } & Record<string, unknown> = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    throw new ApiError(res.status, "bad_response", `Unexpected response from the server (HTTP ${res.status}).`);
+  }
   if (!res.ok) {
     if (res.status === 401 && auth) session.clear();
     throw new ApiError(res.status, json?.error?.code ?? "error", json?.error?.message ?? res.statusText, json);
@@ -70,64 +88,104 @@ async function call<T>(method: string, path: string, body?: unknown, auth = true
   return json as T;
 }
 
-interface AuthResponse {
-  token: string;
-  user: string;
-  tenant?: Tenant;
-  demoApiKey?: string;
-  provisioned?: { tenant: Tenant; rawApiKey: string };
+export const errorText = (e: unknown) =>
+  e instanceof ApiError || e instanceof NetworkError ? e.message : e instanceof Error ? e.message : String(e);
+
+type AuthResponse = Me & { token?: string; created?: boolean; signInRequired?: boolean };
+
+function remember(r: AuthResponse, kind: Session["kind"]) {
+  session.set({
+    kind, token: r.token, role: r.user.role, companyName: r.tenant.companyName, emailMasked: r.user.emailMasked,
+  });
 }
 
-export const api = {
-  demoLogin: () => call<AuthResponse>("POST", "/v1/dev/login", {}, false),
-  signup: (companyName: string, nitOrTaxId: string, email: string) =>
-    call<AuthResponse>("POST", "/v1/dev/signup", { companyName, nitOrTaxId, email }, false),
+export interface SignUpInput {
+  companyName: string;
+  nitOrTaxId: string;
+  fullName: string;
+  email: string;
+  password: string;
+}
 
-  me: () => call<{ tenant: Tenant; areas: DepartmentArea[]; user: string }>("GET", "/v1/console/me"),
+export const authApi = {
+  config: () => call<{ mode: string; sandboxEnabled: boolean }>("GET", "/v1/auth/config", undefined, false),
+
+  async signUp(input: SignUpInput) {
+    const r = await call<AuthResponse>("POST", "/v1/auth/signup", input, false);
+    if (r.signInRequired) return authApi.signIn(input.email, input.password);
+    remember(r, "token");
+    return r;
+  },
+
+  /** Returns {needsNewPassword:true} when an invited Cognito user must set a password. */
+  async signIn(email: string, password: string, newPassword?: string): Promise<AuthResponse | { needsNewPassword: true }> {
+    if (AUTH_MODE === "cognito") {
+      const { cognitoSignIn } = await import("./cognito");
+      const step = await cognitoSignIn(email, password, newPassword);
+      if (step === "NEW_PASSWORD_REQUIRED") return { needsNewPassword: true };
+      const { cognitoIdToken } = await import("./cognito");
+      const r = await call<AuthResponse>("POST", "/v1/auth/session", {}, false, await cognitoIdToken());
+      remember(r, "cognito");
+      return r;
+    }
+    const r = await call<AuthResponse>("POST", "/v1/auth/login", { email, password }, false);
+    remember(r, "token");
+    return r;
+  },
+
+  async sandbox(role: Role) {
+    const r = await call<AuthResponse>("POST", "/v1/auth/sandbox", { role }, false);
+    remember(r, "token");
+    return r;
+  },
+
+  async signOut() {
+    const s = session.get();
+    session.clear();
+    if (s?.kind === "cognito") {
+      const { cognitoSignOut } = await import("./cognito");
+      await cognitoSignOut();
+    }
+  },
+};
+
+export const api = {
+  me: () => call<Me>("GET", "/v1/console/me"),
   listCases: () => call<{ items: PqrCase[] }>("GET", "/v1/console/pqr"),
   getCase: (id: string) => call<{ case: PqrCase; traces: McpTraceLog[] }>("GET", `/v1/console/pqr/${id}`),
-  saveDraft: (id: string, draftResponse: string) =>
-    call<{ case: PqrCase }>("PUT", `/v1/console/pqr/${id}/draft`, { draftResponse }),
+  saveDraft: (id: string, draftResponse: string) => call<{ case: PqrCase }>("PUT", `/v1/console/pqr/${id}/draft`, { draftResponse }),
   approve: (id: string, finalResponse: string) =>
-    call<{ case: PqrCase; emails: SentEmail[]; errors: string[] }>("POST", `/v1/pqr/${id}/approve`, { finalResponse }),
+    call<{ case: PqrCase; notification: Notification }>("POST", `/v1/pqr/${id}/approve`, { finalResponse }),
 
   ledger: () => call<{ items: BillingEntry[] }>("GET", "/v1/console/ledger"),
   packs: () => call<{ packs: CreditPack[] }>("GET", "/v1/billing/packs", undefined, false),
-  checkout: (pack: string) =>
-    call<{ applied: boolean; balanceAfter: number; entry?: BillingEntry }>("POST", "/v1/billing/checkout", { pack }),
+  checkout: (pack: string) => call<{ applied: boolean; balanceAfter: number }>("POST", "/v1/billing/checkout", { pack }),
 
   listKeys: () => call<{ items: ApiKey[] }>("GET", "/v1/console/apikeys"),
-  createKey: (label: string) => call<{ apiKey: ApiKey; rawApiKey: string }>("POST", "/v1/console/apikeys", { label }),
+  mintKey: (label: string) => call<{ apiKey: ApiKey; rawApiKey: string }>("POST", "/v1/console/apikeys", { label }),
   revokeKey: (id: string) => call<{ revoked: boolean }>("POST", `/v1/console/apikeys/${id}/revoke`, {}),
 
-  saveArea: (a: Partial<DepartmentArea>) =>
-    a.id
-      ? call<{ area: DepartmentArea }>("PUT", `/v1/console/areas/${a.id}`, strip(a))
-      : call<{ area: DepartmentArea }>("POST", "/v1/console/areas", strip(a)),
+  areas: () => call<{ items: DepartmentArea[] }>("GET", "/v1/console/areas"),
+  saveArea: (id: string | undefined, a: { name: string; kind: string; specialistName: string; specialistEmail: string; slaBusinessDays: number }) =>
+    id ? call<{ area: DepartmentArea }>("PUT", `/v1/console/areas/${id}`, a) : call<{ area: DepartmentArea }>("POST", "/v1/console/areas", a),
   deleteArea: (id: string) => call<{ deleted: boolean }>("DELETE", `/v1/console/areas/${id}`),
-  saveSettings: (mcpEndpointUrl: string, autoTopUpEnabled: boolean) =>
-    call<{ tenant: Tenant }>("PUT", "/v1/console/settings", { mcpEndpointUrl, autoTopUpEnabled }),
+  saveSettings: (body: { mcpEndpointUrl?: string; autoTopUpEnabled: boolean }) => call<{ tenant: Me["tenant"] }>("PUT", "/v1/console/settings", body),
+
+  team: () => call<{ items: UserView[] }>("GET", "/v1/console/team"),
+  invite: (body: { fullName: string; email: string; areaId: string; role: Role; temporaryPassword: string }) =>
+    call<{ user: UserView }>("POST", "/v1/console/team", body),
+  deactivate: (id: string) => call<{ deactivated: boolean }>("POST", `/v1/console/team/${id}/deactivate`, {}),
+  audit: () => call<{ items: AuditEntry[] }>("GET", "/v1/console/audit"),
+
+  /** Playground: runs the real webhook pipeline authenticated by the admin session (no API key in the browser). */
+  async simulate(payload: unknown) {
+    const started = performance.now();
+    try {
+      const body = await call<Record<string, unknown>>("POST", "/v1/console/playground/simulate", payload);
+      return { status: 202, body, latencyMs: Math.round(performance.now() - started) };
+    } catch (e) {
+      if (e instanceof ApiError) return { status: e.status, body: e.body ?? { error: e.message }, latencyMs: Math.round(performance.now() - started) };
+      throw e;
+    }
+  },
 };
-
-function strip(a: Partial<DepartmentArea>) {
-  return {
-    name: a.name, kind: a.kind, specialistName: a.specialistName,
-    specialistEmail: a.specialistEmail, slaBusinessDays: Number(a.slaBusinessDays),
-  };
-}
-
-/** Raw webhook call exactly as a client company's system would make it. */
-export async function ingestWebhook(apiKey: string, payload: unknown) {
-  const started = performance.now();
-  const res = await fetch(`${API_BASE}/v1/pqr/ingest`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
-    body: JSON.stringify(payload),
-  });
-  const text = await res.text();
-  let body: unknown = text;
-  try {
-    body = JSON.parse(text);
-  } catch {}
-  return { status: res.status, body, latencyMs: Math.round(performance.now() - started) };
-}

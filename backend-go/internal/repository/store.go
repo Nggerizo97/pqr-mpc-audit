@@ -5,9 +5,10 @@ package repository
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
+	"unicode"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 )
@@ -17,17 +18,33 @@ var (
 	ErrInsufficientCredits = errors.New("insufficient credits")
 	ErrDuplicateReference  = errors.New("duplicate payment reference")
 	ErrConflict            = errors.New("state changed concurrently")
+	ErrNitTaken            = errors.New("a workspace with this NIT already exists")
+	ErrEmailTaken          = errors.New("a user with this email already exists")
 )
 
 // Store is the persistence port. Every tenant-scoped read takes the tenantId
 // and must return ErrNotFound for items owned by another tenant.
 type Store interface {
-	CreateTenant(ctx context.Context, t domain.Tenant) error
+	// CreateWorkspace atomically creates a tenant and its first ADMIN user,
+	// failing with ErrNitTaken / ErrEmailTaken instead of merging.
+	CreateWorkspace(ctx context.Context, t domain.Tenant, admin domain.UserAccount) error
 	GetTenant(ctx context.Context, tenantID string) (domain.Tenant, error)
-	UpdateTenantSettings(ctx context.Context, tenantID, mcpEndpointURL string, autoTopUp bool) (domain.Tenant, error)
+	UpdateTenantSettings(ctx context.Context, tenantID, mcpEnc, mcpMasked string, autoTopUp bool) (domain.Tenant, error)
+
+	// CreateUser adds a user to an existing tenant (email must be globally unique).
+	CreateUser(ctx context.Context, u domain.UserAccount) error
+	GetUser(ctx context.Context, userID string) (domain.UserAccount, error)
+	GetUserByEmailIndex(ctx context.Context, emailIndex string) (domain.UserAccount, error)
+	ListUsers(ctx context.Context, tenantID string) ([]domain.UserAccount, error)
+	// UpdateUser overwrites mutable fields (isActive, lastLoginAt, areaId) of a tenant's user.
+	UpdateUser(ctx context.Context, u domain.UserAccount) error
+
+	// AppendAudit is append-only: entries can never be updated or deleted.
+	AppendAudit(ctx context.Context, e domain.SecurityAuditLog) error
+	ListAudit(ctx context.Context, tenantID string, limit int) ([]domain.SecurityAuditLog, error)
 
 	PutApiKey(ctx context.Context, k domain.ApiKey) error
-	// GetTenantByApiKeyHash resolves an active API key (by SHA-256 hash) to its tenant.
+	// GetTenantByApiKeyHash resolves an active API key (by HMAC-SHA3-512 digest) to its tenant.
 	GetTenantByApiKeyHash(ctx context.Context, keyHash string) (domain.Tenant, domain.ApiKey, error)
 	ListApiKeys(ctx context.Context, tenantID string) ([]domain.ApiKey, error)
 	SetApiKeyActive(ctx context.Context, tenantID, keyID string, active bool) error
@@ -55,10 +72,21 @@ type Store interface {
 	ListMcpTraces(ctx context.Context, tenantID, caseID string) ([]domain.McpTraceLog, error)
 }
 
-// HashAPIKey returns the hex SHA-256 of a raw API key. Raw keys are never stored.
-func HashAPIKey(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(sum[:])
+// NitKey normalizes a Colombian NIT / tax id to its digits ("900.555.123-4" -> "9005551234").
+func NitKey(nit string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, nit)
+}
+
+// NewUserID returns a user id like usr_8f2a91c0d3b4e5f6.
+func NewUserID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "usr_" + hex.EncodeToString(b[:])
 }
 
 // NewID returns a random 128-bit identifier formatted as a UUID v4.

@@ -54,15 +54,75 @@ func ValidLegalType(t LegalType) bool {
 type Tenant struct {
 	ID string `json:"id" dynamodbav:"id"`
 	// OwnerID duplicates ID as the Amplify Data owner field (tenantId).
-	OwnerID          string    `json:"-" dynamodbav:"tenantId,omitempty"`
-	CompanyName      string    `json:"companyName" dynamodbav:"companyName"`
-	NitOrTaxID       string    `json:"nitOrTaxId" dynamodbav:"nitOrTaxId"`
-	Plan             Plan      `json:"plan" dynamodbav:"plan"`
-	CreditsBalance   int       `json:"creditsBalance" dynamodbav:"creditsBalance"`
-	TotalProcessed   int       `json:"totalProcessed" dynamodbav:"totalProcessed"`
-	McpEndpointURL   string    `json:"mcpEndpointUrl" dynamodbav:"mcpEndpointUrl"`
-	AutoTopUpEnabled bool      `json:"autoTopUpEnabled" dynamodbav:"autoTopUpEnabled"`
-	CreatedAt        time.Time `json:"createdAt" dynamodbav:"createdAt"`
+	OwnerID        string `json:"-" dynamodbav:"tenantId,omitempty"`
+	CompanyName    string `json:"companyName" dynamodbav:"companyName"`
+	NitOrTaxID     string `json:"nitOrTaxId" dynamodbav:"nitOrTaxId"`
+	NitKey         string `json:"nitKey" dynamodbav:"nitKey"` // digits-only NIT, unique across tenants
+	Plan           Plan   `json:"plan" dynamodbav:"plan"`
+	CreditsBalance int    `json:"creditsBalance" dynamodbav:"creditsBalance"`
+	TotalProcessed int    `json:"totalProcessed" dynamodbav:"totalProcessed"`
+	// McpEndpointEnc is the tenant MCP URL encrypted at rest (enc:v1...);
+	// McpEndpointMasked is the only form ever shown in the console.
+	McpEndpointEnc    string    `json:"mcpEndpointEnc" dynamodbav:"mcpEndpointUrl,omitempty"`
+	McpEndpointMasked string    `json:"mcpEndpointMasked" dynamodbav:"mcpEndpointUrlMasked,omitempty"`
+	AutoTopUpEnabled  bool      `json:"autoTopUpEnabled" dynamodbav:"autoTopUpEnabled"`
+	CreatedAt         time.Time `json:"createdAt" dynamodbav:"createdAt"`
+}
+
+// Role is a user's permission level inside a tenant.
+type Role string
+
+const (
+	// RoleAdmin manages API keys, MCP, billing, team and audit logs.
+	RoleAdmin Role = "ADMIN"
+	// RoleSpecialist sees and approves only PQRs routed to their area.
+	RoleSpecialist Role = "SPECIALIST"
+)
+
+// UserAccount is an individual employee of a tenant. Email and name are
+// encrypted at rest; EmailIndex is an HMAC-SHA3-512 blind index for sign-in.
+type UserAccount struct {
+	ID             string     `json:"id" dynamodbav:"id"`
+	TenantID       string     `json:"tenantId" dynamodbav:"tenantId"`
+	Role           Role       `json:"role" dynamodbav:"role"`
+	AreaID         string     `json:"areaId,omitempty" dynamodbav:"areaId,omitempty"`
+	EmailEnc       string     `json:"emailEnc" dynamodbav:"email"`
+	EmailMasked    string     `json:"emailMasked" dynamodbav:"emailMasked"`
+	EmailIndex     string     `json:"emailIndex" dynamodbav:"emailIndex"`
+	FullNameEnc    string     `json:"fullNameEnc" dynamodbav:"fullName"`
+	FullNameMasked string     `json:"fullNameMasked" dynamodbav:"fullNameMasked"`
+	PasswordHash   string     `json:"passwordHash,omitempty" dynamodbav:"passwordHash,omitempty"` // local mode only; Cognito holds it in AWS
+	IsActive       bool       `json:"isActive" dynamodbav:"isActive"`
+	CreatedAt      time.Time  `json:"createdAt" dynamodbav:"createdAt"`
+	LastLoginAt    *time.Time `json:"lastLoginAt,omitempty" dynamodbav:"lastLoginAt,omitempty"`
+}
+
+// AuditAction enumerates the sensitive actions recorded in SecurityAuditLog.
+type AuditAction string
+
+const (
+	AuditUserLogin        AuditAction = "USER_LOGIN"
+	AuditWorkspaceCreated AuditAction = "WORKSPACE_CREATED"
+	AuditUserInvited      AuditAction = "USER_INVITED"
+	AuditUserDeactivated  AuditAction = "USER_DEACTIVATED"
+	AuditApiKeyMinted     AuditAction = "API_KEY_MINTED"
+	AuditApiKeyRevoked    AuditAction = "API_KEY_REVOKED"
+	AuditMcpURLUpdated    AuditAction = "MCP_URL_UPDATED"
+	AuditAreaChanged      AuditAction = "AREA_CHANGED"
+	AuditPqrApproved      AuditAction = "PQR_APPROVED"
+	AuditCreditsToppedUp  AuditAction = "CREDITS_TOPPED_UP"
+)
+
+// SecurityAuditLog is an append-only record of a sensitive action.
+type SecurityAuditLog struct {
+	ID               string      `json:"id" dynamodbav:"id"`
+	TenantID         string      `json:"tenantId" dynamodbav:"tenantId"`
+	ActorUserID      string      `json:"actorUserId" dynamodbav:"actorUserId"`
+	ActorMaskedEmail string      `json:"actorMaskedEmail" dynamodbav:"actorMaskedEmail"`
+	Action           AuditAction `json:"action" dynamodbav:"action"`
+	TargetResourceID string      `json:"targetResourceId" dynamodbav:"targetResourceId"`
+	IPOrSource       string      `json:"ipOrSource" dynamodbav:"ipOrSource"`
+	Timestamp        time.Time   `json:"timestamp" dynamodbav:"timestamp"`
 }
 
 // ApiKey is a webhook credential. Only the SHA-256 hash of the raw key is stored.
@@ -70,7 +130,7 @@ type ApiKey struct {
 	ID         string     `json:"id" dynamodbav:"id"`
 	TenantID   string     `json:"tenantId" dynamodbav:"tenantId"`
 	KeyPrefix  string     `json:"keyPrefix" dynamodbav:"keyPrefix"`
-	KeyHash    string     `json:"-" dynamodbav:"keyHash"`
+	KeyHash    string     `json:"keyHash" dynamodbav:"keyHash"` // HMAC-SHA3-512, never the raw key
 	Label      string     `json:"label" dynamodbav:"label"`
 	IsActive   bool       `json:"isActive" dynamodbav:"isActive"`
 	LastUsedAt *time.Time `json:"lastUsedAt,omitempty" dynamodbav:"lastUsedAt,omitempty"`
@@ -79,13 +139,14 @@ type ApiKey struct {
 
 // DepartmentArea is an internal department a PQR can be routed to.
 type DepartmentArea struct {
-	ID              string `json:"id" dynamodbav:"id"`
-	TenantID        string `json:"tenantId" dynamodbav:"tenantId"`
-	Name            string `json:"name" dynamodbav:"name"`
-	Kind            string `json:"kind" dynamodbav:"kind"` // BILLING | MAINTENANCE | LEGAL | GENERAL
-	SpecialistName  string `json:"specialistName" dynamodbav:"specialistName"`
-	SpecialistEmail string `json:"specialistEmail" dynamodbav:"specialistEmail"`
-	SlaBusinessDays int    `json:"slaBusinessDays" dynamodbav:"slaBusinessDays"`
+	ID                    string `json:"id" dynamodbav:"id"`
+	TenantID              string `json:"tenantId" dynamodbav:"tenantId"`
+	Name                  string `json:"name" dynamodbav:"name"`
+	Kind                  string `json:"kind" dynamodbav:"kind"` // BILLING | MAINTENANCE | LEGAL | GENERAL
+	SpecialistName        string `json:"specialistName" dynamodbav:"specialistName"`
+	SpecialistEmailEnc    string `json:"specialistEmailEnc" dynamodbav:"specialistEmail"`
+	SpecialistEmailMasked string `json:"specialistEmailMasked" dynamodbav:"specialistEmailMasked"`
+	SlaBusinessDays       int    `json:"slaBusinessDays" dynamodbav:"slaBusinessDays"`
 }
 
 // Area kinds used by the router to pick MCP tools deterministically.
@@ -110,8 +171,10 @@ type PqrCase struct {
 	RadicadoNumber        string       `json:"radicadoNumber" dynamodbav:"radicadoNumber"`
 	Status                CaseStatus   `json:"status" dynamodbav:"status"`
 	LegalType             LegalType    `json:"legalType,omitempty" dynamodbav:"legalType,omitempty"`
-	RemitterName          string       `json:"remitterName" dynamodbav:"remitterName"`
-	RemitterEmail         string       `json:"remitterEmail" dynamodbav:"remitterEmail"`
+	RemitterNameEnc       string       `json:"remitterNameEnc" dynamodbav:"remitterName"`
+	RemitterNameMasked    string       `json:"remitterNameMasked" dynamodbav:"remitterNameMasked"`
+	RemitterEmailEnc      string       `json:"remitterEmailEnc" dynamodbav:"remitterEmail"`
+	RemitterEmailMasked   string       `json:"remitterEmailMasked" dynamodbav:"remitterEmailMasked"`
 	CustomerRef           string       `json:"customerRef,omitempty" dynamodbav:"customerRef,omitempty"`
 	Subject               string       `json:"subject" dynamodbav:"subject"`
 	RawBody               string       `json:"rawBody" dynamodbav:"rawBody"`
@@ -126,8 +189,11 @@ type PqrCase struct {
 	DraftResponse         string       `json:"draftResponse,omitempty" dynamodbav:"draftResponse,omitempty"`
 	FinalResponse         string       `json:"finalResponse,omitempty" dynamodbav:"finalResponse,omitempty"`
 	SecurityFlags         []string     `json:"securityFlags" dynamodbav:"securityFlags,omitempty"`
-	ClosedBy              string       `json:"closedBy,omitempty" dynamodbav:"closedBy,omitempty"`
+	ClosedByUserID        string       `json:"closedByUserId,omitempty" dynamodbav:"closedByUserId,omitempty"`
+	ClosedByLabel         string       `json:"closedByLabel,omitempty" dynamodbav:"closedByLabel,omitempty"`
 	AuditReportKey        string       `json:"auditReportKey,omitempty" dynamodbav:"auditReportKey,omitempty"`
+	NotificationStatus    string       `json:"notificationStatus,omitempty" dynamodbav:"notificationStatus,omitempty"` // QUEUED | SENT | PARTIAL | FAILED
+	NotifiedAt            *time.Time   `json:"notifiedAt,omitempty" dynamodbav:"notifiedAt,omitempty"`
 	CreatedAt             time.Time    `json:"createdAt" dynamodbav:"createdAt"`
 	ClosedAt              *time.Time   `json:"closedAt,omitempty" dynamodbav:"closedAt,omitempty"`
 }
@@ -214,4 +280,14 @@ func (c *PqrCase) LoadRoutingJSON() {
 	if c.SecurityFlags == nil {
 		c.SecurityFlags = []string{}
 	}
+}
+
+// RoutedTo reports whether the case is routed (with any weight) to areaID.
+func (c *PqrCase) RoutedTo(areaID string) bool {
+	for _, r := range c.AreaRouting {
+		if r.AreaID == areaID {
+			return true
+		}
+	}
+	return false
 }

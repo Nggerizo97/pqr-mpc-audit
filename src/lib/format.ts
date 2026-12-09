@@ -17,3 +17,6 @@ export const prettyJson = (s: string) => {
 };
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+
+/** Display-only bullet mask for API key prefixes: sk_live_9a8b•••• */
+export const maskKey = (prefix: string) => `${prefix}••••••••`;

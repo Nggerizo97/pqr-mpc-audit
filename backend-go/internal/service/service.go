@@ -34,6 +34,17 @@ type Config struct {
 	BillingWebhookSecret string
 	// KeyEnv is "test" or "live" (API key prefix).
 	KeyEnv string
+	// SandboxEnabled exposes the evaluator sandbox sign-in.
+	SandboxEnabled bool
+	// SandboxPassword is the password of the seeded sandbox users.
+	SandboxPassword string
+}
+
+// CloseNotifier delivers the close-out emails for an approved case. Locally it
+// runs in-process; in AWS it asynchronously invokes pqr-close-notifier, the
+// only function allowed to decrypt remitter/specialist PII.
+type CloseNotifier interface {
+	Notify(ctx context.Context, tenantID, caseID string) (NotificationResult, error)
 }
 
 // Deps wires the ports.
@@ -43,9 +54,24 @@ type Deps struct {
 	Analyzer   ai.Analyzer
 	Mailer     notify.Mailer
 	Dispatcher Dispatcher
-	Config     Config
-	Now        func() time.Time
-	HTTP       *http.Client
+	Notifier   CloseNotifier
+	Identity   IdentityProvider
+	// Hasher derives HMAC-SHA3-512 API-key digests and email blind indexes.
+	Hasher *security.KeyHasher
+	// PII encrypts remitter/specialist/user names and emails at rest.
+	PII security.Cipher
+	// ConfigCipher encrypts tenant integration settings (MCP endpoint URL).
+	ConfigCipher security.Cipher
+	Config       Config
+	Now          func() time.Time
+	HTTP         *http.Client
+}
+
+// InProcessNotifier sends close-out emails synchronously (local server, tests).
+type InProcessNotifier struct{ Deps *Deps }
+
+func (n InProcessNotifier) Notify(ctx context.Context, tenantID, caseID string) (NotificationResult, error) {
+	return n.Deps.SendCloseNotifications(ctx, tenantID, caseID)
 }
 
 func (d *Deps) now() time.Time {

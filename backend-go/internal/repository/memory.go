@@ -14,14 +14,18 @@ import (
 
 // memoryDB is the on-disk shape of local-data/db.json.
 type memoryDB struct {
-	Tenants   map[string]*domain.Tenant         `json:"tenants"`
-	TopUpRefs map[string]map[string]bool        `json:"topUpRefs"`
-	ApiKeys   map[string]*domain.ApiKey         `json:"apiKeys"`
-	KeyHashes map[string]string                 `json:"keyHashes"` // keyHash -> apiKey id
-	Areas     map[string]*domain.DepartmentArea `json:"areas"`
-	Cases     map[string]*domain.PqrCase        `json:"cases"`
-	Traces    map[string][]domain.McpTraceLog   `json:"traces"` // caseId -> traces
-	Ledger    map[string][]domain.BillingEntry  `json:"ledger"` // tenantId -> entries
+	Tenants   map[string]*domain.Tenant            `json:"tenants"`
+	NitKeys   map[string]string                    `json:"nitKeys"` // nitKey -> tenantId
+	Users     map[string]*domain.UserAccount       `json:"users"`
+	EmailIdx  map[string]string                    `json:"emailIndex"` // emailIndex -> userId
+	Audit     map[string][]domain.SecurityAuditLog `json:"audit"`      // tenantId -> entries
+	TopUpRefs map[string]map[string]bool           `json:"topUpRefs"`
+	ApiKeys   map[string]*domain.ApiKey            `json:"apiKeys"`
+	KeyHashes map[string]string                    `json:"keyHashes"` // keyHash -> apiKey id
+	Areas     map[string]*domain.DepartmentArea    `json:"areas"`
+	Cases     map[string]*domain.PqrCase           `json:"cases"`
+	Traces    map[string][]domain.McpTraceLog      `json:"traces"` // caseId -> traces
+	Ledger    map[string][]domain.BillingEntry     `json:"ledger"` // tenantId -> entries
 }
 
 // MemoryStore is a thread-safe in-memory Store with optional JSON persistence,
@@ -35,7 +39,8 @@ type MemoryStore struct {
 // NewMemoryStore loads path if it exists (pass "" for a purely in-memory store).
 func NewMemoryStore(path string) (*MemoryStore, error) {
 	s := &MemoryStore{path: path, db: memoryDB{
-		Tenants: map[string]*domain.Tenant{}, TopUpRefs: map[string]map[string]bool{},
+		Tenants: map[string]*domain.Tenant{}, NitKeys: map[string]string{}, Users: map[string]*domain.UserAccount{},
+		EmailIdx: map[string]string{}, Audit: map[string][]domain.SecurityAuditLog{}, TopUpRefs: map[string]map[string]bool{},
 		ApiKeys: map[string]*domain.ApiKey{}, KeyHashes: map[string]string{},
 		Areas: map[string]*domain.DepartmentArea{}, Cases: map[string]*domain.PqrCase{},
 		Traces: map[string][]domain.McpTraceLog{}, Ledger: map[string][]domain.BillingEntry{},
@@ -52,6 +57,22 @@ func NewMemoryStore(path string) (*MemoryStore, error) {
 	}
 	if err := json.Unmarshal(b, &s.db); err != nil {
 		return nil, err
+	}
+	for _, m := range []any{&s.db.NitKeys, &s.db.Users, &s.db.EmailIdx, &s.db.Audit} {
+		switch v := m.(type) {
+		case *map[string]string:
+			if *v == nil {
+				*v = map[string]string{}
+			}
+		case *map[string]*domain.UserAccount:
+			if *v == nil {
+				*v = map[string]*domain.UserAccount{}
+			}
+		case *map[string][]domain.SecurityAuditLog:
+			if *v == nil {
+				*v = map[string][]domain.SecurityAuditLog{}
+			}
+		}
 	}
 	return s, nil
 }
@@ -75,14 +96,101 @@ func (s *MemoryStore) persist() error {
 	return os.Rename(tmp, s.path)
 }
 
-func (s *MemoryStore) CreateTenant(_ context.Context, t domain.Tenant) error {
+func (s *MemoryStore) CreateWorkspace(_ context.Context, t domain.Tenant, admin domain.UserAccount) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.db.Tenants[t.ID]; ok {
 		return ErrConflict
 	}
+	if _, ok := s.db.NitKeys[t.NitKey]; ok && t.NitKey != "" {
+		return ErrNitTaken
+	}
+	if _, ok := s.db.EmailIdx[admin.EmailIndex]; ok {
+		return ErrEmailTaken
+	}
 	s.db.Tenants[t.ID] = &t
+	if t.NitKey != "" {
+		s.db.NitKeys[t.NitKey] = t.ID
+	}
+	s.db.Users[admin.ID] = &admin
+	s.db.EmailIdx[admin.EmailIndex] = admin.ID
 	return s.persist()
+}
+
+func (s *MemoryStore) CreateUser(_ context.Context, u domain.UserAccount) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.db.Tenants[u.TenantID]; !ok {
+		return ErrNotFound
+	}
+	if _, ok := s.db.EmailIdx[u.EmailIndex]; ok {
+		return ErrEmailTaken
+	}
+	s.db.Users[u.ID] = &u
+	s.db.EmailIdx[u.EmailIndex] = u.ID
+	return s.persist()
+}
+
+func (s *MemoryStore) GetUser(_ context.Context, id string) (domain.UserAccount, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.db.Users[id]
+	if !ok {
+		return domain.UserAccount{}, ErrNotFound
+	}
+	return *u, nil
+}
+
+func (s *MemoryStore) GetUserByEmailIndex(_ context.Context, idx string) (domain.UserAccount, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.db.EmailIdx[idx]
+	if !ok {
+		return domain.UserAccount{}, ErrNotFound
+	}
+	return *s.db.Users[id], nil
+}
+
+func (s *MemoryStore) ListUsers(_ context.Context, tenantID string) ([]domain.UserAccount, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []domain.UserAccount{}
+	for _, u := range s.db.Users {
+		if u.TenantID == tenantID {
+			out = append(out, *u)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *MemoryStore) UpdateUser(_ context.Context, u domain.UserAccount) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, ok := s.db.Users[u.ID]
+	if !ok || old.TenantID != u.TenantID {
+		return ErrNotFound
+	}
+	old.IsActive, old.LastLoginAt, old.AreaID = u.IsActive, u.LastLoginAt, u.AreaID
+	return s.persist()
+}
+
+func (s *MemoryStore) AppendAudit(_ context.Context, e domain.SecurityAuditLog) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db.Audit[e.TenantID] = append(s.db.Audit[e.TenantID], e)
+	return s.persist()
+}
+
+func (s *MemoryStore) ListAudit(_ context.Context, tenantID string, limit int) ([]domain.SecurityAuditLog, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	src := s.db.Audit[tenantID]
+	out := make([]domain.SecurityAuditLog, 0, len(src))
+	for i := len(src) - 1; i >= 0 && (limit <= 0 || len(out) < limit); i-- {
+		out = append(out, src[i])
+	}
+	return out, nil
 }
 
 func (s *MemoryStore) GetTenant(_ context.Context, id string) (domain.Tenant, error) {
@@ -95,14 +203,14 @@ func (s *MemoryStore) GetTenant(_ context.Context, id string) (domain.Tenant, er
 	return *t, nil
 }
 
-func (s *MemoryStore) UpdateTenantSettings(_ context.Context, id, url string, auto bool) (domain.Tenant, error) {
+func (s *MemoryStore) UpdateTenantSettings(_ context.Context, id, mcpEnc, mcpMasked string, auto bool) (domain.Tenant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.db.Tenants[id]
 	if !ok {
 		return domain.Tenant{}, ErrNotFound
 	}
-	t.McpEndpointURL, t.AutoTopUpEnabled = url, auto
+	t.McpEndpointEnc, t.McpEndpointMasked, t.AutoTopUpEnabled = mcpEnc, mcpMasked, auto
 	return *t, s.persist()
 }
 

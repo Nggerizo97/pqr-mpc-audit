@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local E2E: ingest -> MCP investigation -> 402 Payment Required -> signed top-up -> approve & close.
+# Local E2E: sign-up -> API key -> ingest -> MCP investigation -> RBAC specialist -> 402 -> signed top-up -> approve -> audit.
 # Runs fully offline against the Go local server (USE_LOCAL_MOCKS=true). No AWS credentials needed.
 set -euo pipefail
 
@@ -30,7 +30,7 @@ echo "▶ building local server"
 (cd "$ROOT/backend-go" && go build -o "$BIN" ./cmd/local-server)
 
 echo "▶ starting local server on $BASE (data: $DATA_DIR)"
-PORT="$PORT" LOCAL_DATA_DIR="$DATA_DIR" USE_LOCAL_MOCKS=true BILLING_WEBHOOK_SECRET="$SECRET" \
+PORT="$PORT" LOCAL_DATA_DIR="$DATA_DIR" USE_LOCAL_MOCKS=true BILLING_WEBHOOK_SECRET="$SECRET" SANDBOX_ENABLED=false \
   "$BIN" >"$DATA_DIR/server.log" 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 50); do curl -fs "$BASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
@@ -47,21 +47,33 @@ req() {
   BODY=$(cat "$DATA_DIR/body")
 }
 
-echo "▶ 1. sign up a tenant (Cognito PostConfirmation stand-in)"
-req POST /v1/dev/signup '{"companyName":"Administración Conjunto Altos del Río","nitOrTaxId":"900.555.123-4","email":"admin@altosdelrio.co"}'
+echo "▶ 1. company sign-up (tenant + ADMIN user)"
+SIGNUP='{"companyName":"Administración Conjunto Altos del Río","nitOrTaxId":"900.555.123-4","fullName":"Laura Méndez","email":"admin@altosdelrio.co","password":"Str0ng-Passw0rd"}'
+req POST /v1/auth/signup "$SIGNUP"
 check "signup returns 201" "$STATUS" "201"
-TOKEN=$(jq -r .token <<<"$BODY")
-API_KEY=$(jq -r .provisioned.rawApiKey <<<"$BODY")
-TENANT_ID=$(jq -r .provisioned.tenant.id <<<"$BODY")
-check "raw test key prefix" "${API_KEY:0:8}" "sk_test_"
-
-req GET /v1/console/me
+ADMIN_TOKEN=$(jq -r .token <<<"$BODY")
+TENANT_ID=$(jq -r .tenant.id <<<"$BODY")
+check "admin role" "$(jq -r .user.role <<<"$BODY")" "ADMIN"
+check "admin email masked" "$(jq -r .user.emailMasked <<<"$BODY")" "a***n@a**********.co"
 check "trial credit balance" "$(jq -r .tenant.creditsBalance <<<"$BODY")" "5"
 check "default areas provisioned" "$(jq '.areas | length' <<<"$BODY")" "3"
+MAINT_AREA=$(jq -r '.areas[] | select(.kind=="MAINTENANCE") | .id' <<<"$BODY")
+req POST /v1/auth/signup "$(jq -c '.email="otro@x.co"' <<<"$SIGNUP")"
+check "duplicate NIT rejected" "$(jq -r .error.code <<<"$BODY")" "nit_taken"
+req POST /v1/auth/login '{"email":"admin@altosdelrio.co","password":"wrong-password"}'
+check "wrong password rejected" "$STATUS" "401"
 
-echo "▶ 2. ingest a multi-area PQR via webhook"
+echo "▶ 2. mint an API key (raw value shown once)"
+TOKEN=$ADMIN_TOKEN
+req POST /v1/console/apikeys '{"label":"Formulario web"}'
+check "key minted" "$STATUS" "201"
+API_KEY=$(jq -r .rawApiKey <<<"$BODY")
+req GET /v1/console/apikeys
+grep -q "$API_KEY" <<<"$BODY" && fail "key list exposes raw key" || ok "key list shows prefix only"
+
+echo "▶ 3. ingest a multi-area PQR via webhook"
 PQR='{"remitterName":"Ana María Gómez","remitterEmail":"ana.gomez@example.co","customerRef":"APT-1204","subject":"Doble cobro de administración y filtración en el techo","body":"Buenos días. Me cobraron dos veces la cuota de administración de octubre (factura duplicada) y además hay una filtración en el techo de la habitación principal desde las lluvias. Solicito el reembolso del cobro duplicado y la reparación por garantía."}'
-TOKEN_SAVED=$TOKEN; TOKEN=""; APIKEY_HDR="sk_test_invalid"
+TOKEN=""; APIKEY_HDR="sk_test_invalid"
 req POST /v1/pqr/ingest "$PQR"
 check "invalid API key rejected" "$STATUS" "401"
 APIKEY_HDR="$API_KEY"
@@ -69,9 +81,9 @@ req POST /v1/pqr/ingest "$PQR"
 check "ingest accepted" "$STATUS" "202"
 CASE_ID=$(jq -r .caseId <<<"$BODY")
 check "credits remaining after ingest" "$(jq -r .creditsRemaining <<<"$BODY")" "4"
-APIKEY_HDR=""; TOKEN=$TOKEN_SAVED
+APIKEY_HDR=""; TOKEN=$ADMIN_TOKEN
 
-echo "▶ 3. wait for the MCP agent worker"
+echo "▶ 4. wait for the MCP agent worker"
 for _ in $(seq 1 50); do
   req GET "/v1/console/pqr/$CASE_ID"
   [[ "$(jq -r .case.status <<<"$BODY")" == "READY_FOR_REVIEW" ]] && break
@@ -88,22 +100,46 @@ for tool in consultar_estado_cartera calcular_dias_habiles_co verificar_garantia
   check "MCP trace $tool" "$(jq -r --arg t "$tool" '[.traces[] | select(.toolName==$t)][0].status' <<<"$BODY")" "SUCCESS"
 done
 grep -q "nota crédito" <<<"$(jq -r .case.draftResponse <<<"$BODY")" && ok "draft cites MCP evidence (nota crédito)" || fail "draft missing MCP evidence"
+check "remitter email masked in console" "$(jq -r .case.remitterEmailMasked <<<"$BODY")" "a***z@e******.co"
 
-echo "▶ 4. security: malicious PDF and prompt injection"
+echo "▶ 5. PII encrypted at rest"
+grep -q "ana.gomez@example.co" "$DATA_DIR/db.json" && fail "raw remitter email found in db.json" || ok "no raw remitter email in db.json"
+grep -q "Ana María Gómez" "$DATA_DIR/db.json" && fail "raw remitter name found in db.json" || ok "no raw remitter name in db.json"
+grep -q "admin@altosdelrio.co" "$DATA_DIR/db.json" && fail "raw user email found in db.json" || ok "no raw user email in db.json"
+grep -q '"remitterEmailEnc": "enc:v1:' "$DATA_DIR/db.json" && ok "remitter email stored as enc:v1 blob" || fail "ciphertext missing"
+
+echo "▶ 6. RBAC: invite a maintenance SPECIALIST"
+req POST /v1/console/team "$(jq -cn --arg a "$MAINT_AREA" '{fullName:"Pedro Pérez",email:"pedro@altosdelrio.co",areaId:$a,role:"SPECIALIST",temporaryPassword:"Temp-Passw0rd"}')"
+check "specialist invited" "$STATUS" "201"
+TOKEN=""
+req POST /v1/auth/login '{"email":"pedro@altosdelrio.co","password":"Temp-Passw0rd"}'
+check "specialist signs in" "$STATUS" "200"
+SPEC_TOKEN=$(jq -r .token <<<"$BODY")
+TOKEN=$SPEC_TOKEN
+req GET /v1/console/pqr
+check "specialist sees the case routed to maintenance" "$(jq -r '.items[0].id' <<<"$BODY")" "$CASE_ID"
+for path in /v1/console/apikeys /v1/console/team /v1/console/audit /v1/console/ledger; do
+  req GET "$path"
+  check "specialist blocked from $path" "$STATUS" "403"
+done
+req GET /v1/console/me
+check "specialist cannot see credits" "$(jq -r '.tenant.creditsBalance // "hidden"' <<<"$BODY")" "hidden"
+
+echo "▶ 7. security: malicious PDF"
 EVIL=$(printf '%%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj' | base64 | tr -d '\n')
 TOKEN=""; APIKEY_HDR="$API_KEY"
 req POST /v1/pqr/ingest "$(jq -c --arg b "$EVIL" '. + {attachments:[{filename:"soporte.pdf",contentType:"application/pdf",contentBase64:$b}]}' <<<"$PQR")"
 check "malicious PDF -> 422" "$STATUS" "422"
 check "case flagged REJECTED_SECURITY" "$(jq -r .result.status <<<"$BODY")" "REJECTED_SECURITY"
 
-echo "▶ 5. exhaust credits -> HTTP 402"
+echo "▶ 8. exhaust credits -> HTTP 402"
 for _ in 1 2 3; do req POST /v1/pqr/ingest "$PQR"; done
 check "last trial credit consumed" "$(jq -r .creditsRemaining <<<"$BODY")" "0"
 req POST /v1/pqr/ingest "$PQR"
 check "no credits -> 402 Payment Required" "$STATUS" "402"
-APIKEY_HDR=""; TOKEN=$TOKEN_SAVED
+APIKEY_HDR=""; TOKEN=$ADMIN_TOKEN
 
-echo "▶ 6. signed payment gateway webhook (+50 credits, idempotent)"
+echo "▶ 9. signed payment gateway webhook (+50 credits, idempotent)"
 EVENT=$(jq -cn --arg t "$TENANT_ID" '{event:"transaction.updated",gateway:"WOMPI_SIM",reference:"E2E-REF-0001",status:"APPROVED",tenantId:$t,credits:50,amountUsd:25}')
 SIG="sha256=$(printf '%s' "$EVENT" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $NF}')"
 STATUS=$(curl -s -o "$DATA_DIR/body" -w '%{http_code}' -X POST "$BASE/v1/billing/webhook/simulate" -H "X-Signature: sha256=forged" --data-binary "$EVENT")
@@ -118,24 +154,35 @@ check "plan upgraded" "$(jq -r .tenant.plan <<<"$BODY")" "PAYG"
 TOKEN=""; APIKEY_HDR="$API_KEY"
 req POST /v1/pqr/ingest "$PQR"
 check "ingest works again after top-up" "$STATUS" "202"
-APIKEY_HDR=""; TOKEN=$TOKEN_SAVED
+APIKEY_HDR=""
 
-echo "▶ 7. human approval -> dual email + audit archive"
+echo "▶ 10. specialist approves -> dual email (PII decrypted only at dispatch)"
+TOKEN=$SPEC_TOKEN
 req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
 check "approve & close" "$STATUS" "200"
 check "case closed" "$(jq -r .case.status <<<"$BODY")" "CLOSED"
-check "dual email sent" "$(jq '.emails | length' <<<"$BODY")" "2"
-check "remitter email" "$(jq -r '.emails[] | select(.kind=="REMITTER_RESPONSE") | .to[0]' <<<"$BODY")" "ana.gomez@example.co"
+check "notification sent" "$(jq -r .notification.status <<<"$BODY")" "SENT"
+check "dual email sent" "$(jq '.notification.emails | length' <<<"$BODY")" "2"
+check "remitter recipient masked in response" "$(jq -r '.notification.emails[] | select(.kind=="REMITTER_RESPONSE") | .toMasked[0]' <<<"$BODY")" "a***z@e******.co"
+SUBJECT=$(jq -r '.notification.emails[] | select(.kind=="SPECIALIST_AUDIT") | .subject' <<<"$BODY")
+[[ "$SUBJECT" == *"cerrada por Especialista (ID: usr_"* && "$SUBJECT" != *"@"* ]] && ok "audit subject has no email ($SUBJECT)" || fail "audit subject: $SUBJECT"
+grep -q "ana.gomez@example.co\|pedro@altosdelrio.co" "$DATA_DIR/outbox.jsonl" && fail "raw email in outbox" || ok "outbox log holds masked recipients only"
 AUDIT_KEY=$(jq -r .case.auditReportKey <<<"$BODY")
-[[ -f "$DATA_DIR/blobs/$AUDIT_KEY" ]] && ok "audit report archived ($AUDIT_KEY)" || fail "audit report missing"
+[[ -f "$DATA_DIR/blobs/$AUDIT_KEY" ]] && ok "audit report archived" || fail "audit report missing"
 req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
 check "double approval blocked" "$STATUS" "409"
 TOKEN=""; req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
 check "approval without session rejected" "$STATUS" "401"
-TOKEN=$TOKEN_SAVED
 
+echo "▶ 11. ledger and security audit log"
+TOKEN=$ADMIN_TOKEN
 req GET /v1/console/ledger
 check "ledger entries (1 trial + 6 consumption + 1 top-up)" "$(jq '.items | length' <<<"$BODY")" "8"
+req GET /v1/console/audit
+for action in WORKSPACE_CREATED USER_LOGIN API_KEY_MINTED USER_INVITED CREDITS_TOPPED_UP PQR_APPROVED; do
+  check "audit log has $action" "$(jq --arg a "$action" '[.items[] | select(.action==$a)] | length > 0' <<<"$BODY")" "true"
+done
+grep -q "@altosdelrio.co" <<<"$BODY" && fail "audit log exposes raw emails" || ok "audit log actors are masked"
 
 echo
 echo "Result: $PASS passed, $FAIL failed"

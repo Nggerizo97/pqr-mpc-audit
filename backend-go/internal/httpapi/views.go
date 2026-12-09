@@ -1,0 +1,147 @@
+package httpapi
+
+import (
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
+)
+
+// View models: the only shapes the console API ever returns. They carry masked
+// PII only; ciphertext, hashes and password digests never leave the server.
+
+type UserView struct {
+	ID             string      `json:"id"`
+	ShortID        string      `json:"shortId"`
+	Role           domain.Role `json:"role"`
+	AreaID         string      `json:"areaId,omitempty"`
+	AreaName       string      `json:"areaName,omitempty"`
+	EmailMasked    string      `json:"emailMasked"`
+	FullNameMasked string      `json:"fullNameMasked"`
+	IsActive       bool        `json:"isActive"`
+	CreatedAt      time.Time   `json:"createdAt"`
+	LastLoginAt    *time.Time  `json:"lastLoginAt,omitempty"`
+}
+
+func userView(u domain.UserAccount, areas []domain.DepartmentArea) UserView {
+	v := UserView{ID: u.ID, ShortID: security.ShortUserID(u.ID), Role: u.Role, AreaID: u.AreaID, EmailMasked: u.EmailMasked,
+		FullNameMasked: u.FullNameMasked, IsActive: u.IsActive, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt}
+	for _, a := range areas {
+		if a.ID == u.AreaID {
+			v.AreaName = a.Name
+		}
+	}
+	return v
+}
+
+type TenantView struct {
+	ID                string      `json:"id"`
+	CompanyName       string      `json:"companyName"`
+	NitOrTaxID        string      `json:"nitOrTaxId,omitempty"`
+	Plan              domain.Plan `json:"plan,omitempty"`
+	CreditsBalance    *int        `json:"creditsBalance,omitempty"`
+	TotalProcessed    *int        `json:"totalProcessed,omitempty"`
+	McpEndpointMasked string      `json:"mcpEndpointMasked,omitempty"`
+	McpConfigured     bool        `json:"mcpConfigured"`
+	AutoTopUpEnabled  bool        `json:"autoTopUpEnabled"`
+	CreatedAt         *time.Time  `json:"createdAt,omitempty"`
+}
+
+// tenantView exposes billing and integration fields to admins only.
+func tenantView(t domain.Tenant, admin bool) TenantView {
+	v := TenantView{ID: t.ID, CompanyName: t.CompanyName}
+	if admin {
+		v.NitOrTaxID, v.Plan, v.CreditsBalance, v.TotalProcessed = t.NitOrTaxID, t.Plan, &t.CreditsBalance, &t.TotalProcessed
+		v.McpEndpointMasked, v.McpConfigured, v.AutoTopUpEnabled, v.CreatedAt = t.McpEndpointMasked, t.McpEndpointEnc != "", t.AutoTopUpEnabled, &t.CreatedAt
+	}
+	return v
+}
+
+type AreaView struct {
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	Kind                  string `json:"kind"`
+	SpecialistName        string `json:"specialistName"`
+	SpecialistEmailMasked string `json:"specialistEmailMasked"`
+	SlaBusinessDays       int    `json:"slaBusinessDays"`
+}
+
+func areaView(a domain.DepartmentArea) AreaView {
+	return AreaView{a.ID, a.Name, a.Kind, a.SpecialistName, a.SpecialistEmailMasked, a.SlaBusinessDays}
+}
+
+func areaViews(as []domain.DepartmentArea) []AreaView {
+	out := make([]AreaView, 0, len(as))
+	for _, a := range as {
+		out = append(out, areaView(a))
+	}
+	return out
+}
+
+type CaseView struct {
+	ID                    string              `json:"id"`
+	RadicadoNumber        string              `json:"radicadoNumber"`
+	Status                domain.CaseStatus   `json:"status"`
+	LegalType             domain.LegalType    `json:"legalType,omitempty"`
+	RemitterNameMasked    string              `json:"remitterNameMasked"`
+	RemitterEmailMasked   string              `json:"remitterEmailMasked"`
+	CustomerRef           string              `json:"customerRef,omitempty"`
+	Subject               string              `json:"subject"`
+	RawBody               string              `json:"rawBody"`
+	AttachmentKeys        []string            `json:"attachmentKeys"`
+	PrimaryAreaID         string              `json:"primaryAreaId,omitempty"`
+	AreaRouting           []domain.AreaWeight `json:"areaRouting"`
+	SlaDeadline           *time.Time          `json:"slaDeadline,omitempty"`
+	SlaBusinessDays       int                 `json:"slaBusinessDays,omitempty"`
+	BusinessDaysRemaining int                 `json:"businessDaysRemaining"`
+	AiSummary             string              `json:"aiSummary,omitempty"`
+	DraftResponse         string              `json:"draftResponse,omitempty"`
+	FinalResponse         string              `json:"finalResponse,omitempty"`
+	SecurityFlags         []string            `json:"securityFlags"`
+	ClosedByLabel         string              `json:"closedByLabel,omitempty"`
+	AuditReportKey        string              `json:"auditReportKey,omitempty"`
+	NotificationStatus    string              `json:"notificationStatus,omitempty"`
+	CreatedAt             time.Time           `json:"createdAt"`
+	ClosedAt              *time.Time          `json:"closedAt,omitempty"`
+}
+
+func caseView(c domain.PqrCase) CaseView {
+	c.LoadRoutingJSON()
+	routing := c.AreaRouting
+	if routing == nil {
+		routing = []domain.AreaWeight{}
+	}
+	return CaseView{c.ID, c.RadicadoNumber, c.Status, c.LegalType, c.RemitterNameMasked, c.RemitterEmailMasked, c.CustomerRef,
+		c.Subject, c.RawBody, c.AttachmentKeys, c.PrimaryAreaID, routing, c.SlaDeadline, c.SlaBusinessDays, c.BusinessDaysRemaining,
+		c.AiSummary, c.DraftResponse, c.FinalResponse, c.SecurityFlags, c.ClosedByLabel, c.AuditReportKey, c.NotificationStatus,
+		c.CreatedAt, c.ClosedAt}
+}
+
+type KeyView struct {
+	ID         string     `json:"id"`
+	KeyPrefix  string     `json:"keyPrefix"`
+	Label      string     `json:"label"`
+	IsActive   bool       `json:"isActive"`
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+	CreatedAt  time.Time  `json:"createdAt"`
+}
+
+func keyView(k domain.ApiKey) KeyView {
+	return KeyView{k.ID, k.KeyPrefix, k.Label, k.IsActive, k.LastUsedAt, k.CreatedAt}
+}
+
+// clientSource describes where a request came from for the audit log. The
+// remote address is the TCP peer locally and the Function URL source IP in AWS
+// (X-Forwarded-For is client-controlled and therefore ignored).
+func clientSource(r *http.Request, channel string) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if host == "" {
+		host = "unknown"
+	}
+	return host + " · " + channel
+}

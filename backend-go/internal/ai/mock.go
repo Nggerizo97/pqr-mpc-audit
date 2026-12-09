@@ -84,8 +84,8 @@ func TemplateDraft(in DraftInput) string {
 	var b strings.Builder
 	c := in.Case
 	fmt.Fprintf(&b, "Bogotá D.C., %s\n\n", c.CreatedAt.In(sla.Bogota).Format("02/01/2006"))
-	fmt.Fprintf(&b, "Señor(a) %s\nRef.: Radicado %s — %s\n\n", c.RemitterName, c.RadicadoNumber, c.Subject)
-	fmt.Fprintf(&b, "Respetado(a) %s:\n\n", c.RemitterName)
+	fmt.Fprintf(&b, "Señor(a) %s\nRef.: Radicado %s — %s\n\n", RemitterPlaceholder, c.RadicadoNumber, c.Subject)
+	fmt.Fprintf(&b, "Respetado(a) %s:\n\n", RemitterPlaceholder)
 	fmt.Fprintf(&b, "En atención a su %s, radicado bajo el número %s, %s se permite dar respuesta en los siguientes términos:\n\n",
 		strings.ToLower(string(in.Analysis.LegalType)), c.RadicadoNumber, in.Company)
 	n := 1

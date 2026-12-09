@@ -1,4 +1,8 @@
-import { defineFunction } from "@aws-amplify/backend";
+import { defineGoFunction } from "../go-function";
 
-/** Authenticated tenant actions that must not be plain model writes (key minting, validated settings, draft edits). */
-export const consoleApi = defineFunction({ name: "console-api", entry: "./handler.ts", timeoutSeconds: 10, resourceGroupName: "data" });
+/**
+ * Tenant console API (Go, Function URL): company sign-up, Cognito-authenticated
+ * RBAC console, team management, audit log, approvals and the Test Console proxy.
+ * Source: backend-go/cmd/lambda/console-api
+ */
+export const consoleApi = defineGoFunction({ cmd: "console-api", timeoutSeconds: 20, memoryMB: 512, resourceGroupName: "data" });

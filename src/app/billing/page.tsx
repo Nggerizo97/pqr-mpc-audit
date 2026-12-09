@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AppShell, Card, Modal, useTenant } from "@/components/AppShell";
-import { api, ApiError } from "@/lib/api";
+import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
+import { Alert, Spinner } from "@/components/ui";
+import { api, errorText } from "@/lib/api";
 import type { BillingEntry, CreditPack } from "@/lib/types";
 import { cx, fmtDateTime, fmtUsd } from "@/lib/format";
 
 export default function BillingPage() {
   return (
-    <AppShell>
+    <AppShell adminOnly>
       <Billing />
     </AppShell>
   );
@@ -21,7 +22,8 @@ const txStyle: Record<BillingEntry["transactionType"], string> = {
 };
 
 function Billing() {
-  const { tenant, refreshTenant } = useTenant();
+  const { me, refreshMe } = useMe();
+  const tenant = me?.tenant;
   const [ledger, setLedger] = useState<BillingEntry[]>([]);
   const [packs, setPacks] = useState<CreditPack[]>([]);
   const [pack, setPack] = useState<CreditPack | null>(null);
@@ -48,9 +50,9 @@ function Billing() {
       await new Promise((r) => setTimeout(r, 900)); // gateway round-trip feel
       await api.checkout(pack.id);
       setStep("done");
-      await Promise.all([load(), refreshTenant()]);
+      await Promise.all([load(), refreshMe()]);
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : String(e));
+      setErr(errorText(e));
       setStep("form");
     }
   }
@@ -79,7 +81,7 @@ function Billing() {
         </div>
       </div>
 
-      <Card title="Buy credits · Payment Gateway Simulator (Wompi / Stripe-style signed webhook)">
+      <Card title="Buy credits">
         <div className="grid gap-3 sm:grid-cols-3">
           {packs.map((p) => (
             <div key={p.id} className="rounded-xl border border-slate-200 p-4">
@@ -94,8 +96,8 @@ function Billing() {
           ))}
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          The simulator signs an <code>APPROVED</code> event with HMAC-SHA256 and sends it through the same verification path as a real gateway webhook.
-          Credits are added atomically and exactly once per payment reference.
+          Payments run in simulation mode: the confirmation goes through the same signed-webhook verification a real gateway (Wompi, Stripe) uses,
+          and credits are added exactly once per payment.
         </p>
       </Card>
 
@@ -121,7 +123,7 @@ function Billing() {
         </div>
       </Card>
 
-      <Modal open={!!pack} onClose={() => setPack(null)} title="Checkout · Gateway Simulator">
+      <Modal open={!!pack} onClose={() => setPack(null)} title="Checkout (simulation)">
         {pack && step !== "done" && (
           <div className="space-y-3">
             <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3">
@@ -135,9 +137,9 @@ function Billing() {
               <input readOnly value="123" className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono" />
             </div>
             <p className="text-xs text-slate-500">Simulation only — no real card data is collected or charged.</p>
-            {err && <p className="rounded bg-rose-50 px-2 py-1 text-sm text-rose-700">{err}</p>}
-            <button onClick={pay} disabled={step === "processing"} className="w-full rounded-md bg-emerald-600 py-2.5 font-semibold text-white disabled:opacity-60">
-              {step === "processing" ? "Waiting for gateway webhook…" : `Pay ${fmtUsd(pack.amountUsd)}`}
+            {err && <Alert>{err}</Alert>}
+            <button onClick={pay} disabled={step === "processing"} className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 py-2.5 font-semibold text-white disabled:opacity-60">
+              {step === "processing" ? <><Spinner /> Confirming payment…</> : `Pay ${fmtUsd(pack.amountUsd)}`}
             </button>
           </div>
         )}

@@ -7,23 +7,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	cip "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"golang.org/x/crypto/sha3"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/blob"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 )
 
@@ -52,39 +60,76 @@ type Options struct {
 	DataDir string
 }
 
+func deriveKey(master []byte, label string) []byte {
+	h := sha3.New256()
+	h.Write([]byte("pqr/v1/" + label + "|"))
+	h.Write(master)
+	return h.Sum(nil)
+}
+
 // Build wires service.Deps according to the environment:
 //
-//	USE_LOCAL_MOCKS=true  → MemoryStore + MockAnalyzer + OutboxMailer + local blob (no AWS calls at all)
-//	otherwise             → DynamoDB + Bedrock (+Guardrail) + SES (or outbox if MAIL_MODE=outbox) + S3
-func Build(ctx context.Context, o Options) (*service.Deps, error) {
+//	USE_LOCAL_MOCKS=true  → MemoryStore + MockAnalyzer + OutboxMailer + local blob + AES-GCM + local identity
+//	otherwise             → DynamoDB + Bedrock (+Guardrail) + SES + S3 + KMS envelope + Cognito
+func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	mocks := Bool("USE_LOCAL_MOCKS", o.Local)
 	d := &service.Deps{Config: service.Config{
-		DefaultMcpURL:        Env("MCP_DEMO_URL", "http://localhost:8080/v1/mcp/demo"),
-		McpSharedToken:       os.Getenv("MCP_SHARED_TOKEN"),
-		AllowLocalNetwork:    o.Local && Bool("ALLOW_LOCAL_MCP", true),
-		BillingWebhookSecret: os.Getenv("BILLING_WEBHOOK_SECRET"),
-		KeyEnv:               Env("API_KEY_ENV", "test"),
+		DefaultMcpURL:     Env("MCP_DEMO_URL", "http://localhost:8080/v1/mcp/demo"),
+		McpSharedToken:    os.Getenv("MCP_SHARED_TOKEN"),
+		AllowLocalNetwork: o.Local && Bool("ALLOW_LOCAL_MCP", true),
+		KeyEnv:            Env("API_KEY_ENV", "test"),
+		SandboxEnabled:    Bool("SANDBOX_ENABLED", o.Local),
 	}}
+	x := &Extras{}
+
 	if mocks {
+		pepper := LocalSecret(o.DataDir, "API_KEY_HMAC_PEPPER", func() string { return security.RandomHex(32) })
+		piiKey := security.DecodeSecret(LocalSecret(o.DataDir, "PII_ENCRYPTION_KEY", func() string { return security.RandomHex(32) }))
+		d.Config.BillingWebhookSecret = LocalSecret(o.DataDir, "BILLING_WEBHOOK_SECRET", func() string { return security.RandomHex(24) })
+		d.Config.SandboxPassword = LocalSecret(o.DataDir, "SANDBOX_PASSWORD", func() string { return "Sbx-" + security.RandomHex(10) })
+		sessionSecret := security.DecodeSecret(LocalSecret(o.DataDir, "SESSION_SIGNING_SECRET", func() string { return security.RandomHex(32) }))
+		if err := wireCrypto(d, []byte(pepper), piiKey, nil); err != nil {
+			return nil, nil, err
+		}
 		st, err := repository.NewMemoryStore(filepath.Join(o.DataDir, "db.json"))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		d.Store = st
 		d.Analyzer = ai.MockAnalyzer{}
 		d.Mailer = &notify.OutboxMailer{Path: filepath.Join(o.DataDir, "outbox.jsonl")}
 		d.Blob = blob.Local{Root: filepath.Join(o.DataDir, "blobs")}
-		log.Printf("bootstrap: USE_LOCAL_MOCKS=true (memory store, deterministic AI, outbox mail) data=%s", o.DataDir)
-		return d, nil
+		d.Identity = service.LocalIdentity{}
+		d.Notifier = service.InProcessNotifier{Deps: d}
+		x.SessionTokens = &auth.SessionTokens{Secret: sessionSecret, TTL: 8 * time.Hour, Lookup: d.Store.GetUser}
+		x.Auth = x.SessionTokens
+		log.Printf("bootstrap: USE_LOCAL_MOCKS=true (memory store, deterministic AI, outbox mail, AES-256-GCM PII) data=%s", o.DataDir)
+		return d, x, nil
 	}
 
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("aws config: %w", err)
+		return nil, nil, fmt.Errorf("aws config: %w", err)
 	}
+	if err := ResolveAmplifySecrets(ctx, ssm.NewFromConfig(cfg)); err != nil {
+		return nil, nil, err
+	}
+	d.Config.McpSharedToken = os.Getenv("MCP_SHARED_TOKEN")
+	d.Config.BillingWebhookSecret = os.Getenv("BILLING_WEBHOOK_SECRET")
+	d.Config.SandboxPassword = os.Getenv("SANDBOX_PASSWORD")
+	d.Config.SandboxEnabled = d.Config.SandboxEnabled && d.Config.SandboxPassword != ""
+
+	var kmsClient *kms.Client
+	if os.Getenv("PII_KMS_KEY_ID") != "" || os.Getenv("CONFIG_KMS_KEY_ID") != "" {
+		kmsClient = kms.NewFromConfig(cfg)
+	}
+	if err := wireCrypto(d, []byte(os.Getenv("API_KEY_HMAC_PEPPER")), security.DecodeSecret(os.Getenv("PII_ENCRYPTION_KEY")), kmsClient); err != nil {
+		return nil, nil, err
+	}
+
 	tables := repository.DynamoTablesFromEnv()
 	if tables.Tenant == "" {
-		return nil, fmt.Errorf("TENANT_TABLE and the other *_TABLE variables are required when USE_LOCAL_MOCKS=false")
+		return nil, nil, fmt.Errorf("TENANT_TABLE and the other *_TABLE variables are required when USE_LOCAL_MOCKS=false")
 	}
 	d.Store = repository.NewDynamoStore(dynamodb.NewFromConfig(cfg), tables)
 	d.Analyzer = &ai.BedrockAnalyzer{
@@ -94,7 +139,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, error) {
 		GuardrailVersion: Env("BEDROCK_GUARDRAIL_VERSION", "DRAFT"),
 	}
 	if Env("MAIL_MODE", "ses") == "outbox" || os.Getenv("SES_FROM_EMAIL") == "" {
-		d.Mailer = &notify.OutboxMailer{} // logs to CloudWatch
+		d.Mailer = &notify.OutboxMailer{} // logs masked recipients to CloudWatch
 	} else {
 		d.Mailer = &notify.SESMailer{Client: sesv2.NewFromConfig(cfg), From: os.Getenv("SES_FROM_EMAIL")}
 	}
@@ -103,10 +148,58 @@ func Build(ctx context.Context, o Options) (*service.Deps, error) {
 	} else {
 		d.Blob = blob.Local{Root: filepath.Join(os.TempDir(), "pqr-blobs")}
 	}
+	lc := lambda.NewFromConfig(cfg)
 	if fn := os.Getenv("WORKER_FUNCTION_NAME"); fn != "" {
-		d.Dispatcher = LambdaDispatcher{Client: lambda.NewFromConfig(cfg), FunctionName: fn}
+		d.Dispatcher = LambdaDispatcher{Client: lc, FunctionName: fn}
 	}
-	return d, nil
+	if fn := os.Getenv("CLOSE_NOTIFIER_FUNCTION_NAME"); fn != "" {
+		d.Notifier = LambdaCloseNotifier{Client: lc, FunctionName: fn}
+	}
+	if pool := os.Getenv("USER_POOL_ID"); pool != "" {
+		ci := service.CognitoIdentity{Client: cip.NewFromConfig(cfg), UserPoolID: pool, ClientID: os.Getenv("USER_POOL_CLIENT_ID")}
+		d.Identity = ci
+		x.Cognito = &ci
+		x.Auth = &auth.CognitoVerifier{Region: cfg.Region, UserPoolID: pool, ClientID: ci.ClientID, Lookup: d.Store.GetUser,
+			HTTP: &http.Client{Timeout: 5 * time.Second}}
+	}
+	return d, x, nil
+}
+
+// Extras are the console-auth pieces that only some entrypoints need.
+type Extras struct {
+	Auth          auth.Authenticator
+	SessionTokens *auth.SessionTokens
+	Cognito       *service.CognitoIdentity
+}
+
+// wireCrypto sets the API-key hasher and the PII / config ciphers. With KMS
+// key ids, each value gets its own KMS data key (envelope encryption); the
+// PII key and the config key are separate so IAM can allow kms:Decrypt on the
+// PII key to pqr-close-notifier only.
+func wireCrypto(d *service.Deps, pepper, aesKey []byte, kmsClient *kms.Client) error {
+	h, err := security.NewKeyHasher(pepper)
+	if err != nil {
+		return err
+	}
+	d.Hasher = h
+	if kmsClient != nil {
+		d.PII = &security.KMSEnvelopeCipher{Client: kmsClient, KeyID: os.Getenv("PII_KMS_KEY_ID")}
+		d.ConfigCipher = &security.KMSEnvelopeCipher{Client: kmsClient, KeyID: Env("CONFIG_KMS_KEY_ID", os.Getenv("PII_KMS_KEY_ID"))}
+		return nil
+	}
+	if len(aesKey) != 32 {
+		return fmt.Errorf("PII_ENCRYPTION_KEY must be 32 bytes (64 hex chars); got %d bytes", len(aesKey))
+	}
+	pii, err := security.NewAESGCMCipher(deriveKey(aesKey, "pii"))
+	if err != nil {
+		return err
+	}
+	cfgC, err := security.NewAESGCMCipher(deriveKey(aesKey, "config"))
+	if err != nil {
+		return err
+	}
+	d.PII, d.ConfigCipher = pii, cfgC
+	return nil
 }
 
 // WorkerEvent is the async payload sent to pqr-mcp-agent-worker.
@@ -122,9 +215,23 @@ type LambdaDispatcher struct {
 }
 
 func (l LambdaDispatcher) Dispatch(ctx context.Context, tenantID, caseID string) error {
-	b, _ := json.Marshal(WorkerEvent{TenantID: tenantID, CaseID: caseID})
-	_, err := l.Client.Invoke(ctx, &lambda.InvokeInput{
-		FunctionName: aws.String(l.FunctionName), InvocationType: types.InvocationTypeEvent, Payload: b,
-	})
+	return invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID})
+}
+
+// LambdaCloseNotifier asynchronously invokes pqr-close-notifier, which alone
+// may decrypt PII to send the emails.
+type LambdaCloseNotifier struct {
+	Client       *lambda.Client
+	FunctionName string
+}
+
+func (l LambdaCloseNotifier) Notify(ctx context.Context, tenantID, caseID string) (service.NotificationResult, error) {
+	err := invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID})
+	return service.NotificationResult{Status: "QUEUED"}, err
+}
+
+func invokeAsync(ctx context.Context, c *lambda.Client, fn string, payload any) error {
+	b, _ := json.Marshal(payload)
+	_, err := c.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(fn), InvocationType: types.InvocationTypeEvent, Payload: b})
 	return err
 }

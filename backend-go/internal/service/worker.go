@@ -91,7 +91,15 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	// 3. MCP investigation. tenantId comes from the case record (bound to the
 	// API key at ingest) and customerId from the authenticated webhook payload;
 	// the LLM only contributes the validated warranty component enum.
-	endpoint := tenant.McpEndpointURL
+	// The tenant's MCP URL is encrypted at rest (config key; only this worker may decrypt it).
+	endpoint := ""
+	if tenant.McpEndpointEnc != "" && w.ConfigCipher != nil {
+		if u, err := w.ConfigCipher.Open(ctx, tenant.McpEndpointEnc, security.AAD(tenantID, "tenant.mcpEndpointUrl")); err == nil {
+			endpoint = u
+		} else {
+			c.SecurityFlags = append(c.SecurityFlags, "MCP_URL_DECRYPT_FAILED")
+		}
+	}
 	if endpoint == "" || security.ValidateMcpURL(endpoint, w.Config.AllowLocalNetwork) != nil {
 		endpoint = w.Config.DefaultMcpURL
 	}

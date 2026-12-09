@@ -18,7 +18,7 @@ import (
 
 // DynamoTables names the Amplify Data tables (injected by amplify/backend.ts).
 type DynamoTables struct {
-	Tenant, ApiKey, Area, PqrCase, Trace, Ledger string
+	Tenant, ApiKey, Area, PqrCase, Trace, Ledger, User, Audit string
 }
 
 // DynamoTablesFromEnv reads the table names from the Lambda environment.
@@ -30,6 +30,8 @@ func DynamoTablesFromEnv() DynamoTables {
 		PqrCase: os.Getenv("PQRCASE_TABLE"),
 		Trace:   os.Getenv("MCPTRACE_TABLE"),
 		Ledger:  os.Getenv("LEDGER_TABLE"),
+		User:    os.Getenv("USER_TABLE"),
+		Audit:   os.Getenv("AUDIT_TABLE"),
 	}
 }
 
@@ -105,12 +107,141 @@ func isCondFail(err error) bool {
 	return errors.As(err, &ccf)
 }
 
-func (s *DynamoStore) CreateTenant(ctx context.Context, t domain.Tenant) error {
-	err := s.put(ctx, s.t.Tenant, "Tenant", t, aws.String("attribute_not_exists(id)"))
-	if isCondFail(err) {
-		return ErrConflict
+func (s *DynamoStore) item(typename string, v any) (map[string]types.AttributeValue, error) {
+	item, err := attributevalue.MarshalMap(v)
+	if err != nil {
+		return nil, err
+	}
+	item["__typename"] = &types.AttributeValueMemberS{Value: typename}
+	if _, ok := item["createdAt"]; !ok {
+		item["createdAt"] = &types.AttributeValueMemberS{Value: now()}
+	}
+	item["updatedAt"] = &types.AttributeValueMemberS{Value: now()}
+	return item, nil
+}
+
+func marker(id, ref string) map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{
+		"id": &types.AttributeValueMemberS{Value: id}, "ref": &types.AttributeValueMemberS{Value: ref},
+		"__typename": &types.AttributeValueMemberS{Value: "UniqueMarker"},
+	}
+}
+
+var notExists = aws.String("attribute_not_exists(id)")
+
+// CreateWorkspace writes tenant + NIT marker + admin + email marker in one
+// transaction, so a duplicate NIT or email can never merge into another tenant.
+func (s *DynamoStore) CreateWorkspace(ctx context.Context, t domain.Tenant, admin domain.UserAccount) error {
+	ti, err := s.item("Tenant", t)
+	if err != nil {
+		return err
+	}
+	ui, err := s.item("UserAccount", admin)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+		{Put: &types.Put{TableName: &s.t.Tenant, Item: ti, ConditionExpression: notExists}},
+		{Put: &types.Put{TableName: &s.t.Tenant, Item: marker("NIT#"+t.NitKey, t.ID), ConditionExpression: notExists}},
+		{Put: &types.Put{TableName: &s.t.User, Item: ui, ConditionExpression: notExists}},
+		{Put: &types.Put{TableName: &s.t.User, Item: marker("EMAIL#"+admin.EmailIndex, admin.ID), ConditionExpression: notExists}},
+	}})
+	return txErr(err, map[int]error{0: ErrConflict, 1: ErrNitTaken, 2: ErrConflict, 3: ErrEmailTaken})
+}
+
+func txErr(err error, byIndex map[int]error) error {
+	var tce *types.TransactionCanceledException
+	if errors.As(err, &tce) {
+		for i, r := range tce.CancellationReasons {
+			if aws.ToString(r.Code) == "ConditionalCheckFailed" {
+				if e, ok := byIndex[i]; ok {
+					return e
+				}
+			}
+		}
 	}
 	return err
+}
+
+func (s *DynamoStore) CreateUser(ctx context.Context, u domain.UserAccount) error {
+	if _, err := s.GetTenant(ctx, u.TenantID); err != nil {
+		return err
+	}
+	ui, err := s.item("UserAccount", u)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []types.TransactWriteItem{
+		{Put: &types.Put{TableName: &s.t.User, Item: ui, ConditionExpression: notExists}},
+		{Put: &types.Put{TableName: &s.t.User, Item: marker("EMAIL#"+u.EmailIndex, u.ID), ConditionExpression: notExists}},
+	}})
+	return txErr(err, map[int]error{0: ErrConflict, 1: ErrEmailTaken})
+}
+
+func (s *DynamoStore) GetUser(ctx context.Context, id string) (domain.UserAccount, error) {
+	var u domain.UserAccount
+	if err := s.get(ctx, s.t.User, id, &u); err != nil {
+		return u, err
+	}
+	if u.TenantID == "" { // marker rows are not users
+		return domain.UserAccount{}, ErrNotFound
+	}
+	return u, nil
+}
+
+func (s *DynamoStore) GetUserByEmailIndex(ctx context.Context, idx string) (domain.UserAccount, error) {
+	var m struct {
+		Ref string `dynamodbav:"ref"`
+	}
+	if err := s.get(ctx, s.t.User, "EMAIL#"+idx, &m); err != nil {
+		return domain.UserAccount{}, err
+	}
+	return s.GetUser(ctx, m.Ref)
+}
+
+func (s *DynamoStore) ListUsers(ctx context.Context, tenantID string) ([]domain.UserAccount, error) {
+	var out []domain.UserAccount
+	err := s.query(ctx, s.t.User, IndexByTenant, "tenantId", tenantID, &out)
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, err
+}
+
+func (s *DynamoStore) UpdateUser(ctx context.Context, u domain.UserAccount) error {
+	vals := map[string]types.AttributeValue{
+		":a": &types.AttributeValueMemberBOOL{Value: u.IsActive}, ":t": &types.AttributeValueMemberS{Value: u.TenantID},
+		":area": &types.AttributeValueMemberS{Value: u.AreaID}, ":n": &types.AttributeValueMemberS{Value: now()},
+	}
+	expr := "SET isActive = :a, areaId = :area, updatedAt = :n"
+	if u.LastLoginAt != nil {
+		expr += ", lastLoginAt = :l"
+		vals[":l"] = &types.AttributeValueMemberS{Value: u.LastLoginAt.UTC().Format(time.RFC3339Nano)}
+	}
+	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: &s.t.User, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: u.ID}},
+		UpdateExpression: aws.String(expr), ConditionExpression: aws.String("tenantId = :t"), ExpressionAttributeValues: vals,
+	})
+	if isCondFail(err) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// AppendAudit: the Lambda role holds only PutItem/Query on this table, and the
+// condition makes overwrites impossible, so entries are immutable.
+func (s *DynamoStore) AppendAudit(ctx context.Context, e domain.SecurityAuditLog) error {
+	return s.put(ctx, s.t.Audit, "SecurityAuditLog", e, notExists)
+}
+
+func (s *DynamoStore) ListAudit(ctx context.Context, tenantID string, limit int) ([]domain.SecurityAuditLog, error) {
+	var out []domain.SecurityAuditLog
+	if err := s.query(ctx, s.t.Audit, IndexByTenant, "tenantId", tenantID, &out); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp.After(out[j].Timestamp) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (s *DynamoStore) GetTenant(ctx context.Context, id string) (domain.Tenant, error) {
@@ -118,14 +249,15 @@ func (s *DynamoStore) GetTenant(ctx context.Context, id string) (domain.Tenant, 
 	return t, s.get(ctx, s.t.Tenant, id, &t)
 }
 
-func (s *DynamoStore) UpdateTenantSettings(ctx context.Context, id, url string, auto bool) (domain.Tenant, error) {
+func (s *DynamoStore) UpdateTenantSettings(ctx context.Context, id, mcpEnc, mcpMasked string, auto bool) (domain.Tenant, error) {
 	res, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:           &s.t.Tenant,
 		Key:                 map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: id}},
-		UpdateExpression:    aws.String("SET mcpEndpointUrl = :u, autoTopUpEnabled = :a, updatedAt = :n"),
+		UpdateExpression:    aws.String("SET mcpEndpointUrl = :u, mcpEndpointUrlMasked = :m, autoTopUpEnabled = :a, updatedAt = :n"),
 		ConditionExpression: aws.String("attribute_exists(id)"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":u": &types.AttributeValueMemberS{Value: url}, ":a": &types.AttributeValueMemberBOOL{Value: auto},
+			":u": &types.AttributeValueMemberS{Value: mcpEnc}, ":m": &types.AttributeValueMemberS{Value: mcpMasked},
+			":a": &types.AttributeValueMemberBOOL{Value: auto},
 			":n": &types.AttributeValueMemberS{Value: now()},
 		},
 		ReturnValues: types.ReturnValueAllNew,

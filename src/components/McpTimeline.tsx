@@ -26,7 +26,7 @@ export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
         <span>{traces.length} tool calls</span>
         <span>Wall time <b className="text-slate-700">{wall} ms</b></span>
         <span>Sum of latencies <b className="text-slate-700">{sum} ms</b></span>
-        {sum > wall && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-700">⚡ {(sum / Math.max(wall, 1)).toFixed(1)}× via concurrent goroutines</span>}
+        {sum > wall && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-700">⚡ {(sum / Math.max(wall, 1)).toFixed(1)}× faster with parallel checks</span>}
       </div>
       <ol className="space-y-1.5">
         {traces.map((t, i) => {

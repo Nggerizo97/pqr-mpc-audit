@@ -17,6 +17,11 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 )
 
+// RemitterPlaceholder stands in for the remitter's name in drafts. The real
+// name is encrypted at rest and only substituted by pqr-close-notifier at the
+// moment the email is sent, so drafts and final responses carry no PII.
+const RemitterPlaceholder = "[[REMITENTE]]"
+
 // ErrGuardrailBlocked means the prompt-attack guardrail (or its local
 // emulation) intervened. The case must be marked REJECTED_SECURITY.
 var ErrGuardrailBlocked = errors.New("guardrail intervened")
