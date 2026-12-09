@@ -1,0 +1,95 @@
+// Package service holds the business logic shared by the Lambda handlers and
+// the local multiplexer: ingest, investigation, close-out, billing and tenant
+// provisioning. It depends only on ports (repository, blob, ai, notify, mcp).
+package service
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/blob"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
+)
+
+// Dispatcher hands a received case to the investigation worker.
+type Dispatcher interface {
+	Dispatch(ctx context.Context, tenantID, caseID string) error
+}
+
+// Config holds environment-level settings.
+type Config struct {
+	// DefaultMcpURL is used when a tenant has not configured its own MCP server.
+	DefaultMcpURL string
+	// McpSharedToken authenticates calls to the reference MCP server.
+	McpSharedToken string
+	// AllowLocalNetwork disables SSRF protection (local development only).
+	AllowLocalNetwork bool
+	// BillingWebhookSecret signs/verifies payment gateway events.
+	BillingWebhookSecret string
+	// KeyEnv is "test" or "live" (API key prefix).
+	KeyEnv string
+}
+
+// Deps wires the ports.
+type Deps struct {
+	Store      repository.Store
+	Blob       blob.Store
+	Analyzer   ai.Analyzer
+	Mailer     notify.Mailer
+	Dispatcher Dispatcher
+	Config     Config
+	Now        func() time.Time
+	HTTP       *http.Client
+}
+
+func (d *Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (d *Deps) mcpClient(tenantID, endpoint string) *mcp.Client {
+	hc := d.HTTP
+	if hc == nil {
+		hc = security.SafeHTTPClient(10*time.Second, d.Config.AllowLocalNetwork)
+	}
+	tok := ""
+	if endpoint == d.Config.DefaultMcpURL {
+		tok = d.Config.McpSharedToken // never send our token to a tenant's own server
+	}
+	return &mcp.Client{Endpoint: endpoint, Token: tok, TenantID: tenantID, HTTP: hc, MaxConcurrency: 4, CallTimeout: 8 * time.Second}
+}
+
+// GoroutineDispatcher runs the worker in-process (local server).
+type GoroutineDispatcher struct{ Worker *Worker }
+
+func (g GoroutineDispatcher) Dispatch(_ context.Context, tenantID, caseID string) error {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := g.Worker.Process(ctx, tenantID, caseID); err != nil {
+			log.Printf("worker: case %s: %v", caseID, err)
+		}
+	}()
+	return nil
+}
+
+// APIError is an error with an HTTP status, safe to return to clients.
+type APIError struct {
+	Status  int    `json:"-"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *APIError) Error() string { return e.Code + ": " + e.Message }
+
+func apiErr(status int, code, msg string) *APIError {
+	return &APIError{Status: status, Code: code, Message: msg}
+}

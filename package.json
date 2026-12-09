@@ -1,0 +1,41 @@
+{
+  "name": "pqr-mpc-audit",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "dev:api": "cd backend-go && go run ./cmd/local-server",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit && tsc -p amplify/tsconfig.json",
+    "test:go": "cd backend-go && go test -race ./...",
+    "test:e2e": "./scripts/test-local-e2e.sh",
+    "test": "npm run test:go && npm run test:e2e",
+    "build:lambdas": "./scripts/build-lambdas.sh"
+  },
+  "dependencies": {
+    "aws-amplify": "^6.22.2",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@aws-amplify/backend": "^1.25.1",
+    "@aws-amplify/backend-cli": "^1.10.1",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.1",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

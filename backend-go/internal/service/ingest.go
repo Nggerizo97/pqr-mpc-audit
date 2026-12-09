@@ -1,0 +1,148 @@
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
+)
+
+// IngestResult is returned to the webhook caller.
+type IngestResult struct {
+	CaseID           string            `json:"caseId"`
+	RadicadoNumber   string            `json:"radicadoNumber"`
+	Status           domain.CaseStatus `json:"status"`
+	CreditsRemaining int               `json:"creditsRemaining"`
+	SecurityFlags    []string          `json:"securityFlags"`
+}
+
+// Authenticate resolves a raw X-API-Key to its tenant (by SHA-256 hash).
+func (d *Deps) Authenticate(ctx context.Context, rawKey string) (domain.Tenant, domain.ApiKey, *APIError) {
+	rawKey = strings.TrimSpace(rawKey)
+	if rawKey == "" || len(rawKey) > 200 || !strings.HasPrefix(rawKey, "sk_") {
+		return domain.Tenant{}, domain.ApiKey{}, apiErr(http.StatusUnauthorized, "invalid_api_key", "missing or malformed X-API-Key")
+	}
+	t, k, err := d.Store.GetTenantByApiKeyHash(ctx, repository.HashAPIKey(rawKey))
+	if errors.Is(err, repository.ErrNotFound) {
+		return t, k, apiErr(http.StatusUnauthorized, "invalid_api_key", "unknown or revoked API key")
+	}
+	if err != nil {
+		return t, k, apiErr(http.StatusInternalServerError, "internal", "could not validate API key")
+	}
+	return t, k, nil
+}
+
+type decodedAttachment struct {
+	name, ctype string
+	data        []byte
+}
+
+func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) {
+	req.RemitterName = security.CleanText(req.RemitterName, 120)
+	req.RemitterEmail = strings.TrimSpace(req.RemitterEmail)
+	req.CustomerRef = security.CleanText(req.CustomerRef, 64)
+	req.Subject = security.CleanText(req.Subject, 200)
+	req.Body = security.CleanText(req.Body, 20000)
+	switch {
+	case req.RemitterName == "":
+		return nil, apiErr(400, "validation_error", "remitterName is required")
+	case !security.ValidEmail(req.RemitterEmail):
+		return nil, apiErr(400, "validation_error", "remitterEmail must be a valid email address")
+	case req.Subject == "":
+		return nil, apiErr(400, "validation_error", "subject is required")
+	case len(req.Body) < 10:
+		return nil, apiErr(400, "validation_error", "body must contain at least 10 characters")
+	case len(req.Attachments) > security.MaxAttachments:
+		return nil, apiErr(400, "validation_error", fmt.Sprintf("at most %d attachments", security.MaxAttachments))
+	}
+	if req.CustomerRef != "" && strings.ContainsAny(req.CustomerRef, " \t\n/\\") {
+		return nil, apiErr(400, "validation_error", "customerRef must be a single token")
+	}
+	out := make([]decodedAttachment, 0, len(req.Attachments))
+	for _, a := range req.Attachments {
+		data, err := base64.StdEncoding.DecodeString(a.ContentBase64)
+		if err != nil {
+			return nil, apiErr(400, "validation_error", "attachment content must be base64")
+		}
+		out = append(out, decodedAttachment{security.SanitizeFilename(a.Filename), a.ContentType, data})
+	}
+	return out, nil
+}
+
+// Ingest runs the webhook pipeline: authenticate → validate → atomic credit
+// deduction (402 when exhausted) → attachment security scan → persist → dispatch.
+func (d *Deps) Ingest(ctx context.Context, rawKey string, req domain.IngestRequest) (IngestResult, *APIError) {
+	tenant, key, aerr := d.Authenticate(ctx, rawKey)
+	if aerr != nil {
+		return IngestResult{}, aerr
+	}
+	atts, aerr := validateIngest(&req)
+	if aerr != nil {
+		return IngestResult{}, aerr
+	}
+
+	balance, seq, err := d.Store.DecrementCreditAtomic(ctx, tenant.ID)
+	if errors.Is(err, repository.ErrInsufficientCredits) {
+		return IngestResult{}, apiErr(http.StatusPaymentRequired, "payment_required", "no credits left: top up your balance to keep ingesting PQRs")
+	}
+	if err != nil {
+		return IngestResult{}, apiErr(500, "internal", "could not reserve credit")
+	}
+
+	now := d.now()
+	c := domain.PqrCase{
+		ID: repository.NewID(), TenantID: tenant.ID,
+		RadicadoNumber: fmt.Sprintf("PQR-%d-%05d", now.Year(), seq),
+		Status:         domain.StatusReceived,
+		RemitterName:   req.RemitterName, RemitterEmail: req.RemitterEmail, CustomerRef: req.CustomerRef,
+		Subject: req.Subject, RawBody: req.Body,
+		AttachmentKeys: []string{}, SecurityFlags: []string{}, CreatedAt: now,
+	}
+	if err := d.Store.AppendLedger(ctx, domain.BillingEntry{
+		ID: repository.NewID(), TenantID: tenant.ID, PqrCaseID: c.ID, TransactionType: domain.TxPqrConsumption,
+		CreditsDelta: -1, BalanceAfter: balance, ReferenceCode: c.RadicadoNumber, CreatedAt: now,
+	}); err != nil {
+		log.Printf("ingest: ledger append failed for %s: %v", c.ID, err)
+	}
+
+	for _, a := range atts {
+		v := security.InspectAttachment(a.name, a.ctype, a.data)
+		if v.Rejected() {
+			for _, f := range v.Flags {
+				c.SecurityFlags = append(c.SecurityFlags, f+":"+a.name)
+			}
+			continue // malicious bytes are never stored
+		}
+		key := fmt.Sprintf("tenants/%s/pqr/%s/%s", tenant.ID, c.ID, a.name)
+		if err := d.Blob.Put(ctx, key, v.DetectedMIME, a.data); err != nil {
+			return IngestResult{}, apiErr(500, "internal", "could not store attachment")
+		}
+		c.AttachmentKeys = append(c.AttachmentKeys, key)
+	}
+	if len(c.SecurityFlags) > 0 {
+		c.Status = domain.StatusRejectedSecurity
+		c.AiSummary = "Procesamiento con IA abortado: adjunto con contenido activo o tipo no permitido."
+	}
+	if err := d.Store.SavePqrCase(ctx, c); err != nil {
+		return IngestResult{}, apiErr(500, "internal", "could not save case")
+	}
+	_ = d.Store.TouchApiKey(ctx, key.ID)
+
+	if c.Status == domain.StatusReceived && d.Dispatcher != nil {
+		if err := d.Dispatcher.Dispatch(ctx, tenant.ID, c.ID); err != nil {
+			log.Printf("ingest: dispatch failed for %s: %v", c.ID, err)
+		}
+	}
+	res := IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: balance, SecurityFlags: c.SecurityFlags}
+	if c.Status == domain.StatusRejectedSecurity {
+		return res, apiErr(http.StatusUnprocessableEntity, "rejected_security", "attachment failed security inspection; case "+c.RadicadoNumber+" was flagged REJECTED_SECURITY")
+	}
+	return res, nil
+}
