@@ -245,7 +245,9 @@ consoleFn.addToRolePolicy(new PolicyStatement({
 // ---- Bedrock + Guardrails (Prompt Attack = HIGH) ---------------------------------------------
 const aiStack = Stack.of(worker);
 const guardrail = new CfnGuardrail(aiStack, "PqrPromptGuardrail", {
-  name: `pqr-prompt-guardrail-${aiStack.stackName}`.slice(0, 50),
+  // Bedrock caps guardrail names at 50 chars, and stackName is a deploy-time token (slicing it does
+  // nothing), so derive a short, stable, per-backend name from the construct path at synth time.
+  name: `pqr-guardrail-${aiStack.node.addr.slice(0, 24)}`,
   blockedInputMessaging: "Contenido bloqueado por política de seguridad.",
   blockedOutputsMessaging: "Respuesta bloqueada por política de seguridad.",
   contentPolicyConfig: {
