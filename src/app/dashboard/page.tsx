@@ -5,15 +5,18 @@ import Link from "next/link";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
 import { LegalBadge, RoutingPills, SecurityStatusBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { McpTimeline } from "@/components/McpTimeline";
+import { Alert } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
-import type { CaseStatus, McpTraceLog, Notification, PqrCase } from "@/lib/types";
-import { cx, fmtDateTime } from "@/lib/format";
+import type { CaseNotice, CaseStatus, McpTraceLog, Notification, PqrCase } from "@/lib/types";
+import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 
 const filters: { k: "ALL" | CaseStatus; l: string }[] = [
   { k: "ALL", l: "All" },
   { k: "READY_FOR_REVIEW", l: "To review" },
+  { k: "AWAITING_INFO", l: "Waiting for petitioner" },
   { k: "ANALYZING", l: "Analyzing" },
   { k: "CLOSED", l: "Closed" },
+  { k: "WITHDRAWN", l: "Withdrawn" },
   { k: "REJECTED_SECURITY", l: "Security" },
   { k: "REJECTED_IRRELEVANT", l: "Not a PQR" },
 ];
@@ -60,7 +63,7 @@ function Inbox() {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Open PQRs" value={cases.filter((c) => c.status !== "CLOSED" && !c.status.startsWith("REJECTED")).length} />
+        <Stat label="Open PQRs" value={cases.filter((c) => c.status !== "CLOSED" && c.status !== "WITHDRAWN" && !c.status.startsWith("REJECTED")).length} />
         <Stat label="Ready for review" value={counts.READY_FOR_REVIEW ?? 0} tone="indigo" />
         <Stat label="SLA at risk (≤3 business days)" value={atRisk} tone={atRisk ? "rose" : undefined} />
         <Stat label="Auto-rejected (security / not a PQR)" value={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0)}
@@ -102,7 +105,7 @@ function Inbox() {
                     ))}
                   </div>
                   {c.slaDeadline && !c.status.startsWith("REJECTED") && (
-                    <div className="mt-1.5"><SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED"} /></div>
+                    <div className="mt-1.5"><SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED" || c.status === "WITHDRAWN"} paused={c.status === "AWAITING_INFO"} /></div>
                   )}
                 </button>
               </li>
@@ -217,7 +220,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
               {c.customerRef && <>· customer <span className="font-mono">{c.customerRef}</span></>} · received {fmtDateTime(c.createdAt)}
             </p>
           </div>
-          {!c.status.startsWith("REJECTED") && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED"} />}
+          {!c.status.startsWith("REJECTED") && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED" || c.status === "WITHDRAWN"} paused={c.status === "AWAITING_INFO"} />}
         </div>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div>
@@ -259,8 +262,12 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         </Card>
       )}
 
-      {!c.status.startsWith("REJECTED") && (
-        <Card title={c.status === "CLOSED" ? "Final response sent" : "Draft response (editable)"}
+      {!c.status.startsWith("REJECTED") && c.status !== "RECEIVED" && c.status !== "ANALYZING" && (
+        <PetitionerPanel c={c} onCase={(nc) => { setC(nc); onChanged(); }} />
+      )}
+
+      {!c.status.startsWith("REJECTED") && c.status !== "WITHDRAWN" && (
+        <Card title={c.status === "CLOSED" ? "Final response sent" : c.status === "AWAITING_INFO" ? "Draft response (on hold while waiting for the petitioner)" : "Draft response (editable)"}
           actions={c.closedAt && <span className="text-xs text-slate-500">Closed {fmtDateTime(c.closedAt)} by {c.closedByLabel}</span>}>
           <textarea value={draft} readOnly={!editable} onChange={(e) => { setDraft(e.target.value); setDirty(true); }}
             className={cx("h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[13px] leading-relaxed outline-none focus:border-indigo-500", !editable && "bg-slate-50")} />
@@ -314,5 +321,156 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         </div>
       </Modal>
     </div>
+  );
+}
+
+const noticeLabel: Record<CaseNotice["kind"], string> = {
+  RECEIPT: "Filing receipt (constancia de radicación)",
+  CLARIFICATION: "Request to complete the petition",
+  WITHDRAWN: "Closure for desistimiento tácito",
+};
+
+function NoticeLine({ n }: { n: CaseNotice }) {
+  const tone = n.status === "SENT" ? "text-emerald-700" : n.status === "FAILED" ? "text-rose-700" : "text-amber-700";
+  const label = n.status === "SENT" ? "Emailed" : n.status === "FAILED" ? "Failed" : "Not sent (no valid petitioner email)";
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+      <span className="text-slate-700">{noticeLabel[n.kind] ?? n.kind}</span>
+      <span className={cx("text-xs", tone)} title={n.detail}>{label} · {fmtDateTime(n.at)}{n.status === "FAILED" && n.detail ? ` · ${n.detail}` : ""}</span>
+    </li>
+  );
+}
+
+/** Emails to the petitioner and the Ley 1755 art. 17 clarification workflow. */
+function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [message, setMessage] = useState("Para poder dar respuesta a su solicitud necesitamos que nos indique: ");
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const notices = c.notices ?? [];
+  const rounds = c.clarifications ?? [];
+  const open = c.status === "AWAITING_INFO" ? rounds[rounds.length - 1] : undefined;
+  const [now] = useState(() => Date.now()); // captured when the case is opened
+  const respondByPassed = !!open && new Date(open.respondBy).getTime() < now;
+  const windowOpen = !!c.clarificationOpenUntil && new Date(c.clarificationOpenUntil).getTime() >= now;
+
+  async function act(kind: string, fn: () => Promise<{ case: PqrCase }>) {
+    setBusy(kind);
+    setErr(null);
+    try {
+      const r = await fn();
+      onCase(r.case);
+      setAsking(false);
+      setConfirmWithdraw(false);
+      setInfo("");
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card title="Petitioner communication">
+      {notices.length > 0 ? (
+        <ul className="space-y-1.5">{notices.map((n, i) => <NoticeLine key={i} n={n} />)}</ul>
+      ) : (
+        <p className="text-sm text-slate-500">No emails sent to the petitioner yet.</p>
+      )}
+
+      {open && (
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+          <p className="font-semibold text-amber-900">Waiting for the petitioner · legal deadline paused</p>
+          <p className="mt-1 whitespace-pre-wrap text-amber-900">“{open.message}”</p>
+          <p className="mt-1 text-xs text-amber-800">
+            Requested {fmtDateTime(open.requestedAt)} by {open.requestedBy} · the petitioner has until <b>{fmtDate(open.respondBy)}</b> ·
+            {" "}{open.pausedDaysLeft} business days will remain when the information arrives.
+          </p>
+          <label className="mt-3 block text-xs font-medium text-amber-900">
+            Information the petitioner sent (paste it here; it is added to the case)
+            <textarea value={info} onChange={(e) => setInfo(e.target.value)} rows={4}
+              className="mt-1 w-full rounded-md border border-amber-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-indigo-500" />
+          </label>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button onClick={() => act("received", () => api.clarificationReceived(c.id, info))} disabled={!!busy || info.trim().length < 5}
+              className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
+              {busy === "received" ? "Saving…" : "Record information & resume deadline"}
+            </button>
+            {respondByPassed ? (
+              <button onClick={() => setConfirmWithdraw(true)} disabled={!!busy}
+                className="rounded-md border border-rose-300 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                Close as withdrawn
+              </button>
+            ) : (
+              <span className="text-xs text-amber-800">It can be closed as withdrawn after {fmtDate(open.respondBy)} if nothing arrives.</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {c.status === "READY_FOR_REVIEW" && (
+        windowOpen ? (
+          !asking ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button onClick={() => setAsking(true)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50">
+                Request clarification from the petitioner
+              </button>
+              <span className="text-xs text-slate-500">
+                Pauses the legal deadline (Ley 1755 art. 17). Available until {fmtDate(c.clarificationOpenUntil!)}, 10 business days after filing.
+              </span>
+            </div>
+          ) : (
+            <div className="mt-4 rounded-lg border border-slate-200 p-3">
+              <label className="block text-xs font-medium text-slate-700">
+                What must the petitioner complete? This text is emailed to them in Spanish, with the case number and a one-month deadline.
+                <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={4}
+                  className="mt-1 w-full rounded-md border border-slate-300 p-2 text-sm outline-none focus:border-indigo-500" />
+              </label>
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => act("ask", () => api.requestClarification(c.id, message))} disabled={!!busy || message.trim().length < 20}
+                  className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+                  {busy === "ask" ? "Sending…" : "Send request & pause deadline"}
+                </button>
+                <button onClick={() => setAsking(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Cancel</button>
+              </div>
+            </div>
+          )
+        ) : (
+          <p className="mt-4 text-xs text-slate-500">
+            The 10-business-day window to ask the petitioner to complete this request has passed (Ley 1755 art. 17). Answer with the
+            information available; you can still contact them, but the deadline does not pause.
+          </p>
+        )
+      )}
+
+      {rounds.filter((r) => r.receivedAt).length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs font-medium text-slate-500">Clarification history</summary>
+          <ul className="mt-2 space-y-2 text-xs text-slate-600">
+            {rounds.filter((r) => r.receivedAt).map((r, i) => (
+              <li key={i}>Asked {fmtDateTime(r.requestedAt)} by {r.requestedBy}: “{r.message}” · answered {fmtDateTime(r.receivedAt!)} (recorded by {r.receivedBy})</li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {err && <div className="mt-3"><Alert>{err}</Alert></div>}
+
+      <Modal open={confirmWithdraw} onClose={() => setConfirmWithdraw(false)} title="Close as withdrawn?">
+        <p className="text-sm text-slate-600">
+          The petitioner did not complete the request within one month. This closes <b>{c.radicadoNumber}</b> for desistimiento tácito
+          (Ley 1755 art. 17) and emails them a notice. They can file again at any time. This cannot be undone.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button onClick={() => setConfirmWithdraw(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Cancel</button>
+          <button onClick={() => act("withdraw", () => api.withdraw(c.id))} disabled={busy === "withdraw"}
+            className="rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+            {busy === "withdraw" ? "Closing…" : "Close as withdrawn"}
+          </button>
+        </div>
+      </Modal>
+    </Card>
   );
 }

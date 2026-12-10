@@ -180,6 +180,10 @@ export const api = {
   listCases: () => call<{ items: PqrCase[] }>("GET", "/v1/console/pqr"),
   getCase: (id: string) => call<{ case: PqrCase; traces: McpTraceLog[] }>("GET", `/v1/console/pqr/${id}`),
   saveDraft: (id: string, draftResponse: string) => call<{ case: PqrCase }>("PUT", `/v1/console/pqr/${id}/draft`, { draftResponse }),
+  requestClarification: (id: string, message: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/clarification`, { message }),
+  clarificationReceived: (id: string, information: string) =>
+    call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/clarification/received`, { information }),
+  withdraw: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/withdraw`, {}),
   approve: (id: string, finalResponse: string) =>
     call<{ case: PqrCase; notification: Notification }>("POST", `/v1/pqr/${id}/approve`, { finalResponse }),
 

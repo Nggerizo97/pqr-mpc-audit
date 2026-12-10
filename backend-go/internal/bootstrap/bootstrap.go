@@ -224,6 +224,9 @@ func wireCrypto(d *service.Deps, pepper, aesKey []byte, kmsClient *kms.Client) e
 type WorkerEvent struct {
 	TenantID string `json:"tenantId"`
 	CaseID   string `json:"caseId"`
+	// Kind selects a petitioner notice for pqr-close-notifier (domain.Notice*);
+	// empty means the close-out emails of an approved case.
+	Kind string `json:"kind,omitempty"`
 }
 
 // LambdaDispatcher invokes the worker Lambda asynchronously (InvocationType=Event).
@@ -246,6 +249,10 @@ type LambdaCloseNotifier struct {
 func (l LambdaCloseNotifier) Notify(ctx context.Context, tenantID, caseID string) (service.NotificationResult, error) {
 	err := invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID})
 	return service.NotificationResult{Status: "QUEUED"}, err
+}
+
+func (l LambdaCloseNotifier) SendNotice(ctx context.Context, tenantID, caseID, kind string) error {
+	return invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID, Kind: kind})
 }
 
 func invokeAsync(ctx context.Context, c *lambda.Client, fn string, payload any) error {

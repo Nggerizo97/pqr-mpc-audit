@@ -338,6 +338,7 @@ const actionLabel: Record<AuditAction, string> = {
   API_KEY_MINTED: "API key created", API_KEY_REVOKED: "API key revoked", MCP_URL_UPDATED: "Integration URL changed",
   AREA_CHANGED: "Department changed", PQR_APPROVED: "PQR approved & sent", CREDITS_TOPPED_UP: "Credits purchased",
   SERVICE_CANCELED: "Service canceled", ACCOUNT_DELETED: "Account deleted", PASSWORD_RESET: "Password reset",
+  CLARIFICATION_REQUESTED: "Clarification requested", CLARIFICATION_RECEIVED: "Clarification received", CASE_WITHDRAWN: "Closed as withdrawn",
 };
 
 function AuditLog({ tick }: { tick: number }) {

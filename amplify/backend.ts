@@ -224,6 +224,9 @@ ingest.addEnvironment("WORKER_FUNCTION_NAME", worker.functionName);
 consoleFn.addEnvironment("WORKER_FUNCTION_NAME", worker.functionName);
 closer.grantInvoke(consoleFn);
 consoleFn.addEnvironment("CLOSE_NOTIFIER_FUNCTION_NAME", closer.functionName);
+// The worker asks the notifier (the only PII reader) to email the receipt after classification.
+closer.grantInvoke(worker);
+worker.addEnvironment("CLOSE_NOTIFIER_FUNCTION_NAME", closer.functionName);
 
 // ---- Cognito: admin-created users only + sandbox password auth ---------------------------
 const userPool = backend.auth.resources.userPool;

@@ -84,7 +84,7 @@ const schema = a
       .model({
         tenantId: a.id().required(),
         radicadoNumber: a.string().required(),
-        status: a.string().required(), // RECEIVED | ANALYZING | READY_FOR_REVIEW | CLOSED | REJECTED_SECURITY | REJECTED_IRRELEVANT
+        status: a.string().required(), // RECEIVED | ANALYZING | READY_FOR_REVIEW | AWAITING_INFO | CLOSED | WITHDRAWN | REJECTED_SECURITY | REJECTED_IRRELEVANT
         legalType: a.string(),
         remitterName: a.string(), // ciphertext
         remitterNameMasked: a.string(),

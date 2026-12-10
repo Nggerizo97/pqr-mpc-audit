@@ -222,6 +222,19 @@ Both actions are `ADMIN`-only and live in **Settings → Danger zone**.
 
   The browser session is cleared and the user lands on `/`. The NIT can register a new workspace afterwards.
 
+## Petitioner communication (receipt and clarification)
+
+- **Filing receipt (constancia de radicación):** after classification the worker asks `pqr-close-notifier`, the only
+  function allowed to decrypt the petitioner's address, to email the case number, type, filing date and legal due date.
+  Every petitioner email is recorded on the case (`notices`: SENT, FAILED or SKIPPED_NO_EMAIL) and shown in the console.
+- **Request clarification (Ley 1755 de 2015, art. 17):** within 10 business days of filing, a specialist can ask the
+  petitioner to complete the request. The case moves to `AWAITING_INFO`, the legal term pauses with the business days
+  that were left, and the petitioner gets one month to answer. Staff paste what arrives ("Record information & resume
+  deadline"): it is appended to the case and the term resumes from that day with the remaining days. After the month,
+  a person may close the case as `WITHDRAWN` (desistimiento tácito), which emails the petitioner a notice.
+- All three actions are audited (`CLARIFICATION_REQUESTED`, `CLARIFICATION_RECEIVED`, `CASE_WITHDRAWN`). Emails go
+  through SES; while the account is in the SES sandbox they only reach verified addresses.
+
 ## Deploying to AWS (Amplify Gen 2)
 
 The backend definition synthesizes cleanly offline, but it has **not been deployed yet**. Steps once AWS credentials are configured:

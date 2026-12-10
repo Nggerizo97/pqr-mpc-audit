@@ -188,7 +188,16 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	c.DraftResponse = draft
 	c.Status = domain.StatusReadyForReview
 	w.settleInbox(ctx, c, "")
-	return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+	if err := w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing); err != nil {
+		return err
+	}
+	// Constancia de radicación to the petitioner (sent by the PII-holding notifier).
+	if w.Notifier != nil {
+		if err := w.Notifier.SendNotice(ctx, tenantID, caseID, domain.NoticeReceipt); err != nil {
+			log.Printf("worker: receipt for %s not sent: %v", caseID, err)
+		}
+	}
+	return nil
 }
 
 // settleInbox finishes the raw S3 upload a case came from: deleted when the

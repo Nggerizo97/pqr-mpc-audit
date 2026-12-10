@@ -11,7 +11,6 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
-	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
 )
 
 func storeErr(w http.ResponseWriter, err error) {
@@ -79,9 +78,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			if !service.CanAccessCase(p, c) {
 				continue
 			}
-			if c.SlaDeadline != nil && c.Status != domain.StatusClosed {
-				c.BusinessDaysRemaining = sla.BusinessDaysBetween(timeNow(), *c.SlaDeadline)
-			}
+			liveRemaining(&c)
 			out = append(out, caseView(c))
 		}
 		writeJSON(w, 200, map[string]any{"items": out})
@@ -92,9 +89,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		if !ok {
 			return
 		}
-		if c.SlaDeadline != nil && c.Status != domain.StatusClosed {
-			c.BusinessDaysRemaining = sla.BusinessDaysBetween(timeNow(), *c.SlaDeadline)
-		}
+		liveRemaining(&c)
 		traces, _ := d.Store.ListMcpTraces(r.Context(), p.TenantID, c.ID)
 		if traces == nil {
 			traces = []domain.McpTraceLog{}
@@ -121,6 +116,49 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		c.DraftResponse = security.CleanText(in.DraftResponse, 10000)
 		if err := d.Store.UpdatePqrCase(r.Context(), c, domain.StatusReadyForReview); err != nil {
 			storeErr(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+
+	// Ley 1755 art. 17: ask the petitioner to complete the request (pauses the term),
+	// record what they sent (resumes it), or close for desistimiento tácito.
+	any_("POST /v1/console/pqr/{id}/clarification", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var in struct {
+			Message string `json:"message"`
+		}
+		if e := decodeJSON(w, r, 16<<10, &in); e != nil {
+			writeErr(w, e)
+			return
+		}
+		c, e := d.RequestClarification(r.Context(), p, r.PathValue("id"), in.Message, clientSource(r, "console"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		liveRemaining(&c)
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+	any_("POST /v1/console/pqr/{id}/clarification/received", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var in struct {
+			Information string `json:"information"`
+		}
+		if e := decodeJSON(w, r, 64<<10, &in); e != nil {
+			writeErr(w, e)
+			return
+		}
+		c, e := d.ClarificationReceived(r.Context(), p, r.PathValue("id"), in.Information, clientSource(r, "console"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		liveRemaining(&c)
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+	any_("POST /v1/console/pqr/{id}/withdraw", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		c, e := d.WithdrawCase(r.Context(), p, r.PathValue("id"), clientSource(r, "console"))
+		if e != nil {
+			writeErr(w, e)
 			return
 		}
 		writeJSON(w, 200, map[string]any{"case": caseView(c)})

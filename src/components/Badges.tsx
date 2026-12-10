@@ -5,6 +5,8 @@ const statusStyles: Record<CaseStatus, string> = {
   RECEIVED: "bg-slate-100 text-slate-700 ring-slate-300",
   ANALYZING: "bg-amber-50 text-amber-800 ring-amber-300 animate-pulse",
   READY_FOR_REVIEW: "bg-indigo-50 text-indigo-700 ring-indigo-300",
+  AWAITING_INFO: "bg-amber-50 text-amber-800 ring-amber-300",
+  WITHDRAWN: "bg-zinc-100 text-zinc-600 ring-zinc-300",
   CLOSED: "bg-emerald-50 text-emerald-700 ring-emerald-300",
   REJECTED_SECURITY: "bg-rose-50 text-rose-700 ring-rose-300",
   REJECTED_IRRELEVANT: "bg-zinc-100 text-zinc-600 ring-zinc-300",
@@ -14,6 +16,8 @@ const statusLabel: Record<CaseStatus, string> = {
   RECEIVED: "Received",
   ANALYZING: "MCP analyzing…",
   READY_FOR_REVIEW: "Ready for review",
+  AWAITING_INFO: "Waiting for petitioner",
+  WITHDRAWN: "Closed · withdrawn",
   CLOSED: "Closed",
   REJECTED_SECURITY: "Rejected · security",
   REJECTED_IRRELEVANT: "Auto-rejected · not a PQR",
@@ -40,8 +44,16 @@ export function LegalBadge({ type }: { type?: LegalType }) {
 }
 
 /** Business-day countdown to the legal deadline (Ley 1755/2015). */
-export function SlaBadge({ deadline, remaining, closed }: { deadline?: string; remaining: number; closed?: boolean }) {
+export function SlaBadge({ deadline, remaining, closed, paused }: { deadline?: string; remaining: number; closed?: boolean; paused?: boolean }) {
   if (!deadline) return <span className="text-xs text-slate-400">SLA pending</span>;
+  if (paused && !closed) {
+    return (
+      <span title="Legal term suspended while the petitioner completes the request (Ley 1755 art. 17)" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+        <span aria-hidden>⏸</span>
+        Paused · {remaining} business days left when resumed
+      </span>
+    );
+  }
   const tone = closed
     ? "bg-slate-100 text-slate-600"
     : remaining < 0

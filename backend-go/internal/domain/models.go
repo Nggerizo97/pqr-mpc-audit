@@ -31,7 +31,39 @@ const (
 	// StatusRejectedIrrelevant: the classifier found no customer request in the
 	// content (meme, selfie, blank scan, spam). Hidden from specialist queues.
 	StatusRejectedIrrelevant CaseStatus = "REJECTED_IRRELEVANT"
+	// StatusAwaitingInfo: a human asked the petitioner to complete the request
+	// (Ley 1755/2015 art. 17). The legal term is paused until the information arrives.
+	StatusAwaitingInfo CaseStatus = "AWAITING_INFO"
+	// StatusWithdrawn: closed by a human for desistimiento tácito after the
+	// petitioner did not complete the request within one month (art. 17).
+	StatusWithdrawn CaseStatus = "WITHDRAWN"
 )
+
+// Notice kinds: emails to the petitioner other than the final response.
+const (
+	NoticeReceipt       = "RECEIPT"       // constancia de radicación, after classification
+	NoticeClarification = "CLARIFICATION" // request to complete the petition (art. 17)
+	NoticeWithdrawn     = "WITHDRAWN"     // closure for desistimiento tácito
+)
+
+// CaseNotice records one email to the petitioner. Never holds an address.
+type CaseNotice struct {
+	Kind   string    `json:"kind" dynamodbav:"kind"`
+	Status string    `json:"status" dynamodbav:"status"` // SENT | FAILED | SKIPPED_NO_EMAIL
+	At     time.Time `json:"at" dynamodbav:"at"`
+	Detail string    `json:"detail,omitempty" dynamodbav:"detail,omitempty"`
+}
+
+// ClarificationRound is one request to complete the petition (art. 17).
+type ClarificationRound struct {
+	Message        string     `json:"message" dynamodbav:"message"`
+	RequestedAt    time.Time  `json:"requestedAt" dynamodbav:"requestedAt"`
+	RequestedBy    string     `json:"requestedBy" dynamodbav:"requestedBy"` // masked email
+	RespondBy      time.Time  `json:"respondBy" dynamodbav:"respondBy"`     // one month after the request
+	PausedDaysLeft int        `json:"pausedDaysLeft" dynamodbav:"pausedDaysLeft"`
+	ReceivedAt     *time.Time `json:"receivedAt,omitempty" dynamodbav:"receivedAt,omitempty"`
+	ReceivedBy     string     `json:"receivedBy,omitempty" dynamodbav:"receivedBy,omitempty"`
+}
 
 // LegalType is the legal nature of the request under Colombian law
 // (Ley 1755 de 2015, Ley 142 de 1994).
@@ -122,19 +154,22 @@ type UserAccount struct {
 type AuditAction string
 
 const (
-	AuditUserLogin        AuditAction = "USER_LOGIN"
-	AuditWorkspaceCreated AuditAction = "WORKSPACE_CREATED"
-	AuditUserInvited      AuditAction = "USER_INVITED"
-	AuditUserDeactivated  AuditAction = "USER_DEACTIVATED"
-	AuditApiKeyMinted     AuditAction = "API_KEY_MINTED"
-	AuditApiKeyRevoked    AuditAction = "API_KEY_REVOKED"
-	AuditMcpURLUpdated    AuditAction = "MCP_URL_UPDATED"
-	AuditAreaChanged      AuditAction = "AREA_CHANGED"
-	AuditPqrApproved      AuditAction = "PQR_APPROVED"
-	AuditCreditsToppedUp  AuditAction = "CREDITS_TOPPED_UP"
-	AuditServiceCanceled  AuditAction = "SERVICE_CANCELED"
-	AuditAccountDeleted   AuditAction = "ACCOUNT_DELETED"
-	AuditPasswordReset    AuditAction = "PASSWORD_RESET"
+	AuditUserLogin              AuditAction = "USER_LOGIN"
+	AuditWorkspaceCreated       AuditAction = "WORKSPACE_CREATED"
+	AuditUserInvited            AuditAction = "USER_INVITED"
+	AuditUserDeactivated        AuditAction = "USER_DEACTIVATED"
+	AuditApiKeyMinted           AuditAction = "API_KEY_MINTED"
+	AuditApiKeyRevoked          AuditAction = "API_KEY_REVOKED"
+	AuditMcpURLUpdated          AuditAction = "MCP_URL_UPDATED"
+	AuditAreaChanged            AuditAction = "AREA_CHANGED"
+	AuditPqrApproved            AuditAction = "PQR_APPROVED"
+	AuditCreditsToppedUp        AuditAction = "CREDITS_TOPPED_UP"
+	AuditServiceCanceled        AuditAction = "SERVICE_CANCELED"
+	AuditAccountDeleted         AuditAction = "ACCOUNT_DELETED"
+	AuditPasswordReset          AuditAction = "PASSWORD_RESET"
+	AuditClarificationRequested AuditAction = "CLARIFICATION_REQUESTED"
+	AuditClarificationReceived  AuditAction = "CLARIFICATION_RECEIVED"
+	AuditCaseWithdrawn          AuditAction = "CASE_WITHDRAWN"
 )
 
 // PurgeReport summarizes a tenant purge (counts only, no identifiers).
@@ -204,39 +239,41 @@ type AreaWeight struct {
 
 // PqrCase is one Petición, Queja, Reclamo or Recurso.
 type PqrCase struct {
-	ID                    string       `json:"id" dynamodbav:"id"`
-	TenantID              string       `json:"tenantId" dynamodbav:"tenantId"`
-	RadicadoNumber        string       `json:"radicadoNumber" dynamodbav:"radicadoNumber"`
-	Status                CaseStatus   `json:"status" dynamodbav:"status"`
-	LegalType             LegalType    `json:"legalType,omitempty" dynamodbav:"legalType,omitempty"`
-	RemitterNameEnc       string       `json:"remitterNameEnc" dynamodbav:"remitterName"`
-	RemitterNameMasked    string       `json:"remitterNameMasked" dynamodbav:"remitterNameMasked"`
-	RemitterEmailEnc      string       `json:"remitterEmailEnc" dynamodbav:"remitterEmail"`
-	RemitterEmailMasked   string       `json:"remitterEmailMasked" dynamodbav:"remitterEmailMasked"`
-	CustomerRef           string       `json:"customerRef,omitempty" dynamodbav:"customerRef,omitempty"`
-	SourceChannel         string       `json:"sourceChannel,omitempty" dynamodbav:"sourceChannel,omitempty"`   // webhook | document-upload | test-console
-	SourceUploadID        string       `json:"sourceUploadId,omitempty" dynamodbav:"sourceUploadId,omitempty"` // S3 inbox upload id
-	SourceFormat          string       `json:"sourceFormat,omitempty" dynamodbav:"sourceFormat,omitempty"`     // pdf | docx | xlsx | txt
-	Subject               string       `json:"subject" dynamodbav:"subject"`
-	RawBody               string       `json:"rawBody" dynamodbav:"rawBody"`
-	AttachmentKeys        []string     `json:"attachmentKeys" dynamodbav:"attachmentKeys,omitempty"`
-	PrimaryAreaID         string       `json:"primaryAreaId,omitempty" dynamodbav:"primaryAreaId,omitempty"`
-	AreaRouting           []AreaWeight `json:"areaRouting" dynamodbav:"-"`
-	AreaRoutingJSON       string       `json:"-" dynamodbav:"areaRoutingJson,omitempty"`
-	SlaDeadline           *time.Time   `json:"slaDeadline,omitempty" dynamodbav:"slaDeadline,omitempty"`
-	SlaBusinessDays       int          `json:"slaBusinessDays,omitempty" dynamodbav:"slaBusinessDays,omitempty"`
-	BusinessDaysRemaining int          `json:"businessDaysRemaining" dynamodbav:"businessDaysRemaining"`
-	AiSummary             string       `json:"aiSummary,omitempty" dynamodbav:"aiSummary,omitempty"`
-	DraftResponse         string       `json:"draftResponse,omitempty" dynamodbav:"draftResponse,omitempty"`
-	FinalResponse         string       `json:"finalResponse,omitempty" dynamodbav:"finalResponse,omitempty"`
-	SecurityFlags         []string     `json:"securityFlags" dynamodbav:"securityFlags,omitempty"`
-	ClosedByUserID        string       `json:"closedByUserId,omitempty" dynamodbav:"closedByUserId,omitempty"`
-	ClosedByLabel         string       `json:"closedByLabel,omitempty" dynamodbav:"closedByLabel,omitempty"`
-	AuditReportKey        string       `json:"auditReportKey,omitempty" dynamodbav:"auditReportKey,omitempty"`
-	NotificationStatus    string       `json:"notificationStatus,omitempty" dynamodbav:"notificationStatus,omitempty"` // QUEUED | SENT | PARTIAL | FAILED
-	NotifiedAt            *time.Time   `json:"notifiedAt,omitempty" dynamodbav:"notifiedAt,omitempty"`
-	CreatedAt             time.Time    `json:"createdAt" dynamodbav:"createdAt"`
-	ClosedAt              *time.Time   `json:"closedAt,omitempty" dynamodbav:"closedAt,omitempty"`
+	ID                    string               `json:"id" dynamodbav:"id"`
+	TenantID              string               `json:"tenantId" dynamodbav:"tenantId"`
+	RadicadoNumber        string               `json:"radicadoNumber" dynamodbav:"radicadoNumber"`
+	Status                CaseStatus           `json:"status" dynamodbav:"status"`
+	LegalType             LegalType            `json:"legalType,omitempty" dynamodbav:"legalType,omitempty"`
+	RemitterNameEnc       string               `json:"remitterNameEnc" dynamodbav:"remitterName"`
+	RemitterNameMasked    string               `json:"remitterNameMasked" dynamodbav:"remitterNameMasked"`
+	RemitterEmailEnc      string               `json:"remitterEmailEnc" dynamodbav:"remitterEmail"`
+	RemitterEmailMasked   string               `json:"remitterEmailMasked" dynamodbav:"remitterEmailMasked"`
+	CustomerRef           string               `json:"customerRef,omitempty" dynamodbav:"customerRef,omitempty"`
+	SourceChannel         string               `json:"sourceChannel,omitempty" dynamodbav:"sourceChannel,omitempty"`   // webhook | document-upload | test-console
+	SourceUploadID        string               `json:"sourceUploadId,omitempty" dynamodbav:"sourceUploadId,omitempty"` // S3 inbox upload id
+	SourceFormat          string               `json:"sourceFormat,omitempty" dynamodbav:"sourceFormat,omitempty"`     // pdf | docx | xlsx | txt
+	Subject               string               `json:"subject" dynamodbav:"subject"`
+	RawBody               string               `json:"rawBody" dynamodbav:"rawBody"`
+	AttachmentKeys        []string             `json:"attachmentKeys" dynamodbav:"attachmentKeys,omitempty"`
+	PrimaryAreaID         string               `json:"primaryAreaId,omitempty" dynamodbav:"primaryAreaId,omitempty"`
+	AreaRouting           []AreaWeight         `json:"areaRouting" dynamodbav:"-"`
+	AreaRoutingJSON       string               `json:"-" dynamodbav:"areaRoutingJson,omitempty"`
+	SlaDeadline           *time.Time           `json:"slaDeadline,omitempty" dynamodbav:"slaDeadline,omitempty"`
+	SlaBusinessDays       int                  `json:"slaBusinessDays,omitempty" dynamodbav:"slaBusinessDays,omitempty"`
+	BusinessDaysRemaining int                  `json:"businessDaysRemaining" dynamodbav:"businessDaysRemaining"`
+	AiSummary             string               `json:"aiSummary,omitempty" dynamodbav:"aiSummary,omitempty"`
+	DraftResponse         string               `json:"draftResponse,omitempty" dynamodbav:"draftResponse,omitempty"`
+	FinalResponse         string               `json:"finalResponse,omitempty" dynamodbav:"finalResponse,omitempty"`
+	SecurityFlags         []string             `json:"securityFlags" dynamodbav:"securityFlags,omitempty"`
+	ClosedByUserID        string               `json:"closedByUserId,omitempty" dynamodbav:"closedByUserId,omitempty"`
+	ClosedByLabel         string               `json:"closedByLabel,omitempty" dynamodbav:"closedByLabel,omitempty"`
+	AuditReportKey        string               `json:"auditReportKey,omitempty" dynamodbav:"auditReportKey,omitempty"`
+	NotificationStatus    string               `json:"notificationStatus,omitempty" dynamodbav:"notificationStatus,omitempty"` // QUEUED | SENT | PARTIAL | FAILED
+	NotifiedAt            *time.Time           `json:"notifiedAt,omitempty" dynamodbav:"notifiedAt,omitempty"`
+	Notices               []CaseNotice         `json:"notices" dynamodbav:"notices,omitempty"`
+	Clarifications        []ClarificationRound `json:"clarifications" dynamodbav:"clarifications,omitempty"`
+	CreatedAt             time.Time            `json:"createdAt" dynamodbav:"createdAt"`
+	ClosedAt              *time.Time           `json:"closedAt,omitempty" dynamodbav:"closedAt,omitempty"`
 }
 
 // TraceStatus is the outcome of one MCP tool call.

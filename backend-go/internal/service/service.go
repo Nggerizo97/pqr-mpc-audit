@@ -48,6 +48,9 @@ type Config struct {
 // only function allowed to decrypt remitter/specialist PII.
 type CloseNotifier interface {
 	Notify(ctx context.Context, tenantID, caseID string) (NotificationResult, error)
+	// SendNotice emails the petitioner a receipt, clarification request or
+	// withdrawal notice (domain.Notice*). Same PII boundary as Notify.
+	SendNotice(ctx context.Context, tenantID, caseID, kind string) error
 }
 
 // Deps wires the ports.
@@ -91,6 +94,10 @@ type InProcessNotifier struct{ Deps *Deps }
 
 func (n InProcessNotifier) Notify(ctx context.Context, tenantID, caseID string) (NotificationResult, error) {
 	return n.Deps.SendCloseNotifications(ctx, tenantID, caseID)
+}
+
+func (n InProcessNotifier) SendNotice(ctx context.Context, tenantID, caseID, kind string) error {
+	return n.Deps.SendCaseNotice(ctx, tenantID, caseID, kind)
 }
 
 func (d *Deps) now() time.Time {

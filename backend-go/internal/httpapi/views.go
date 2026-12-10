@@ -7,6 +7,8 @@ import (
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
 )
 
 // View models: the only shapes the console API ever returns. They carry masked
@@ -108,6 +110,11 @@ type CaseView struct {
 	NotificationStatus    string              `json:"notificationStatus,omitempty"`
 	CreatedAt             time.Time           `json:"createdAt"`
 	ClosedAt              *time.Time          `json:"closedAt,omitempty"`
+	// Petitioner notices (receipt, clarification, withdrawal) and art. 17 rounds.
+	Notices        []domain.CaseNotice         `json:"notices"`
+	Clarifications []domain.ClarificationRound `json:"clarifications"`
+	// ClarificationOpenUntil: last day a clarification may still be requested.
+	ClarificationOpenUntil *time.Time `json:"clarificationOpenUntil,omitempty"`
 }
 
 func caseView(c domain.PqrCase) CaseView {
@@ -120,7 +127,39 @@ func caseView(c domain.PqrCase) CaseView {
 		c.SourceChannel, c.SourceFormat,
 		c.Subject, c.RawBody, c.AttachmentKeys, c.PrimaryAreaID, routing, c.SlaDeadline, c.SlaBusinessDays, c.BusinessDaysRemaining,
 		c.AiSummary, c.DraftResponse, c.FinalResponse, c.SecurityFlags, c.ClosedByLabel, c.AuditReportKey, c.NotificationStatus,
-		c.CreatedAt, c.ClosedAt}
+		c.CreatedAt, c.ClosedAt, nonNil(c.Notices), nonNil(c.Clarifications), clarificationOpenUntil(c)}
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func clarificationOpenUntil(c domain.PqrCase) *time.Time {
+	if c.Status != domain.StatusReadyForReview {
+		return nil
+	}
+	t := sla.AddBusinessDays(c.CreatedAt, service.ClarificationWindowBusinessDays)
+	return &t
+}
+
+// liveRemaining refreshes BusinessDaysRemaining for display: counting down while
+// the case is open, frozen while the term is paused, untouched once closed.
+func liveRemaining(c *domain.PqrCase) {
+	switch c.Status {
+	case domain.StatusClosed, domain.StatusWithdrawn:
+		return
+	case domain.StatusAwaitingInfo:
+		if n := len(c.Clarifications); n > 0 {
+			c.BusinessDaysRemaining = c.Clarifications[n-1].PausedDaysLeft
+		}
+		return
+	}
+	if c.SlaDeadline != nil {
+		c.BusinessDaysRemaining = sla.BusinessDaysBetween(timeNow(), *c.SlaDeadline)
+	}
 }
 
 type KeyView struct {
