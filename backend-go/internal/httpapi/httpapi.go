@@ -60,8 +60,8 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) *ser
 	return nil
 }
 
-// CORS allows browser calls only from the configured origins (the Amplify
-// domain in AWS, http://localhost:3000 locally).
+// CORS allows browser calls only from the configured origins. Used by the local
+// server; in AWS the Function URL CORS config does this (see SecurityHeaders).
 func CORS(allowed []string, next http.Handler) http.Handler {
 	set := map[string]bool{}
 	for _, o := range allowed {
@@ -83,6 +83,16 @@ func CORS(allowed []string, next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		SecurityHeaders(next).ServeHTTP(w, r)
+	})
+}
+
+// SecurityHeaders sets the response hardening headers without any CORS
+// headers. Lambdas behind a Function URL use this alone: the Function URL's
+// CORS config answers preflights and adds Access-Control-Allow-Origin itself,
+// and a second copy from here makes browsers reject every response.
+func SecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)

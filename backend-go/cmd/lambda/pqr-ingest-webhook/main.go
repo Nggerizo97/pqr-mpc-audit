@@ -5,7 +5,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/aws/aws-lambda-go/lambda"
 
@@ -24,6 +23,6 @@ func main() {
 	if x.InternalSecret != "" { // documents normalized by pqr-doc-extractor
 		httpapi.RegisterInternalIngest(mux, d, x.InternalSecret)
 	}
-	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", ""), ",")
-	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, mux)))
+	// CORS is handled by the Function URL (amplify/backend.ts, ALLOWED_ORIGINS).
+	lambda.Start(lambdaadapter.Handle(httpapi.SecurityHeaders(mux)))
 }

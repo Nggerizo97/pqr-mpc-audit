@@ -7,7 +7,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/aws/aws-lambda-go/lambda"
 
@@ -34,6 +33,6 @@ func main() {
 	if x.Objects != nil && x.Presigner != nil {
 		httpapi.RegisterUploads(mux, d, x.Auth, httpapi.UploadDeps{Objects: x.Objects, Presigner: x.Presigner})
 	}
-	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", ""), ",")
-	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, httpapi.TenantStatusGuard(d, x.Auth, mux))))
+	// CORS is handled by the Function URL (amplify/backend.ts, ALLOWED_ORIGINS).
+	lambda.Start(lambdaadapter.Handle(httpapi.SecurityHeaders(httpapi.TenantStatusGuard(d, x.Auth, mux))))
 }

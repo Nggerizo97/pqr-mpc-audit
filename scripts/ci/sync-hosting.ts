@@ -101,7 +101,7 @@ async function main() {
     const d = await client.send(new GetDeploymentCommand({ AppName: appName, EnvironmentName: deployEnvironment, DeploymentId: id }));
     if (d.Status !== last) console.log(`deployment ${id}: ${(last = d.Status ?? "")}`);
     if (d.Status === "SUCCEEDED") {
-      console.log(d.DomainName ? `Live at https://${d.DomainName}` : "Deployment succeeded.");
+      console.log(d.DomainName ? `Live at ${/^https?:\/\//.test(d.DomainName) ? d.DomainName : `https://${d.DomainName}`}` : "Deployment succeeded.");
       break;
     }
     if (d.Status === "FAILED" || d.Status === "CANCELLED" || d.Status === "EXPIRED") {
