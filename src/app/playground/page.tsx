@@ -28,7 +28,7 @@ function TestConsole() {
           <p className="text-sm text-slate-500">Exercise both intake channels exactly as your systems will use them. Each accepted PQR uses one credit.</p>
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-1 text-sm font-medium" role="tablist">
-          {([["webhook", "Webhook Simulator"], ["documents", "Document Upload (S3 Inbox Pipeline)"]] as const).map(([k, l]) => (
+          {([["webhook", "Webhook Simulator"], ["documents", "Document Upload"]] as const).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
               className={cx("rounded-md px-3 py-1.5", tab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}>{l}</button>
           ))}
