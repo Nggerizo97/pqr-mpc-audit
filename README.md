@@ -272,6 +272,10 @@ Amplify Gen 3 Hosting environment variables, and starts a website deployment whe
 
 Never change `API_KEY_HMAC_PEPPER` after the first deploy: every API key and email lookup is derived from it.
 
+Lambda concurrency caps (`RESERVED_CONCURRENCY`, off by default) reserve 55 executions. New AWS accounts often
+have a limit of 10, which makes the deploy fail; request "Concurrent executions" = 1000 in Service Quotas
+(Lambda, us-east-1), then set the repository variable `RESERVED_CONCURRENCY=true`.
+
 **Why a second, classic Amplify app.** `ampx pipeline-deploy` links the backend stack to a *classic*
 Amplify app and branch (it calls `amplify:GetBranch`/`UpdateBranch` for `--app-id`). The website runs on
 Amplify Gen 3, a separate service with app names instead of app ids, so it cannot be that app. If

@@ -302,9 +302,14 @@ if (SES_FROM_EMAIL) {
   }));
 }
 
-// Concurrency caps (denial-of-wallet guard on top of the credit system).
-for (const [f, n] of [[ingest, 20], [worker, 10], [consoleFn, 20], [extractor, 5]] as const) {
-  (f.node.defaultChild as { reservedConcurrentExecutions?: number }).reservedConcurrentExecutions = n;
+// Concurrency caps (denial-of-wallet guard on top of the credit system). They reserve 55 executions,
+// and AWS keeps 10 unreserved, so they need an account concurrency limit well above the 10 that new
+// accounts start with (Service Quotas > Lambda > Concurrent executions). Opt in with
+// RESERVED_CONCURRENCY=true once the limit is raised; until then the account limit itself caps spend.
+if (process.env.RESERVED_CONCURRENCY === "true") {
+  for (const [f, n] of [[ingest, 20], [worker, 10], [consoleFn, 20], [extractor, 5]] as const) {
+    (f.node.defaultChild as { reservedConcurrentExecutions?: number }).reservedConcurrentExecutions = n;
+  }
 }
 
 backend.addOutput({

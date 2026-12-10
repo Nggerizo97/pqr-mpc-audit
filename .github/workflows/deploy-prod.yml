@@ -43,6 +43,8 @@ jobs:
       SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL || 'ni_c_o1997@hotmail.com' }}
       SANDBOX_ENABLED: "false"
       BEDROCK_MODEL_ID: amazon.nova-lite-v1:0
+      # Lambda concurrency caps; set the variable to true after raising the account limit above ~100.
+      RESERVED_CONCURRENCY: ${{ vars.RESERVED_CONCURRENCY || 'false' }}
     steps:
       - uses: actions/checkout@v4
 
