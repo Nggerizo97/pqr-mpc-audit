@@ -268,7 +268,7 @@ Amplify Gen 3 Hosting environment variables, and starts a website deployment whe
 | Variable | `AWS_ROLE_ARN` | IAM role for GitHub OIDC (preferred) |
 | Secrets (fallback) | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Only if you don't use `AWS_ROLE_ARN` |
 | Secrets | `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD`, `INTERNAL_SERVICE_SECRET` | Long random strings (`openssl rand -base64 48`) |
-| Variables (optional) | `AMPLIFY_APP_ID`, `ALLOWED_ORIGINS`, `SES_FROM_EMAIL`, `GEN3_APP_NAME` (default `pqr-mpc-audit`), `GEN3_ENVIRONMENTS` (default `production`), `FRONTEND_DEPLOY` (`on-change`, `always`, `never`) | |
+| Variables (optional) | `AMPLIFY_APP_ID`, `ALLOWED_ORIGINS`, `SES_FROM_EMAIL`, `GEN3_APP_NAME` (default `pqr-mpc-audit`), `GEN3_ENVIRONMENTS` (default `all`: every environment, preview included), `FRONTEND_DEPLOY` (`on-change`, `always`, `never`) | |
 
 Never change `API_KEY_HMAC_PEPPER` after the first deploy: every API key and email lookup is derived from it.
 
@@ -301,7 +301,7 @@ Amplify Gen 3, a separate service with app names instead of app ids, so it canno
 
 Permissions: the AWS managed policy `AmplifyBackendDeployFullAccess` (CDK deploy, `/amplify/*` SSM
 parameters), plus `amplify:ListApps`, `amplify:GetApp`, `amplify:CreateApp`, `amplify:GetBranch`,
-`amplify:CreateBranch`, and on the Gen 3 app `ListEnvironmentVariables`, `PutEnvironmentVariables`,
+`amplify:CreateBranch`, and on the Gen 3 app `ListEnvironments`, `ListEnvironmentVariables`, `PutEnvironmentVariables`,
 `CreateDeployment`, `GetDeployment` (service prefix of `arn:aws:amplifygen3:...`). The first run bootstraps
 CDK in `us-east-1` if needed, which also needs CloudFormation, IAM, S3 and ECR rights; run
 `npx aws-cdk@2 bootstrap aws://<ACCOUNT_ID>/us-east-1` once as an administrator to avoid granting those.

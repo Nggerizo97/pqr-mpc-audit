@@ -6,7 +6,8 @@
 // are logged. Run with: npx tsx scripts/ci/sync-hosting.ts <path/to/amplify_outputs.json>
 import { appendFileSync, readFileSync } from "node:fs";
 import {
-  AmplifyGen3Client, CreateDeploymentCommand, GetDeploymentCommand, ListEnvironmentVariablesCommand, PutEnvironmentVariablesCommand,
+  AmplifyGen3Client, CreateDeploymentCommand, GetDeploymentCommand, ListEnvironmentsCommand, ListEnvironmentVariablesCommand,
+  PutEnvironmentVariablesCommand,
   type EnvironmentVariableOutput,
 } from "@aws-sdk/client-amplifygen3";
 import { publicEnvProblems } from "../../config/public-env";
@@ -42,7 +43,9 @@ const problems = publicEnvProblems(vars, true);
 if (problems.length) fail(`Backend outputs are not usable by the frontend:\n  - ${problems.join("\n  - ")}`);
 
 const appName = env.GEN3_APP_NAME || "pqr-mpc-audit";
-const environments = (env.GEN3_ENVIRONMENTS || "production").split(",").map((s) => s.trim()).filter(Boolean);
+// "all" (default): every environment of the app, so preview builds get real values too
+// instead of failing the placeholder check. Only GEN3_DEPLOY_ENVIRONMENT is redeployed.
+const environmentsSetting = (env.GEN3_ENVIRONMENTS || "all").trim();
 const deployEnvironment = env.GEN3_DEPLOY_ENVIRONMENT || "production";
 const gitRef = env.GIT_REF || "main";
 const mode = env.FRONTEND_DEPLOY || "on-change"; // on-change | always | never
@@ -59,8 +62,28 @@ async function current(environmentName: string): Promise<Map<string, Environment
   return out;
 }
 
+async function environmentNames(): Promise<string[]> {
+  if (environmentsSetting !== "all") return environmentsSetting.split(",").map((s) => s.trim()).filter(Boolean);
+  try {
+    const names: string[] = [];
+    let NextToken: string | undefined;
+    do {
+      const r = await client.send(new ListEnvironmentsCommand({ AppName: appName, NextToken }));
+      for (const e of r.Environments ?? []) if (e.EnvironmentName) names.push(e.EnvironmentName);
+      NextToken = r.NextToken;
+    } while (NextToken);
+    return names.length ? names : [deployEnvironment];
+  } catch (e) {
+    console.log(`::warning::Could not list environments of ${appName} (${(e as Error).name}); syncing only ${deployEnvironment}. ` +
+      "Grant amplifygen3:ListEnvironments to the deploy role so preview environments get the values too.");
+    return [deployEnvironment];
+  }
+}
+
 async function main() {
   let deployNeeded = false;
+  const environments = await environmentNames();
+  console.log(`Syncing environment variables for: ${environments.join(", ")}`);
   for (const environmentName of environments) {
     const existing = await current(environmentName);
     const changed = Object.entries(vars).filter(([k, v]) => existing.get(k)?.Value !== v || existing.get(k)?.Type !== "PLAINTEXT");

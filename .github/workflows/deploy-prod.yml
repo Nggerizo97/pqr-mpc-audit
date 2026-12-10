@@ -144,7 +144,7 @@ jobs:
       - name: Sync Amplify Hosting variables and deploy website
         env:
           GEN3_APP_NAME: ${{ vars.GEN3_APP_NAME || 'pqr-mpc-audit' }}
-          GEN3_ENVIRONMENTS: ${{ vars.GEN3_ENVIRONMENTS || 'production' }}
+          GEN3_ENVIRONMENTS: ${{ vars.GEN3_ENVIRONMENTS || 'all' }}
           GEN3_DEPLOY_ENVIRONMENT: production
           GIT_REF: main
           FRONTEND_DEPLOY: ${{ inputs.frontend_deploy || vars.FRONTEND_DEPLOY || 'on-change' }}
