@@ -254,6 +254,58 @@ Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMA
 Point the frontend at the `consoleApiUrl` output with `NEXT_PUBLIC_API_BASE_URL` (`next build` fails, via `config/public-env.ts`, if any `NEXT_PUBLIC_*` value is a `REPLACE_WITH_` placeholder or the URL is not absolute; on Amplify Hosting Gen 2/Gen 3, CI, or with `NEXT_PUBLIC_AUTH_MODE=cognito`, it also requires an `https://` non-localhost URL, `cognito` auth mode and valid-looking Cognito ids), and set `NEXT_PUBLIC_AUTH_MODE=cognito` plus the user pool and client ids.
 Enable model access for the chosen Bedrock model in `us-east-1` first.
 
+## CI/CD deploy (GitHub Actions)
+
+`.github/workflows/deploy-prod.yml` runs on every push to `main` (and on demand). It deploys the backend with
+`ampx pipeline-deploy`, reads `amplify_outputs.json` on the runner only, writes the real values into the
+Amplify Gen 3 Hosting environment variables, and starts a website deployment when they changed.
+`amplify_outputs.json`, `.env*` files and secrets never reach Git: the job refuses to run if any is tracked.
+
+**One-time setup** (GitHub > Settings > Secrets and variables > Actions):
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Variable | `AWS_ROLE_ARN` | IAM role for GitHub OIDC (preferred) |
+| Secrets (fallback) | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Only if you don't use `AWS_ROLE_ARN` |
+| Secrets | `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD`, `INTERNAL_SERVICE_SECRET` | Long random strings (`openssl rand -base64 48`) |
+| Variables (optional) | `AMPLIFY_APP_ID`, `ALLOWED_ORIGINS`, `SES_FROM_EMAIL`, `GEN3_APP_NAME` (default `pqr-mpc-audit`), `GEN3_ENVIRONMENTS` (default `production`), `FRONTEND_DEPLOY` (`on-change`, `always`, `never`) | |
+
+Never change `API_KEY_HMAC_PEPPER` after the first deploy: every API key and email lookup is derived from it.
+
+**Why a second, classic Amplify app.** `ampx pipeline-deploy` links the backend stack to a *classic*
+Amplify app and branch (it calls `amplify:GetBranch`/`UpdateBranch` for `--app-id`). The website runs on
+Amplify Gen 3, a separate service with app names instead of app ids, so it cannot be that app. If
+`AMPLIFY_APP_ID` is not set, the workflow finds or creates a classic app named `pqr-mpc-audit-backend`
+(no repository, no builds) with branch `main`, and logs its id so you can pin it in `AMPLIFY_APP_ID`.
+
+**IAM role.** Trust policy for OIDC (account `<ACCOUNT_ID>`, provider `token.actions.githubusercontent.com`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": { "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com" },
+    "Action": "sts:AssumeRoleWithWebIdentity",
+    "Condition": {
+      "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
+      "StringLike": { "token.actions.githubusercontent.com:sub": "repo:Nggerizo97/pqr-mpc-audit:ref:refs/heads/main" }
+    }
+  }]
+}
+```
+
+Permissions: the AWS managed policy `AmplifyBackendDeployFullAccess` (CDK deploy, `/amplify/*` SSM
+parameters), plus `amplify:ListApps`, `amplify:GetApp`, `amplify:CreateApp`, `amplify:GetBranch`,
+`amplify:CreateBranch`, and on the Gen 3 app `ListEnvironmentVariables`, `PutEnvironmentVariables`,
+`CreateDeployment`, `GetDeployment` (service prefix of `arn:aws:amplifygen3:...`). The first run bootstraps
+CDK in `us-east-1` if needed, which also needs CloudFormation, IAM, S3 and ECR rights; run
+`npx aws-cdk@2 bootstrap aws://<ACCOUNT_ID>/us-east-1` once as an administrator to avoid granting those.
+
+**Website builds.** Amplify Hosting also builds on every push, possibly before the backend step finishes.
+After the first successful run the values are stable, so those builds are correct; whenever the values
+change, the workflow starts a fresh deployment of `main` and waits for it.
+
 ## Legal basis for SLAs
 
 - Ley 1755 de 2015, art. 14 — 15 business days to answer petitions.

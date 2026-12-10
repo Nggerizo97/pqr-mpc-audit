@@ -26,6 +26,9 @@
   "devDependencies": {
     "@aws-amplify/backend": "^1.25.1",
     "@aws-amplify/backend-cli": "^1.10.1",
+    "@aws-amplify/backend-secret": "^1.4.2",
+    "@aws-sdk/client-amplify": "^3.1187.0",
+    "@aws-sdk/client-amplifygen3": "^3.1187.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^20",
