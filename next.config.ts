@@ -1,16 +1,9 @@
 import type { NextConfig } from "next";
+import { assertPublicEnv } from "./config/public-env";
 
-// On Amplify Hosting (AWS_APP_ID is set during its builds), refuse to ship a site whose API address
-// is missing, relative or a placeholder: every call would hit the site itself and fail with a 404.
-if (process.env.AWS_APP_ID) {
-  const base = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-  if (!/^https:\/\/[^\s/]+\.[^\s]+$/.test(base) || base.includes("REPLACE_WITH")) {
-    throw new Error(
-      `NEXT_PUBLIC_API_BASE_URL must be the backend's https consoleApiUrl (got "${base || "<unset>"}"). ` +
-        "Run `npm run env:amplify` after deploying the backend and upload the result.",
-    );
-  }
-}
+// Fail the build (locally and on Amplify Hosting Gen 2/Gen 3) instead of bundling a broken API
+// address or Cognito config. See config/public-env.ts for the rules.
+assertPublicEnv(process.env);
 
 const nextConfig: NextConfig = {
   /* config options here */

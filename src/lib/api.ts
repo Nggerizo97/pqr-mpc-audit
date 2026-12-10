@@ -8,6 +8,8 @@ import type {
 } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
+/** The build rejects bad values; this also stops a bad value from being fetched as a relative path. */
+const API_BASE_OK = /^https?:\/\/[^/\s]+/i.test(API_BASE);
 export const AUTH_MODE: "local" | "cognito" = process.env.NEXT_PUBLIC_AUTH_MODE === "cognito" ? "cognito" : "local";
 
 const SESSION_KEY = "pqr.session.v2";
@@ -68,6 +70,9 @@ async function call<T>(method: string, path: string, body?: unknown, auth = true
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const t = token ?? (auth ? await bearer() : undefined);
   if (t) headers.Authorization = `Bearer ${t}`;
+  if (!API_BASE_OK) {
+    throw new ApiError(0, "misconfigured", "This site is not connected to the PQR Audit service yet (invalid API address). Please contact support.");
+  }
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
