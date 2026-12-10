@@ -174,4 +174,10 @@ func TestPDFStrategy(t *testing.T) {
 	}
 	_, err = NewExtractor(nil).Extract(ctx, []byte("%PDF-1.4\n%%EOF"))
 	mustReject(t, err, ReasonNoText)
+	// Text the parser cannot decode (hex strings / custom encodings) falls back to OCR when available.
+	hexOnly := pdfWithStream("BT /F1 12 Tf <0041004E0041> Tj ET", true)
+	ocr = &fakeOCR{fields: ocr.fields}
+	if _, err := NewExtractor(ocr).Extract(ctx, hexOnly); err != nil || !ocr.called {
+		t.Fatalf("undecodable-text PDF should use OCR: %v called=%v", err, ocr.called)
+	}
 }

@@ -50,10 +50,13 @@ func (p *PDFStrategy) Extract(ctx context.Context, data []byte) (Extracted, erro
 		t.WriteString(text)
 		return t.result(FormatPDF), nil
 	}
-	if !hasImages {
-		return Extracted{}, reject(ReasonNoText, "the PDF has no readable text")
-	}
+	// No usable text: either a scanned PDF (images) or text drawn with custom
+	// font encodings this parser does not decode (common in Word exports).
+	// Both are handed to the multimodal reader when it is available.
 	if p.OCR == nil {
+		if !hasImages {
+			return Extracted{}, reject(ReasonNoText, "the PDF has no readable text")
+		}
 		return Extracted{}, reject(ReasonOCRUnavailable, "scanned PDF: OCR is not configured")
 	}
 	fields, err := p.OCR.ReadScannedPDF(ctx, data)
