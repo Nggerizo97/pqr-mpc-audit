@@ -250,8 +250,8 @@ npx ampx sandbox secret set INTERNAL_SERVICE_SECRET
 npx ampx sandbox
 ```
 
-Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `SANDBOX_ENABLED`.
-Point the frontend at the `consoleApiUrl` output with `NEXT_PUBLIC_API_BASE_URL`, and set `NEXT_PUBLIC_AUTH_MODE=cognito` plus the user pool and client ids.
+Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `SANDBOX_ENABLED` (default `false` in AWS; when on, anonymous visitors share one demo ADMIN tenant, so keep it off in production).
+Point the frontend at the `consoleApiUrl` output with `NEXT_PUBLIC_API_BASE_URL` (Amplify Hosting builds fail if it is missing or not an `https://` URL), and set `NEXT_PUBLIC_AUTH_MODE=cognito` plus the user pool and client ids.
 Enable model access for the chosen Bedrock model in `us-east-1` first.
 
 ## Legal basis for SLAs

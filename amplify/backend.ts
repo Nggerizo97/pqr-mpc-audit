@@ -233,7 +233,8 @@ const cfnClient = backend.auth.resources.cfnResources.cfnUserPoolClient as CfnUs
 cfnClient.explicitAuthFlows = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_ADMIN_USER_PASSWORD_AUTH"];
 consoleFn.addEnvironment("USER_POOL_ID", userPool.userPoolId);
 consoleFn.addEnvironment("USER_POOL_CLIENT_ID", backend.auth.resources.userPoolClient.userPoolClientId);
-consoleFn.addEnvironment("SANDBOX_ENABLED", process.env.SANDBOX_ENABLED ?? "true");
+// Off unless explicitly enabled: the sandbox hands every anonymous visitor ADMIN of one shared demo tenant.
+consoleFn.addEnvironment("SANDBOX_ENABLED", process.env.SANDBOX_ENABLED ?? "false");
 consoleFn.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW,
   actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminDeleteUser",

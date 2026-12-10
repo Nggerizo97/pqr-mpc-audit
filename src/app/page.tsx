@@ -45,6 +45,13 @@ export default function Landing() {
   const [err, setErr] = useState<string | null>(null);
   const [sandboxErr, setSandboxErr] = useState<string | null>(null);
   const [deletedNotice, setDeletedNotice] = useState(false);
+  // The sandbox is offered only when the backend says it is on (SANDBOX_ENABLED at deploy time).
+  const [sandboxOn, setSandboxOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    authApi.config().then((c) => { if (live) setSandboxOn(c.sandboxEnabled === true); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
   useEffect(() => {
     if (window.sessionStorage.getItem("pqr.accountDeleted") === "1") {
       window.sessionStorage.removeItem("pqr.accountDeleted");
@@ -165,16 +172,23 @@ export default function Landing() {
               <button onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white shadow-lg shadow-indigo-200 hover:bg-indigo-700">
                 Start free · 5 PQR credits
               </button>
-              <button onClick={() => sandbox("ADMIN")} disabled={!!busy}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-                {busy === "sandbox-ADMIN" && <Spinner />} Launch Interactive Sandbox
-              </button>
+              {sandboxOn && (
+                <button onClick={() => sandbox("ADMIN")} disabled={!!busy}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                  {busy === "sandbox-ADMIN" && <Spinner />} Launch Interactive Sandbox
+                </button>
+              )}
             </div>
             <p className="mt-3 text-sm text-slate-500">
-              No credit card required ·{" "}
-              <button onClick={() => sandbox("SPECIALIST")} disabled={!!busy} className="font-medium text-indigo-600 hover:underline disabled:opacity-60">
-                {busy === "sandbox-SPECIALIST" ? "Opening…" : "explore the sandbox as a department specialist"}
-              </button>
+              No credit card required
+              {sandboxOn && (
+                <>
+                  {" · "}
+                  <button onClick={() => sandbox("SPECIALIST")} disabled={!!busy} className="font-medium text-indigo-600 hover:underline disabled:opacity-60">
+                    {busy === "sandbox-SPECIALIST" ? "Opening…" : "explore the sandbox as a department specialist"}
+                  </button>
+                </>
+              )}
             </p>
             {sandboxErr && (
               <div className="mt-4 max-w-xl"><Alert title="The sandbox could not be opened" onClose={() => setSandboxErr(null)}>{sandboxErr}</Alert></div>
