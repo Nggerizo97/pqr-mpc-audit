@@ -31,7 +31,7 @@ func (d *Deps) loadAccessibleCase(ctx context.Context, p auth.Principal, caseID 
 	return c, nil
 }
 
-func (d *Deps) saveCase(ctx context.Context, c domain.PqrCase, expected domain.CaseStatus) *APIError {
+func (d *Deps) saveCase(ctx context.Context, c *domain.PqrCase, expected domain.CaseStatus) *APIError {
 	err := d.Store.UpdatePqrCase(ctx, c, expected)
 	if errors.Is(err, repository.ErrConflict) {
 		return apiErr(http.StatusConflict, "conflict", "the case changed in the meantime; reload it and try again")
@@ -82,7 +82,7 @@ func (d *Deps) RequestClarification(ctx context.Context, p auth.Principal, caseI
 	})
 	c.Status = domain.StatusAwaitingInfo
 	c.BusinessDaysRemaining = left
-	if e := d.saveCase(ctx, c, domain.StatusReadyForReview); e != nil {
+	if e := d.saveCase(ctx, &c, domain.StatusReadyForReview); e != nil {
 		return c, e
 	}
 	d.AuditAs(ctx, p, domain.AuditClarificationRequested, c.ID, source)
@@ -112,7 +112,7 @@ func (d *Deps) ClarificationReceived(ctx context.Context, p auth.Principal, case
 	due := sla.AddBusinessDays(now, r.PausedDaysLeft)
 	c.SlaDeadline, c.BusinessDaysRemaining = &due, r.PausedDaysLeft
 	c.Status = domain.StatusReadyForReview
-	if e := d.saveCase(ctx, c, domain.StatusAwaitingInfo); e != nil {
+	if e := d.saveCase(ctx, &c, domain.StatusAwaitingInfo); e != nil {
 		return c, e
 	}
 	d.AuditAs(ctx, p, domain.AuditClarificationReceived, c.ID, source)
@@ -136,7 +136,7 @@ func (d *Deps) WithdrawCase(ctx context.Context, p auth.Principal, caseID, sourc
 	}
 	c.Status = domain.StatusWithdrawn
 	c.ClosedAt, c.ClosedByUserID, c.ClosedByLabel = &now, p.UserID, p.MaskedEmail+" (desistimiento tácito)"
-	if e := d.saveCase(ctx, c, domain.StatusAwaitingInfo); e != nil {
+	if e := d.saveCase(ctx, &c, domain.StatusAwaitingInfo); e != nil {
 		return c, e
 	}
 	d.AuditAs(ctx, p, domain.AuditCaseWithdrawn, c.ID, source)

@@ -405,18 +405,20 @@ func (s *MemoryStore) SavePqrCase(_ context.Context, c domain.PqrCase) error {
 	return s.persist()
 }
 
-func (s *MemoryStore) UpdatePqrCase(_ context.Context, c domain.PqrCase, expected domain.CaseStatus) error {
+func (s *MemoryStore) UpdatePqrCase(_ context.Context, c *domain.PqrCase, expected domain.CaseStatus) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, ok := s.db.Cases[c.ID]
 	if !ok || old.TenantID != c.TenantID {
 		return ErrNotFound
 	}
-	if old.Status != expected {
+	if old.Status != expected || old.Version != c.Version {
 		return ErrConflict
 	}
 	c.SyncRoutingJSON()
-	s.db.Cases[c.ID] = &c
+	c.Version++
+	stored := *c
+	s.db.Cases[c.ID] = &stored
 	return s.persist()
 }
 

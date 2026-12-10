@@ -272,8 +272,11 @@ type PqrCase struct {
 	NotifiedAt            *time.Time           `json:"notifiedAt,omitempty" dynamodbav:"notifiedAt,omitempty"`
 	Notices               []CaseNotice         `json:"notices" dynamodbav:"notices,omitempty"`
 	Clarifications        []ClarificationRound `json:"clarifications" dynamodbav:"clarifications,omitempty"`
-	CreatedAt             time.Time            `json:"createdAt" dynamodbav:"createdAt"`
-	ClosedAt              *time.Time           `json:"closedAt,omitempty" dynamodbav:"closedAt,omitempty"`
+	// Version is bumped on every save; UpdatePqrCase only writes over the version it read
+	// (optimistic locking), so concurrent writers cannot silently drop each other's changes.
+	Version   int        `json:"-" dynamodbav:"version"`
+	CreatedAt time.Time  `json:"createdAt" dynamodbav:"createdAt"`
+	ClosedAt  *time.Time `json:"closedAt,omitempty" dynamodbav:"closedAt,omitempty"`
 }
 
 // TraceStatus is the outcome of one MCP tool call.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
@@ -151,7 +152,7 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 			return err
 		}
 		cur.Notices = append(cur.Notices, notice)
-		err = d.Store.UpdatePqrCase(ctx, cur, cur.Status)
+		err = d.Store.UpdatePqrCase(ctx, &cur, cur.Status)
 		if !errors.Is(err, repository.ErrConflict) {
 			if err != nil {
 				log.Printf("notice: could not record %s for %s: %v", kind, caseID, err)
@@ -200,11 +201,14 @@ func (d *Deps) ResendCloseNotifications(ctx context.Context, p auth.Principal, c
 	if e != nil {
 		return c, e
 	}
-	if c.Status != domain.StatusClosed || c.NotificationStatus != "FAILED" {
-		return c, apiErr(409, "invalid_state", "only closed cases whose emails all failed can be resent")
+	// Resendable: every email failed, or the result was never recorded (stuck
+	// "QUEUED" for over 2 minutes, e.g. lost before versioned saves existed).
+	stuck := c.NotificationStatus == "QUEUED" && c.NotifiedAt == nil && c.ClosedAt != nil && d.now().Sub(*c.ClosedAt) > 2*time.Minute
+	if c.Status != domain.StatusClosed || (c.NotificationStatus != "FAILED" && !stuck) {
+		return c, apiErr(409, "invalid_state", "only closed cases whose emails all failed (or never reported back) can be resent")
 	}
 	c.NotifiedAt, c.NotificationStatus = nil, "QUEUED"
-	if e := d.saveCase(ctx, c, domain.StatusClosed); e != nil {
+	if e := d.saveCase(ctx, &c, domain.StatusClosed); e != nil {
 		return c, e
 	}
 	if d.Notifier != nil {

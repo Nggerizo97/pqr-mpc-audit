@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -487,22 +488,32 @@ func (s *DynamoStore) SavePqrCase(ctx context.Context, c domain.PqrCase) error {
 	return s.put(ctx, s.t.PqrCase, "PqrCase", c, nil)
 }
 
-func (s *DynamoStore) UpdatePqrCase(ctx context.Context, c domain.PqrCase, expected domain.CaseStatus) error {
+func (s *DynamoStore) UpdatePqrCase(ctx context.Context, c *domain.PqrCase, expected domain.CaseStatus) error {
 	c.SyncRoutingJSON()
-	item, err := attributevalue.MarshalMap(c)
+	next := *c
+	next.Version = c.Version + 1
+	item, err := attributevalue.MarshalMap(next)
 	if err != nil {
 		return err
 	}
 	item["__typename"] = &types.AttributeValueMemberS{Value: "PqrCase"}
 	item["updatedAt"] = &types.AttributeValueMemberS{Value: now()}
+	cond := "tenantId = :t AND #s = :s AND #v = :v"
+	if c.Version == 0 { // cases written before versioning have no version attribute
+		cond = "tenantId = :t AND #s = :s AND (attribute_not_exists(#v) OR #v = :v)"
+	}
 	_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName: &s.t.PqrCase, Item: item,
-		ConditionExpression:      aws.String("tenantId = :t AND #s = :s"),
-		ExpressionAttributeNames: map[string]string{"#s": "status"},
+		ConditionExpression:      aws.String(cond),
+		ExpressionAttributeNames: map[string]string{"#s": "status", "#v": "version"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":t": &types.AttributeValueMemberS{Value: c.TenantID}, ":s": &types.AttributeValueMemberS{Value: string(expected)},
+			":v": &types.AttributeValueMemberN{Value: strconv.Itoa(c.Version)},
 		},
 	})
+	if err == nil {
+		c.Version = next.Version
+	}
 	if isCondFail(err) {
 		return ErrConflict
 	}

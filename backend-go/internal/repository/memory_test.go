@@ -65,7 +65,7 @@ func TestTenantIsolationAndPersistence(t *testing.T) {
 	if _, err := s.GetPqrCase(ctx, "b", "c1"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("tenant b must not read tenant a's case")
 	}
-	if err := s.UpdatePqrCase(ctx, domain.PqrCase{ID: "c1", TenantID: "a", Status: domain.StatusClosed}, domain.StatusAnalyzing); !errors.Is(err, ErrConflict) {
+	if err := s.UpdatePqrCase(ctx, &domain.PqrCase{ID: "c1", TenantID: "a", Status: domain.StatusClosed}, domain.StatusAnalyzing); !errors.Is(err, ErrConflict) {
 		t.Fatal("expected conflict on stale status")
 	}
 	s2, err := NewMemoryStore(path)
@@ -158,5 +158,35 @@ func TestPurgeTenantIsolatedAndAnonymized(t *testing.T) {
 	}
 	if tr, _ := s.ListMcpTraces(ctx, "t2", "c-t2"); len(tr) != 1 {
 		t.Fatal("other tenant's traces affected")
+	}
+}
+
+// Two writers load the same case; the second save must not silently overwrite
+// the first (this lost the close-notification status when a receipt was resent).
+func TestUpdatePqrCaseRejectsStaleWrites(t *testing.T) {
+	ctx := context.Background()
+	s, _ := NewMemoryStore("")
+	if err := s.SavePqrCase(ctx, domain.PqrCase{ID: "k1", TenantID: "a", Status: domain.StatusClosed}); err != nil {
+		t.Fatal(err)
+	}
+	closer, _ := s.GetPqrCase(ctx, "a", "k1")
+	receipt, _ := s.GetPqrCase(ctx, "a", "k1")
+
+	closer.NotificationStatus = "FAILED"
+	if err := s.UpdatePqrCase(ctx, &closer, domain.StatusClosed); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Notices = append(receipt.Notices, domain.CaseNotice{Kind: domain.NoticeReceipt, Status: "SENT"})
+	if err := s.UpdatePqrCase(ctx, &receipt, domain.StatusClosed); err != ErrConflict {
+		t.Fatalf("stale write must conflict, got %v", err)
+	}
+	fresh, _ := s.GetPqrCase(ctx, "a", "k1")
+	fresh.Notices = append(fresh.Notices, domain.CaseNotice{Kind: domain.NoticeReceipt, Status: "SENT"})
+	if err := s.UpdatePqrCase(ctx, &fresh, domain.StatusClosed); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetPqrCase(ctx, "a", "k1")
+	if got.NotificationStatus != "FAILED" || len(got.Notices) != 1 {
+		t.Fatalf("an update was lost: %+v", got)
 	}
 }

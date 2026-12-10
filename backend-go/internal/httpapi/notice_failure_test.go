@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/smithy-go"
 
@@ -61,4 +62,31 @@ func TestFailedCloseEmailsCanBeResent(t *testing.T) {
 		t.Fatalf("close emails not resent: %q", cv.Case.NotificationStatus)
 	}
 	e.call("POST", "/v1/console/pqr/"+ing.CaseID+"/notify/resend", admin, "", nil, 409, nil)
+}
+
+// A case whose close-email result was lost (stuck "QUEUED") can be resent after 2 minutes.
+func TestStuckQueuedCloseEmailsCanBeResent(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Atascado", "900.333.666-3", "admin@atascado.co")
+	var ing service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", mintKey(t, e, admin), multiArea, 202, &ing)
+	e.call("POST", "/v1/pqr/"+ing.CaseID+"/approve", admin, "", map[string]string{"finalResponse": strings.Repeat("Respuesta aprobada. ", 3)}, 200, nil)
+
+	ctx := context.Background()
+	tenant := mustTenant(t, e, admin)
+	c, _ := e.store.GetPqrCase(ctx, tenant, ing.CaseID)
+	c.NotifiedAt, c.NotificationStatus = nil, "QUEUED" // what the lost update left behind
+	if err := e.store.UpdatePqrCase(ctx, &c, domain.StatusClosed); err != nil {
+		t.Fatal(err)
+	}
+	e.call("POST", "/v1/console/pqr/"+ing.CaseID+"/notify/resend", admin, "", nil, 409, nil) // too early: may still be sending
+
+	e.deps.Now = func() time.Time { return time.Now().Add(3 * time.Minute) }
+	var cv struct {
+		Case struct{ NotificationStatus string }
+	}
+	e.call("POST", "/v1/console/pqr/"+ing.CaseID+"/notify/resend", admin, "", nil, 200, &cv)
+	if cv.Case.NotificationStatus != "SENT" {
+		t.Fatalf("status %q", cv.Case.NotificationStatus)
+	}
 }

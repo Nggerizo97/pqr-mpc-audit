@@ -75,7 +75,7 @@ func (d *Deps) ApproveAndClose(ctx context.Context, p auth.Principal, caseID, fi
 	if c.SlaDeadline != nil {
 		c.BusinessDaysRemaining = sla.BusinessDaysBetween(now, *c.SlaDeadline)
 	}
-	if err := d.Store.UpdatePqrCase(ctx, c, domain.StatusReadyForReview); err != nil {
+	if err := d.Store.UpdatePqrCase(ctx, &c, domain.StatusReadyForReview); err != nil {
 		if errors.Is(err, repository.ErrConflict) {
 			return CloseResult{}, apiErr(http.StatusConflict, "invalid_state", "case was already closed")
 		}
@@ -194,9 +194,21 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 		res.Errors = append(res.Errors, "AUDIT_ARCHIVE_FAILED")
 	}
 	now := d.now()
-	c.NotifiedAt, c.NotificationStatus = &now, res.Status
-	if err := d.Store.UpdatePqrCase(ctx, c, domain.StatusClosed); err != nil {
-		log.Printf("close: could not record notification status for %s: %v", c.ID, err)
+	// Record the outcome; if another writer (e.g. a receipt resend) saved the case
+	// meanwhile, re-read it and apply only our fields so neither change is lost.
+	for i := 0; i < 5; i++ {
+		c.NotifiedAt, c.NotificationStatus = &now, res.Status
+		err := d.Store.UpdatePqrCase(ctx, &c, domain.StatusClosed)
+		if !errors.Is(err, repository.ErrConflict) {
+			if err != nil {
+				log.Printf("close: could not record notification status for %s: %v", c.ID, err)
+			}
+			break
+		}
+		if c, err = d.Store.GetPqrCase(ctx, tenantID, caseID); err != nil {
+			log.Printf("close: reload %s: %v", caseID, err)
+			break
+		}
 	}
 	return res, nil
 }

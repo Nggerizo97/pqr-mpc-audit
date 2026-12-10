@@ -114,7 +114,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			return
 		}
 		c.DraftResponse = security.CleanText(in.DraftResponse, 10000)
-		if err := d.Store.UpdatePqrCase(r.Context(), c, domain.StatusReadyForReview); err != nil {
+		if err := d.Store.UpdatePqrCase(r.Context(), &c, domain.StatusReadyForReview); err != nil {
 			storeErr(w, err)
 			return
 		}

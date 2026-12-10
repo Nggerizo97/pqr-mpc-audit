@@ -77,8 +77,10 @@ type Store interface {
 	ListLedger(ctx context.Context, tenantID string) ([]domain.BillingEntry, error)
 
 	SavePqrCase(ctx context.Context, c domain.PqrCase) error
-	// UpdatePqrCase writes c only if the stored status still equals expected.
-	UpdatePqrCase(ctx context.Context, c domain.PqrCase, expected domain.CaseStatus) error
+	// UpdatePqrCase writes c only if the stored status still equals expected and
+	// nobody saved the case since c was read (c.Version). On success c.Version is
+	// bumped in place; otherwise ErrConflict and the caller must re-read.
+	UpdatePqrCase(ctx context.Context, c *domain.PqrCase, expected domain.CaseStatus) error
 	GetPqrCase(ctx context.Context, tenantID, caseID string) (domain.PqrCase, error)
 	ListPqrCases(ctx context.Context, tenantID string) ([]domain.PqrCase, error)
 

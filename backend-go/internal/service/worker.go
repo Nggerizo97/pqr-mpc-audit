@@ -31,7 +31,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		return nil // idempotent: already processed (e.g. duplicate async invoke)
 	}
 	c.Status = domain.StatusAnalyzing
-	if err := w.Store.UpdatePqrCase(ctx, c, domain.StatusReceived); err != nil {
+	if err := w.Store.UpdatePqrCase(ctx, &c, domain.StatusReceived); err != nil {
 		if errors.Is(err, repository.ErrConflict) {
 			return nil
 		}
@@ -53,7 +53,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		c.SecurityFlags = append(c.SecurityFlags, security.FlagGuardrailBlocked)
 		c.AiSummary = "Bedrock Guardrails (Prompt Attack = HIGH) bloqueó el contenido. No se ejecutaron herramientas MCP."
 		w.settleInbox(ctx, c, "GUARDRAIL_BLOCKED")
-		return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+		return w.Store.UpdatePqrCase(ctx, &c, domain.StatusAnalyzing)
 	}
 	if err != nil {
 		// Degrade gracefully to the deterministic classifier; a human still reviews.
@@ -61,7 +61,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		if errors.Is(err, ai.ErrGuardrailBlocked) {
 			c.Status = domain.StatusRejectedSecurity
 			c.SecurityFlags = append(c.SecurityFlags, security.FlagPromptInjection)
-			return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+			return w.Store.UpdatePqrCase(ctx, &c, domain.StatusAnalyzing)
 		}
 		c.SecurityFlags = append(c.SecurityFlags, "AI_FALLBACK_HEURISTIC")
 	}
@@ -84,7 +84,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 			CreditsDelta: 0, BalanceAfter: balance, ReferenceCode: c.RadicadoNumber, Reason: domain.LedgerReasonIrrelevant, CreatedAt: w.now(),
 		})
 		w.settleInbox(ctx, c, domain.LedgerReasonIrrelevant)
-		return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+		return w.Store.UpdatePqrCase(ctx, &c, domain.StatusAnalyzing)
 	}
 	c.LegalType = analysis.LegalType
 	c.AreaRouting = routing
@@ -180,7 +180,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	if errors.Is(err, ai.ErrGuardrailBlocked) {
 		c.Status = domain.StatusRejectedSecurity
 		c.SecurityFlags = append(c.SecurityFlags, security.FlagGuardrailBlocked)
-		return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+		return w.Store.UpdatePqrCase(ctx, &c, domain.StatusAnalyzing)
 	}
 	if err != nil || strings.TrimSpace(draft) == "" {
 		draft = ai.TemplateDraft(din)
@@ -188,7 +188,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	c.DraftResponse = draft
 	c.Status = domain.StatusReadyForReview
 	w.settleInbox(ctx, c, "")
-	if err := w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing); err != nil {
+	if err := w.Store.UpdatePqrCase(ctx, &c, domain.StatusAnalyzing); err != nil {
 		return err
 	}
 	// Constancia de radicación to the petitioner (sent by the PII-holding notifier).

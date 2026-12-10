@@ -159,6 +159,12 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       const t = setInterval(() => load().catch(() => {}), 1000);
       return () => clearInterval(t);
     }
+    // Emails are sent asynchronously after approval: refresh until the outcome is recorded.
+    if (c && c.status === "CLOSED" && c.notificationStatus === "QUEUED") {
+      const t = setInterval(() => load().catch(() => {}), 3000);
+      const stop = setTimeout(() => clearInterval(t), 120_000);
+      return () => { clearInterval(t); clearTimeout(stop); };
+    }
   }, [c, load]);
 
   if (!c) return <Card><p className="text-sm text-slate-500">Loading case…</p></Card>;
@@ -402,7 +408,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
                 <span className="text-slate-700">Final response and department copies</span>
                 <span className={cx("text-xs", c.notificationStatus === "SENT" ? "text-emerald-700" : c.notificationStatus === "FAILED" ? "text-rose-700" : "text-amber-700")}>
                   {c.notificationStatus === "SENT" ? "Emailed" : c.notificationStatus === "FAILED" ? "Failed" : c.notificationStatus === "PARTIAL" ? "Partly delivered" : "Sending…"}
-                  {c.notificationStatus === "FAILED" && (
+                  {(c.notificationStatus === "FAILED" || (c.notificationStatus === "QUEUED" && !!c.closedAt && now - new Date(c.closedAt).getTime() > 120_000)) && (
                     <button onClick={() => act("resend-close", () => api.resendCloseEmails(c.id))} disabled={busy === "resend-close"}
                       className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">{busy === "resend-close" ? "Sending…" : "Resend"}</button>
                   )}
