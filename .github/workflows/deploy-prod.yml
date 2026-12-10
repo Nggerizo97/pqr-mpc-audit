@@ -79,6 +79,22 @@ jobs:
           role-session-name: pqr-deploy-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
 
+      - name: Diagnose OIDC sign-in (only if it failed)
+        if: failure() && env.AWS_ROLE_ARN != ''
+        run: |
+          # Prints the token's claims (never the token) and the shape of AWS_ROLE_ARN (never the whole value).
+          arn="$AWS_ROLE_ARN"
+          echo "AWS_ROLE_ARN length=${#arn}"
+          if [[ "$arn" =~ ^arn:aws:iam::([0-9]{12}):role/([A-Za-z0-9+=,.@_/-]+)$ ]]; then
+            echo "AWS_ROLE_ARN format ok: account=${BASH_REMATCH[1]} role=${BASH_REMATCH[2]}"
+          else
+            echo "::error::AWS_ROLE_ARN is not a role ARN (expected arn:aws:iam::<12 digits>:role/<name>, no spaces or newlines)."
+            [[ "$arn" =~ [[:space:]] ]] && echo "::error::AWS_ROLE_ARN contains whitespace or a newline."
+          fi
+          token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          python3 -c 'import sys,base64,json; p=sys.argv[1]; p+="="*(-len(p)%4); c=json.loads(base64.urlsafe_b64decode(p)); print(json.dumps({k: c.get(k) for k in ("iss","aud","sub","repository","ref","event_name")}, indent=1))' "$(echo "$token" | cut -d. -f2)" || echo "could not decode token claims"
+          echo "The IAM trust policy must match iss/aud/sub above exactly (StringLike is case-sensitive)."
+
       - name: AWS credentials (access keys)
         if: env.AWS_ROLE_ARN == '' && env.HAS_ACCESS_KEYS == 'true'
         uses: aws-actions/configure-aws-credentials@v4
