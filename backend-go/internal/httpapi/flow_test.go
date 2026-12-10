@@ -75,7 +75,7 @@ func newEnv(t *testing.T) *env {
 	cfgC, _ := security.NewAESGCMCipher([]byte("fedcba9876543210fedcba9876543210"))
 	mail := &captureMailer{}
 	d := &service.Deps{
-		Store: store, Analyzer: ai.MockAnalyzer{}, Mailer: mail, Blob: blob.Local{Root: t.TempDir()},
+		Store: service.WithRetention(store, service.DefaultCaseRetentionDays), Analyzer: ai.MockAnalyzer{}, Mailer: mail, Blob: blob.Local{Root: t.TempDir()},
 		Hasher: hasher, PII: pii, ConfigCipher: cfgC, Identity: service.LocalIdentity{},
 		Config: service.Config{DefaultMcpURL: srv.URL + "/v1/mcp/demo", McpSharedToken: "tok", AllowLocalNetwork: true,
 			BillingWebhookSecret: "whsec", KeyEnv: "live", SandboxEnabled: true, SandboxPassword: "Sandbox-Pass-2026",

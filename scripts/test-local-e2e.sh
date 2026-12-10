@@ -376,5 +376,9 @@ req POST /v1/auth/signup "$SIGNUP"
 check "the NIT can register a new workspace" "$STATUS" "201"
 
 echo
+echo "▶ 15. server logs hold operational metadata only (Ley 1581 data minimization)"
+grep -qE "ana\.gomez@example\.co|carlos\.rojas@example\.co|jorge\.restrepo@example\.co|pedro@altosdelrio\.co" "$DATA_DIR/server.log" && fail "raw petitioner/specialist email in server log" || ok "no raw email addresses in server log"
+grep -q "duration_ms=" "$DATA_DIR/server.log" && ok "request log carries duration_ms" || fail "no duration_ms in request log"
+
 echo "Result: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

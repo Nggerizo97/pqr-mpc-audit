@@ -28,10 +28,12 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/httpapi"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 )
 
 func main() {
+	privacy.InstallLogRedaction() // CloudWatch never receives emails, IDs, phones or account numbers
 	ctx := context.Background()
 	if p := bootstrap.LoadDotEnv(".env.local", "../.env.local"); p != "" {
 		log.Printf("loaded %s", p)

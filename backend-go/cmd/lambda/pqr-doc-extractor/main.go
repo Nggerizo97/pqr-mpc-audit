@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -26,9 +27,11 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/blob"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/bootstrap"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 )
 
 func main() {
+	privacy.InstallLogRedaction() // CloudWatch never receives emails, IDs, phones or account numbers
 	ctx := context.Background()
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -48,9 +51,10 @@ func main() {
 		Forwarder: ingest.LambdaForwarder{Client: awslambda.NewFromConfig(cfg), FunctionName: fn, Secret: secret},
 	}
 	lambda.Start(func(ctx context.Context, raw json.RawMessage) error {
+		start := time.Now()
 		outs, err := p.Handle(ctx, raw)
-		for _, o := range outs {
-			log.Printf("doc-extractor: upload=%s tenant=%s status=%s reason=%s format=%s case=%s", o.UploadID, o.TenantID, o.Status, o.Reason, o.Format, o.CaseID)
+		for _, o := range outs { // metadata only: never extracted text or fields
+			log.Printf("doc-extractor: tenant_id=%s upload_id=%s case_id=%s status=%s reason=%s format=%s duration_ms=%d", o.TenantID, o.UploadID, o.CaseID, o.Status, o.Reason, o.Format, time.Since(start).Milliseconds())
 		}
 		return err // non-nil only for transient failures → async retry
 	})

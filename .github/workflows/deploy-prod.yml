@@ -2,7 +2,7 @@
 # (Amplify Gen 3 Hosting) rebuilt with the backend's real outputs.
 #
 # Setup (once), in GitHub > Settings > Secrets and variables > Actions:
-#   Variables: AWS_ROLE_ARN (OIDC, preferred). Optional: AMPLIFY_APP_ID, ALLOWED_ORIGINS, SES_FROM_EMAIL, PUBLIC_SITE_URL,
+#   Variables: AWS_ROLE_ARN (OIDC, preferred). Optional: AMPLIFY_APP_ID, ALLOWED_ORIGINS, SES_FROM_EMAIL, PUBLIC_SITE_URL, CASE_RETENTION_DAYS,
 #              GEN3_APP_NAME, GEN3_ENVIRONMENTS, FRONTEND_DEPLOY.
 #   Secrets:   API_KEY_HMAC_PEPPER, BILLING_WEBHOOK_SECRET, MCP_SHARED_TOKEN, SANDBOX_PASSWORD,
 #              INTERNAL_SERVICE_SECRET. Without AWS_ROLE_ARN: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
@@ -43,6 +43,8 @@ jobs:
       SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL || 'ni_c_o1997@hotmail.com' }}
       # Where the public lookup page (/consulta) and the petitioner email links point. Empty: first https origin above.
       PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
+      # Days a closed case stays in DynamoDB before its TTL deletes it (default 180; 0 keeps them).
+      CASE_RETENTION_DAYS: ${{ vars.CASE_RETENTION_DAYS }}
       SANDBOX_ENABLED: "false"
       BEDROCK_MODEL_ID: amazon.nova-lite-v1:0
       # Lambda concurrency caps; set the variable to true after raising the account limit above ~100.

@@ -206,6 +206,10 @@ body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUs
 
 ## Security model
 
+See [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) (English / Español) for the PII masking applied before
+Amazon Bedrock, log sanitization, encryption, retention (30 days for raw attachments and Lambda logs, DynamoDB TTL of
+`CASE_RETENTION_DAYS`, default 180, on closed cases) and the Ley 1581 de 2012 processor role.
+
 - **No AWS credentials in the browser.** The console API verifies Cognito ID tokens (signature, issuer, audience, `token_use`, expiry) and then loads the `UserAccount`, so role, tenant and department come from the server and deactivation is immediate. Locally, an Argon2id password check issues HMAC-signed session tokens. Sessions live in tab-scoped storage. No `NEXT_PUBLIC_*` secrets.
 - **RBAC:** `ADMIN` manages API keys, the integration URL, billing, the team and the audit log. `SPECIALIST` is bound to one department and can only list, open, edit and approve PQRs routed to it (other cases return 404).
 - **Sign-up:** one workspace per NIT. A second sign-up with the same NIT or email is rejected (409) inside one DynamoDB transaction, never merged.
@@ -319,7 +323,7 @@ npx ampx sandbox secret set FEEDBACK_TOKEN_SECRET
 npx ampx sandbox
 ```
 
-Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `PUBLIC_SITE_URL` (where `/consulta` and the email links point; defaults to the first `https://` entry of `ALLOWED_ORIGINS`), `SANDBOX_ENABLED` (default `false` in AWS; when on, anonymous visitors share one demo ADMIN tenant, so keep it off in production).
+Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `PUBLIC_SITE_URL` (where `/consulta` and the email links point; defaults to the first `https://` entry of `ALLOWED_ORIGINS`), `CASE_RETENTION_DAYS` (days a closed case stays in DynamoDB before its TTL deletes it; default 180, 0 keeps them), `SANDBOX_ENABLED` (default `false` in AWS; when on, anonymous visitors share one demo ADMIN tenant, so keep it off in production).
 Point the frontend at the `consoleApiUrl` output with `NEXT_PUBLIC_API_BASE_URL` (`next build` fails, via `config/public-env.ts`, if any `NEXT_PUBLIC_*` value is a `REPLACE_WITH_` placeholder or the URL is not absolute; on Amplify Hosting Gen 2/Gen 3, CI, or with `NEXT_PUBLIC_AUTH_MODE=cognito`, it also requires an `https://` non-localhost URL, `cognito` auth mode and valid-looking Cognito ids), and set `NEXT_PUBLIC_AUTH_MODE=cognito` plus the user pool and client ids.
 Enable model access for the chosen Bedrock model in `us-east-1` first.
 

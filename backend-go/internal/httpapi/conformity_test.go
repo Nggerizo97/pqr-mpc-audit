@@ -381,3 +381,31 @@ func TestAnonymousDocumentUpload(t *testing.T) {
 		t.Fatalf("anonymous document case: %+v", c.Case)
 	}
 }
+
+// Terminal cases carry the DynamoDB TTL (180 days by default); open ones do not.
+func TestClosedCasesGetRetentionTTL(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Retención", "900.111.777-8", "admin@retencion.co")
+	var ing service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", mintKey(t, e, admin), multiArea, 202, &ing)
+	e.call("POST", "/v1/pqr/"+ing.CaseID+"/approve", admin, "", map[string]string{"finalResponse": markdownResponse}, 200, nil)
+	tenant := mustTenant(t, e, admin)
+	c, _ := e.store.GetPqrCase(context.Background(), tenant, ing.CaseID)
+	if c.ExpiresAt != 0 {
+		t.Fatalf("open case must not expire: %d", c.ExpiresAt)
+	}
+	tok := tokenFrom(t, mailsOfKind(e, "REMITTER_RESPONSE")[0].Text)
+	e.call("POST", "/public/cases/"+ing.RadicadoNumber+"/feedback", "", "", map[string]string{"token": tok, "action": "CONFIRM"}, 200, nil)
+	c, _ = e.store.GetPqrCase(context.Background(), tenant, ing.CaseID)
+	want := time.Now().Add(180 * 24 * time.Hour).Unix()
+	if c.Status != domain.StatusClosedConfirmed || c.ExpiresAt < want-60 || c.ExpiresAt > want+60 {
+		t.Fatalf("expiresAt %d, want ~%d (status %s)", c.ExpiresAt, want, c.Status)
+	}
+	var v struct {
+		Case struct{ ExpiresAt *time.Time }
+	}
+	e.call("GET", "/v1/console/pqr/"+ing.CaseID, admin, "", nil, 200, &v)
+	if v.Case.ExpiresAt == nil {
+		t.Fatal("console does not show the deletion date")
+	}
+}

@@ -14,6 +14,21 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
+// Raw PQR attachments (tenants/{tenantId}/pqr/{caseId}/...: uploaded PDFs and
+// files sent through the webhook) carry this tag; an S3 lifecycle rule deletes
+// tagged objects 30 days after creation, and the bucket policy rejects untagged
+// attachment writes. Audit reports (tenants/{tenantId}/audit/) are not tagged.
+const (
+	RetentionTagKey   = "pqr-retention"
+	RetentionTagValue = "raw-30d"
+)
+
+// IsRawAttachment reports whether key is a raw attachment covered by the 30-day rule.
+func IsRawAttachment(key string) bool {
+	parts := strings.SplitN(key, "/", 4)
+	return len(parts) == 4 && parts[0] == "tenants" && parts[2] == "pqr"
+}
+
 // Store persists opaque objects under tenant-scoped keys.
 type Store interface {
 	Put(ctx context.Context, key, contentType string, data []byte) error
@@ -41,9 +56,13 @@ type S3 struct {
 }
 
 func (s S3) Put(ctx context.Context, key, contentType string, data []byte) error {
-	_, err := s.Client.PutObject(ctx, &s3.PutObjectInput{
+	in := &s3.PutObjectInput{
 		Bucket: aws.String(s.Bucket), Key: aws.String(key), Body: bytes.NewReader(data),
 		ContentType: aws.String(contentType), ServerSideEncryption: types.ServerSideEncryptionAes256,
-	})
+	}
+	if IsRawAttachment(key) {
+		in.Tagging = aws.String(RetentionTagKey + "=" + RetentionTagValue)
+	}
+	_, err := s.Client.PutObject(ctx, in)
 	return err
 }

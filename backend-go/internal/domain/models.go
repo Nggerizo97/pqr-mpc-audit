@@ -380,6 +380,9 @@ type PqrCase struct {
 	ObjectionReview       *ObjectionReview `json:"objectionReview,omitempty" dynamodbav:"objectionReview,omitempty"`
 	PriorResponses        []IssuedResponse `json:"priorResponses" dynamodbav:"priorResponses,omitempty"`
 	ClosureReason         string           `json:"closureReason,omitempty" dynamodbav:"closureReason,omitempty"`
+	// ExpiresAt is the DynamoDB TTL (Unix epoch seconds): set when the case reaches a
+	// terminal state, CASE_RETENTION_DAYS later; DynamoDB then deletes the item.
+	ExpiresAt int64 `json:"expiresAt,omitempty" dynamodbav:"expiresAt,omitempty"`
 	// Version is bumped on every save; UpdatePqrCase only writes over the version it read
 	// (optimistic locking), so concurrent writers cannot silently drop each other's changes.
 	Version   int        `json:"-" dynamodbav:"version"`

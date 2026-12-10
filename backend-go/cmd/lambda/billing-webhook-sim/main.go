@@ -12,14 +12,16 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/bootstrap"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/httpapi"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/lambdaadapter"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 )
 
 func main() {
+	privacy.InstallLogRedaction() // CloudWatch never receives emails, IDs, phones or account numbers
 	d, _, err := bootstrap.Build(context.Background(), bootstrap.Options{})
 	if err != nil {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	httpapi.RegisterBilling(mux, d, nil)
-	lambda.Start(lambdaadapter.Handle(mux))
+	lambda.Start(lambdaadapter.Handle(httpapi.Logging(mux)))
 }

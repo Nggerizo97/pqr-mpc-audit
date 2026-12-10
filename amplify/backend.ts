@@ -18,6 +18,7 @@ import { pqrDocExtractor } from "./functions/pqr-doc-extractor/resource";
 import { Match, Rule } from "aws-cdk-lib/aws-events";
 import { LambdaFunction as LambdaTarget } from "aws-cdk-lib/aws-events-targets";
 import { AnyPrincipal } from "aws-cdk-lib/aws-iam";
+import { LogRetention, RetentionDays } from "aws-cdk-lib/aws-logs";
 
 const backend = defineBackend({
   auth, data, storage,
@@ -32,6 +33,11 @@ const SES_FROM_EMAIL = process.env.SES_FROM_EMAIL ?? ""; // empty => emails are 
 const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL?.trim()
   || ALLOWED_ORIGINS.split(",").map((o) => o.trim()).find((o) => o.startsWith("https://"))
   || ALLOWED_ORIGINS.split(",")[0].trim()).replace(/\/+$/, "");
+
+// Data retention (Ley 1581 de 2012, data minimization): terminal cases expire from DynamoDB this many
+// days after closing (TTL on expiresAt); 0 keeps them. Raw attachments and Lambda logs keep 30 days.
+const CASE_RETENTION_DAYS = process.env.CASE_RETENTION_DAYS?.trim() || "180";
+if (!/^\d{1,4}$/.test(CASE_RETENTION_DAYS)) throw new Error(`CASE_RETENTION_DAYS must be a whole number of days, got "${CASE_RETENTION_DAYS}"`);
 
 const fn = (f: { resources: { lambda: IFunction } }) => f.resources.lambda as LambdaFunction;
 const ingest = fn(backend.pqrIngestWebhook);
@@ -162,6 +168,12 @@ cfnBucket.lifecycleConfiguration = {
     // (enforced by the bucket policy below) and expire one day after creation.
     { id: "expire-raw-inbox-uploads", status: "Enabled", expirationInDays: 1, tagFilters: [{ key: "pqr-inbox", value: "1" }] },
     { id: "abort-incomplete-multipart", status: "Enabled", abortIncompleteMultipartUpload: { daysAfterInitiation: 1 } },
+    // Raw PQR attachments (uploaded PDFs, webhook files under tenants/*/pqr/) are tagged pqr-retention=raw-30d
+    // by the Go writer (enforced by the bucket policy below) and deleted 30 days after creation. The case keeps
+    // only its encrypted/masked fields in DynamoDB; audit reports (tenants/*/audit/) are not tagged.
+    { id: "expire-raw-attachments-30d", status: "Enabled", expirationInDays: 30, tagFilters: [{ key: "pqr-retention", value: "raw-30d" }] },
+    // If versioning is ever enabled, deleted/overwritten data must not linger as noncurrent versions.
+    { id: "expire-noncurrent-versions", status: "Enabled", noncurrentVersionExpiration: { noncurrentDays: 1 } },
   ],
 };
 cfnBucket.corsConfiguration = {
@@ -173,6 +185,14 @@ cfnBucket.corsConfiguration = {
 bucket.addToResourcePolicy(new PolicyStatement({ // TLS only
   sid: "DenyInsecureTransport", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:*"],
   resources: [bucket.bucketArn, `${bucket.bucketArn}/*`], conditions: { Bool: { "aws:SecureTransport": "false" } },
+}));
+bucket.addToResourcePolicy(new PolicyStatement({ // TLS 1.2 or newer
+  sid: "DenyTlsOlderThan12", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:*"],
+  resources: [bucket.bucketArn, `${bucket.bucketArn}/*`], conditions: { NumericLessThan: { "s3:TlsVersion": "1.2" } },
+}));
+bucket.addToResourcePolicy(new PolicyStatement({ // raw attachments must be covered by the 30-day lifecycle rule
+  sid: "DenyUntaggedAttachmentPuts", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:PutObject"],
+  resources: [`${bucket.bucketArn}/tenants/*/pqr/*`], conditions: { StringNotEquals: { "s3:RequestObjectTag/pqr-retention": "raw-30d" } },
 }));
 bucket.addToResourcePolicy(new PolicyStatement({ // every PutObject must request SSE
   sid: "DenyUnencryptedPuts", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:PutObject"],
@@ -338,3 +358,17 @@ backend.addOutput({
   },
 });
 new CfnOutput(aiStack, "PqrGuardrailId", { value: guardrail.attrGuardrailId });
+
+// ---- Retention: DynamoDB TTL and CloudWatch Logs ---------------------------------------------------
+// DynamoDB deletes a case (usually within a few days) once expiresAt (epoch seconds) has passed. The Go
+// store wrapper sets it when a case reaches a terminal state (service.RetentionStore).
+backend.data.resources.cfnResources.amplifyDynamoDbTables["PqrCase"].timeToLiveAttribute = { attributeName: "expiresAt", enabled: true };
+for (const f of goFns) f.addEnvironment("CASE_RETENTION_DAYS", CASE_RETENTION_DAYS);
+
+// Lambda log groups already exist (Lambda creates them on first run), so their retention is set through
+// LogRetention (PutRetentionPolicy) instead of re-creating them: 30 days, then CloudWatch deletes the logs.
+for (const f of [...goFns, extractor, mcpDemo]) {
+  new LogRetention(Stack.of(f), `${f.node.id}LogRetention`, {
+    logGroupName: `/aws/lambda/${f.functionName}`, retention: RetentionDays.ONE_MONTH,
+  });
+}

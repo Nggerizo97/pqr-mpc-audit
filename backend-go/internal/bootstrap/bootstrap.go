@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -98,7 +99,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		d.Store = st
+		d.Store = service.WithRetention(st, retentionDays())
 		d.Analyzer = ai.MockAnalyzer{}
 		d.Mailer = &notify.OutboxMailer{Path: filepath.Join(o.DataDir, "outbox.jsonl")}
 		d.Blob = blob.Local{Root: filepath.Join(o.DataDir, "blobs")}
@@ -147,7 +148,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	if tables.Tenant == "" {
 		return nil, nil, fmt.Errorf("TENANT_TABLE and the other *_TABLE variables are required when USE_LOCAL_MOCKS=false")
 	}
-	d.Store = repository.NewDynamoStore(dynamodb.NewFromConfig(cfg), tables)
+	d.Store = service.WithRetention(repository.NewDynamoStore(dynamodb.NewFromConfig(cfg), tables), retentionDays())
 	d.Analyzer = &ai.BedrockAnalyzer{
 		Client:           bedrockruntime.NewFromConfig(cfg),
 		ModelID:          Env("BEDROCK_MODEL_ID", "amazon.nova-lite-v1:0"),
@@ -277,4 +278,18 @@ func invokeAsync(ctx context.Context, c *lambda.Client, fn string, payload any) 
 	b, _ := json.Marshal(payload)
 	_, err := c.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(fn), InvocationType: types.InvocationTypeEvent, Payload: b})
 	return err
+}
+
+// retentionDays reads CASE_RETENTION_DAYS (default 180; 0 keeps terminal cases forever).
+func retentionDays() int {
+	v := strings.TrimSpace(os.Getenv("CASE_RETENTION_DAYS"))
+	if v == "" {
+		return service.DefaultCaseRetentionDays
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		log.Printf("bootstrap: invalid CASE_RETENTION_DAYS %q, using %d", v, service.DefaultCaseRetentionDays)
+		return service.DefaultCaseRetentionDays
+	}
+	return n
 }

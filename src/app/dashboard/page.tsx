@@ -271,6 +271,11 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
             {" "}Responses are published there instead of emailed.
           </div>
         )}
+        {c.expiresAt && (
+          <p className="mt-3 text-xs text-slate-500" title="Data minimization (Ley 1581 de 2012): closed cases are deleted automatically">
+            🗑 Retention policy: this closed case will be deleted on {fmtDate(c.expiresAt)}. Raw attachments are deleted 30 days after upload.
+          </p>
+        )}
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Weighted department routing</p>

@@ -16,9 +16,11 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/httpapi"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/lambdaadapter"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 )
 
 func main() {
+	privacy.InstallLogRedaction() // CloudWatch never receives emails, IDs, phones or account numbers
 	ctx := context.Background()
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -40,5 +42,5 @@ func main() {
 	srv := &mcp.Server{SharedToken: token, SimulatedLatency: latency}
 	httpapi.RegisterMCP(mux, srv)
 	mux.Handle("POST /", srv) // Function URL root also serves MCP
-	lambda.Start(lambdaadapter.Handle(mux))
+	lambda.Start(lambdaadapter.Handle(httpapi.Logging(mux)))
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
 )
@@ -80,9 +81,15 @@ func (b *BedrockAnalyzer) converse(ctx context.Context, system string, blocks []
 	return sb.String(), nil
 }
 
+// guarded is the only way untrusted text (the petitioner's PQR, objections,
+// prior responses, MCP evidence) reaches the model: personal identifiers are
+// replaced with placeholders first (privacy.SanitizePII, Ley 1581 de 2012 data
+// minimization), then the text is escaped, wrapped and screened by the guardrail.
+// The model never needs the real values: the petitioner's name is the
+// [[REMITENTE]] placeholder and emails are built from the encrypted case fields.
 func guarded(text string) types.ContentBlock {
 	return &types.ContentBlockMemberGuardContent{Value: &types.GuardrailConverseContentBlockMemberText{
-		Value: types.GuardrailConverseTextBlock{Text: aws.String(security.WrapUntrusted(text))},
+		Value: types.GuardrailConverseTextBlock{Text: aws.String(security.WrapUntrusted(privacy.SanitizePII(text)))},
 	}}
 }
 

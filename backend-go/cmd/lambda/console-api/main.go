@@ -13,9 +13,11 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/bootstrap"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/httpapi"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/lambdaadapter"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 )
 
 func main() {
+	privacy.InstallLogRedaction() // CloudWatch never receives emails, IDs, phones or account numbers
 	d, x, err := bootstrap.Build(context.Background(), bootstrap.Options{})
 	if err != nil {
 		log.Fatal(err)
@@ -35,5 +37,5 @@ func main() {
 		httpapi.RegisterUploads(mux, d, x.Auth, httpapi.UploadDeps{Objects: x.Objects, Presigner: x.Presigner})
 	}
 	// CORS is handled by the Function URL (amplify/backend.ts, ALLOWED_ORIGINS).
-	lambda.Start(lambdaadapter.Handle(httpapi.SecurityHeaders(httpapi.TenantStatusGuard(d, x.Auth, mux))))
+	lambda.Start(lambdaadapter.Handle(httpapi.Logging(httpapi.SecurityHeaders(httpapi.TenantStatusGuard(d, x.Auth, mux)))))
 }

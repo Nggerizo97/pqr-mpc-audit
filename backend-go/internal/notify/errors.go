@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/aws/smithy-go"
+
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 )
 
 // Retryable reports whether sending again later could succeed. SES request
@@ -36,8 +38,11 @@ func Describe(err error) string {
 		}
 		msg = ae.ErrorCode() + ": " + msg
 	}
-	if len(msg) > 300 {
-		msg = msg[:300]
+	// Stored on the case and shown in the console: SES messages can quote the
+	// recipient, so addresses are masked and other identifiers removed.
+	msg = privacy.RedactLog(msg)
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300])
 	}
 	return msg
 }

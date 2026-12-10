@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
@@ -99,12 +100,16 @@ func SecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// Logging logs one line per request.
+// Logging logs one line per request with operational metadata only: method,
+// route path (ids and radicados, never the query string, which may carry a
+// lookup PIN or follow-up token), HTTP status and duration. Bodies and headers
+// are never logged.
 func Logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		rw := &statusWriter{ResponseWriter: w, status: 200}
 		next.ServeHTTP(rw, r)
-		log.Printf("%s %s -> %d", r.Method, r.URL.Path, rw.status)
+		log.Printf("http: method=%s path=%s status=%d duration_ms=%d", r.Method, r.URL.Path, rw.status, time.Since(start).Milliseconds())
 	})
 }
 

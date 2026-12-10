@@ -128,6 +128,8 @@ type CaseView struct {
 	ObjectionReview       *domain.ObjectionReview `json:"objectionReview,omitempty"`
 	PriorResponses        []domain.IssuedResponse `json:"priorResponses"`
 	ClosureReason         string                  `json:"closureReason,omitempty"`
+	// ExpiresAt: when DynamoDB deletes the closed case (retention policy).
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
 func caseView(c domain.PqrCase) CaseView {
@@ -142,7 +144,15 @@ func caseView(c domain.PqrCase) CaseView {
 		c.AiSummary, c.DraftResponse, c.FinalResponse, c.SecurityFlags, c.ClosedByLabel, c.AuditReportKey, c.NotificationStatus,
 		c.CreatedAt, c.ClosedAt, nonNil(c.Notices), nonNil(c.Clarifications), clarificationOpenUntil(c),
 		c.IsAnonymous, c.LookupPin, c.ProposedAt, c.ConformityDeadline, c.ReopenCount, c.ObjectionReason, c.ObjectedAt,
-		c.SecondReviewCompleted, c.ObjectionReview, nonNil(c.PriorResponses), c.ClosureReason}
+		c.SecondReviewCompleted, c.ObjectionReview, nonNil(c.PriorResponses), c.ClosureReason, expiry(c.ExpiresAt)}
+}
+
+func expiry(epoch int64) *time.Time {
+	if epoch == 0 {
+		return nil
+	}
+	t := time.Unix(epoch, 0).UTC()
+	return &t
 }
 
 func nonNil[T any](s []T) []T {

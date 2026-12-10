@@ -150,6 +150,8 @@ export interface PqrCase {
   objectionReview?: ObjectionReview;
   priorResponses: IssuedResponse[];
   closureReason?: ClosureReason;
+  /** Closed cases: when the retention policy deletes the record (DynamoDB TTL). */
+  expiresAt?: string;
 }
 
 /** What the public lookup portal shows (no internal notes, PII or AI output). */
