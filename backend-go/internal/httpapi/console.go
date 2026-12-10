@@ -366,7 +366,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			storeErr(w, err)
 			return
 		}
-		res, e := d.IngestFor(r.Context(), t, "", req)
+		res, e := d.IngestFor(r.Context(), t, "", req, service.IngestOptions{Channel: "test-console"})
 		if e != nil {
 			if e.Status == http.StatusUnprocessableEntity {
 				writeJSON(w, e.Status, map[string]any{"error": e, "result": res})

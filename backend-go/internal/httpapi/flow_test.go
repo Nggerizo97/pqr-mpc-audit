@@ -14,6 +14,7 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/blob"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
@@ -46,6 +47,8 @@ type env struct {
 	store  *repository.MemoryStore
 	mail   *captureMailer
 	secret string
+
+	internalSecret string
 }
 
 func newEnv(t *testing.T) *env {
@@ -73,7 +76,19 @@ func newEnv(t *testing.T) *env {
 	RegisterApprove(mux, d, tokens)
 	RegisterBilling(mux, d, tokens)
 	RegisterConsole(mux, d, tokens)
-	return &env{t: t, srv: srv, store: store, mail: mail, secret: "whsec"}
+	const internalSecret = "internal-secret-0123456789abcdef"
+	RegisterInternalIngest(mux, d, internalSecret)
+	objects := blob.Local{Root: t.TempDir()}
+	pipeline := &ingest.Pipeline{Objects: objects, Extractor: ingest.NewExtractor(nil),
+		Forwarder: ingest.HandlerForwarder{Handler: mux, Secret: internalSecret}}
+	presigner := &blob.LocalPresigner{BaseURL: srv.URL, Secret: []byte(internalSecret)}
+	RegisterUploads(mux, d, tokens, UploadDeps{Objects: objects, Presigner: presigner, LocalPresigner: presigner,
+		Trigger: func(key string, size int64) { // synchronous for deterministic tests
+			if _, err := pipeline.Handle(context.Background(), ingest.S3EventFor("local", key, size)); err != nil {
+				t.Errorf("pipeline: %v", err)
+			}
+		}})
+	return &env{t: t, srv: srv, store: store, mail: mail, secret: "whsec", internalSecret: internalSecret}
 }
 
 // call sends a JSON request with either a bearer token or an X-API-Key.

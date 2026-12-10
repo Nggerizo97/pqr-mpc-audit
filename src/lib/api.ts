@@ -2,6 +2,7 @@
 // tokens after an email + password sign-in) and AWS (Cognito ID tokens).
 // No AWS credentials, raw API keys or unmasked PII ever reach the browser.
 import type {
+  UploadStatus,
   ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, Role, UserView,
 } from "./types";
 
@@ -177,6 +178,12 @@ export const api = {
   deactivate: (id: string) => call<{ deactivated: boolean }>("POST", `/v1/console/team/${id}/deactivate`, {}),
   audit: () => call<{ items: AuditEntry[] }>("GET", "/v1/console/audit"),
 
+  /** Document inbox: presigned 60 s PUT bound to tenants/{tenantId}/inbox/{uuid}. */
+  uploadUrl: (filename: string, contentType: string, contentLength: number) =>
+    call<{ uploadId: string; upload: { url: string; method: string; headers: Record<string, string> }; expiresInSeconds: number }>(
+      "POST", "/v1/pqr/upload-url", { filename, contentType, contentLength }),
+  uploadStatus: (id: string) => call<UploadStatus>("GET", `/v1/pqr/uploads/${id}`),
+
   /** Playground: runs the real webhook pipeline authenticated by the admin session (no API key in the browser). */
   async simulate(payload: unknown) {
     const started = performance.now();
@@ -189,3 +196,14 @@ export const api = {
     }
   },
 };
+
+/** PUT the raw file straight to the (presigned) S3 inbox URL with the signed headers. */
+export async function putToInbox(url: string, headers: Record<string, string>, file: File) {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "PUT", headers, body: file });
+  } catch {
+    throw new NetworkError();
+  }
+  if (!res.ok) throw new ApiError(res.status, "upload_failed", `The storage service refused the upload (HTTP ${res.status}).`);
+}

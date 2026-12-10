@@ -63,6 +63,8 @@ backend-go/
   internal/repository     Store port + MemoryStore (JSON file) + DynamoStore
   internal/ai             Analyzer port + Bedrock (guardContent) + deterministic mock
   internal/service        ingest, worker, close-out, billing, provisioning
+  internal/ingest         pqr-doc-extractor: magic-byte detection, .pdf/.docx/.xlsx/.txt strategies,
+                          zip-bomb/XXE limits, field parsing, S3/EventBridge handling, signed forwarding
 src/                      Next.js app: landing, dashboard, playground, billing, settings
 scripts/test-local-e2e.sh offline E2E: ingest → MCP → 402 → signed top-up → approve
 ```
@@ -110,7 +112,7 @@ npm run test:go      # unit + HTTP flow tests, with -race
 ```
 
 ```bash
-npm run test:e2e     # builds and starts the Go server on :8089 and runs 64 curl assertions
+npm run test:e2e     # builds and starts the Go server on :8089 and runs 79 curl assertions (incl. .docx/.xlsx uploads)
 ```
 
 What is covered: sign-up with duplicate-NIT/email rejection, Argon2id login and rate limiting, RBAC (specialists blocked from
@@ -118,6 +120,34 @@ admin routes and from other departments' cases), PII encrypted at rest (no raw e
 responses, raw API keys shown once, the immutable audit log, Cognito ID-token verification, KMS envelope encryption (with a fake KMS),
 malicious-PDF rejection (incl. `#xx`-obfuscated names), magic-byte mismatches, prompt-injection blocking, no double-spend under 200
 concurrent ingests, idempotent top-ups, the Colombian holiday calendar, business-day deadlines, MCP tenant binding and concurrency.
+
+## Document inbox (`pqr-doc-extractor`)
+
+Besides the JSON webhook, companies can drop documents (`.pdf`, `.docx`, `.xlsx`, `.txt`/`.csv`, up to 5 MB) into an S3 inbox:
+
+1. `POST /v1/pqr/upload-url` (admin session or `X-API-Key`) with `{filename, contentType, contentLength}` returns a presigned
+   `PUT` valid for 60 s. The key is always `tenants/{tenantId}/inbox/{uuid}.upload` (chosen by the server), and the signature
+   covers `Content-Type`, `Content-Length`, `x-amz-server-side-encryption` and the `pqr-inbox=1` tag. Workspaces with no credits get 402.
+2. S3 emits an EventBridge `Object Created` event; a rule with the wildcard `tenants/*/inbox/*.upload` invokes `pqr-doc-extractor`.
+3. The extractor identifies the format from magic bytes only, then runs one strategy per format:
+   - **`.txt`/`.csv`:** must be valid UTF-8.
+   - **`.docx`:** text comes from `word/document.xml`.
+   - **`.xlsx`:** text comes from shared strings and the sheets.
+   - **`.pdf`:** the active-content scanner runs first, including on inflated streams. Text comes from the content streams; scanned PDFs go to Amazon Nova Lite for OCR.
+   - **Rejected outright:** executables, macro-enabled Office files, ZIPs that are not Office documents, `DOCTYPE`/`ENTITY` declarations (XXE), and any XML part that inflates past 10 MB.
+   - **Truncated:** extracted text beyond 250 KB.
+4. Labelled fields (`Nombre`, `Correo`, `Unidad`, `Asunto`, `Detalle`) become the PQR payload, which is sent to `pqr-ingest-webhook`
+   over a signed internal call (IAM invoke + HMAC over tenant, upload, timestamp and body). Credits, PII encryption and MCP dispatch
+   therefore stay in one place, and redelivered events never create a second case.
+5. Processed raw files are deleted. Rejected ones are tagged `pqr-status=rejected` with a reason and expire with the 1-day lifecycle rule.
+   `GET /v1/pqr/uploads/{id}` reports the stage: uploaded → extracted → ingested → investigated.
+
+The extractor's role can only read, tag and delete `tenants/*/inbox/*`, call `bedrock:InvokeModel` on Nova Lite and invoke the ingest
+function. It has no DynamoDB, KMS or billing permissions. The bucket blocks public access, denies non-TLS requests and `PutObject`
+calls without SSE, and denies inbox writes that lack the lifecycle tag.
+
+Locally the same handler runs in-process: the Test Console's **Document Upload** tab and `POST /v1/pqr/upload` store files under
+`local-data/blobs/` and feed the handler an S3 event. Scanned-PDF OCR needs Bedrock and is unavailable locally.
 
 ## Webhook API
 
@@ -180,6 +210,10 @@ npx ampx sandbox secret set MCP_SHARED_TOKEN
 
 ```bash
 npx ampx sandbox secret set SANDBOX_PASSWORD
+```
+
+```bash
+npx ampx sandbox secret set INTERNAL_SERVICE_SECRET
 ```
 
 ```bash

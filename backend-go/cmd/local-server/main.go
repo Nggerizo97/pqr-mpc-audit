@@ -6,6 +6,9 @@
 //	POST /v1/billing/webhook/simulate billing-webhook-sim  (HMAC signature)
 //	     /v1/auth/*, /v1/console/*,   console-api          (session token, RBAC)
 //	POST /v1/pqr/{id}/approve         console-api → pqr-close-notifier
+//	POST /v1/pqr/upload-url           console-api (presigned inbox PUT)
+//	PUT  /v1/pqr/upload/{token}       S3 presigned-PUT emulation → pqr-doc-extractor
+//	POST /v1/internal/ingest          pqr-doc-extractor → pqr-ingest-webhook (HMAC)
 package main
 
 import (
@@ -19,9 +22,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/blob"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/bootstrap"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/httpapi"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 )
@@ -54,12 +59,36 @@ func main() {
 
 	mux := http.NewServeMux()
 	httpapi.RegisterIngest(mux, d)
+	httpapi.RegisterInternalIngest(mux, d, x.InternalSecret)
 	latency, _ := time.ParseDuration(bootstrap.Env("MCP_DEMO_LATENCY", "60ms"))
 	httpapi.RegisterMCP(mux, &mcp.Server{SharedToken: os.Getenv("MCP_SHARED_TOKEN"), SimulatedLatency: latency})
 	httpapi.RegisterAuth(mux, d, x.Auth, httpapi.LocalIssuer{Tokens: *x.SessionTokens})
 	httpapi.RegisterApprove(mux, d, x.Auth)
 	httpapi.RegisterBilling(mux, d, x.Auth)
 	httpapi.RegisterConsole(mux, d, x.Auth)
+
+	// Document inbox: the same pqr-doc-extractor pipeline the S3 event runs in
+	// AWS, fed by local "presigned" PUTs and POST /v1/pqr/upload. OCR for
+	// scanned PDFs needs Bedrock, so it is unavailable locally.
+	localBlobs := x.Objects.(blob.Local)
+	if n := localBlobs.ExpireInbox(24 * time.Hour); n > 0 {
+		log.Printf("expired %d inbox uploads older than 1 day", n)
+	}
+	pipeline := &ingest.Pipeline{Objects: x.Objects, Extractor: ingest.NewExtractor(nil),
+		Forwarder: ingest.HandlerForwarder{Handler: mux, Secret: x.InternalSecret}}
+	presigner := &blob.LocalPresigner{BaseURL: bootstrap.Env("PUBLIC_API_BASE_URL", "http://localhost:"+port), Secret: []byte(x.InternalSecret)}
+	httpapi.RegisterUploads(mux, d, x.Auth, httpapi.UploadDeps{
+		Objects: x.Objects, Presigner: presigner, LocalPresigner: presigner,
+		Trigger: func(key string, size int64) {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				if _, err := pipeline.Handle(ctx, ingest.S3EventFor("local-inbox", key, size)); err != nil {
+					log.Printf("doc-extractor: %v", err)
+				}
+			}()
+		},
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true,"mode":"local","analyzer":"` + d.Analyzer.Name() + `"}`))

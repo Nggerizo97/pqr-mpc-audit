@@ -2,6 +2,7 @@ package security
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -89,4 +90,12 @@ func lastRune(s string) string {
 		return "*"
 	}
 	return string(r)
+}
+
+var emailInText = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+
+// RedactEmails masks every email address inside free text, so identities
+// written in the body of a PQR are not stored or displayed in clear text.
+func RedactEmails(text string) string {
+	return emailInText.ReplaceAllStringFunc(text, MaskEmail)
 }

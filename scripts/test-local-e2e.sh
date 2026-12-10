@@ -174,10 +174,80 @@ check "double approval blocked" "$STATUS" "409"
 TOKEN=""; req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
 check "approval without session rejected" "$STATUS" "401"
 
-echo "▶ 11. ledger and security audit log"
+echo "▶ 11. document inbox: .docx via presigned PUT and .xlsx via direct upload"
+python3 - "$DATA_DIR" <<'PY'
+import sys, zipfile
+d = sys.argv[1]
+paras = ["Asunto: Filtración en el techo y cobro duplicado", "Nombre: Jorge Restrepo", "Correo: jorge.restrepo@example.co",
+         "Unidad: APT-1501", "Detalle: Desde noviembre hay una filtración en el techo del baño y me cobraron dos veces la cuota de administración."]
+body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paras)
+with zipfile.ZipFile(f"{d}/queja.docx", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>")
+    z.writestr("word/document.xml", f"<?xml version='1.0' encoding='UTF-8'?><w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:body>{body}</w:body></w:document>")
+rows = [["Correo", "carlos.rojas@example.co"], ["Nombre", "Carlos Rojas"], ["Unidad", "APT-0803"],
+        ["Asunto", "Disputa de cobro de intereses de mora"], ["Detalle", "Solicito revisar el cobro de octubre por 430000 COP."]]
+shared = sorted({v for r in rows for v in r})
+idx = {v: i for i, v in enumerate(shared)}
+sheet = "".join("<row>" + "".join(f"<c t='s'><v>{idx[v]}</v></c>" for v in r) + "</row>" for r in rows)
+with zipfile.ZipFile(f"{d}/disputa.xlsx", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>")
+    z.writestr("xl/workbook.xml", "<workbook xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'/>")
+    z.writestr("xl/sharedStrings.xml", "<sst xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'>" + "".join(f"<si><t>{v}</t></si>" for v in shared) + "</sst>")
+    z.writestr("xl/worksheets/sheet1.xml", f"<worksheet xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><sheetData>{sheet}</sheetData></worksheet>")
+with zipfile.ZipFile(f"{d}/macro.docx", "w") as z:
+    z.writestr("word/document.xml", "<w:document/>")
+    z.writestr("word/vbaProject.bin", "Attribute VB_Name")
+PY
+DOCX_TYPE="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX_TYPE="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+TOKEN=$ADMIN_TOKEN
+DOCX_SIZE=$(wc -c <"$DATA_DIR/queja.docx" | tr -d ' ')
+req POST /v1/pqr/upload-url "$(jq -cn --arg t "$DOCX_TYPE" --argjson n "$DOCX_SIZE" '{filename:"queja.docx",contentType:$t,contentLength:$n}')"
+check "presigned upload URL issued" "$STATUS" "201"
+DOCX_ID=$(jq -r .uploadId <<<"$BODY"); PUT_URL=$(jq -r .upload.url <<<"$BODY")
+check "upload URL expires in 60 s" "$(jq -r .expiresInSeconds <<<"$BODY")" "60"
+STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$PUT_URL" -H "Content-Type: text/plain" --data-binary @"$DATA_DIR/queja.docx")
+check "PUT with a different Content-Type is refused" "$STATUS" "403"
+STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$PUT_URL" -H "Content-Type: $DOCX_TYPE" --data-binary @"$DATA_DIR/queja.docx")
+check "docx uploaded to the inbox" "$STATUS" "200"
+upload_status() {
+  for _ in $(seq 1 50); do
+    req GET "/v1/pqr/uploads/$1"
+    [[ "$(jq -r .stage <<<"$BODY")" =~ ^(INVESTIGATED|REJECTED)$ ]] && break
+    sleep 0.2
+  done
+}
+upload_status "$DOCX_ID"
+check "docx pipeline reached MCP investigation" "$(jq -r .stage <<<"$BODY")" "INVESTIGATED"
+check "docx detected by magic bytes" "$(jq -r .format <<<"$BODY")" "docx"
+DOCX_CASE=$(jq -r .caseId <<<"$BODY")
+req GET "/v1/console/pqr/$DOCX_CASE"
+check "docx case channel" "$(jq -r .case.sourceChannel <<<"$BODY")" "document-upload"
+check "docx remitter extracted and masked" "$(jq -r .case.remitterEmailMasked <<<"$BODY")" "j***o@e******.co"
+grep -q "jorge.restrepo@example.co" <<<"$BODY" && fail "docx case exposes raw email" || ok "docx case exposes no raw email"
+
+STATUS=$(curl -s -o "$DATA_DIR/body" -w '%{http_code}' -X POST "$BASE/v1/pqr/upload" -H "X-API-Key: $API_KEY" -H "Content-Type: $XLSX_TYPE" --data-binary @"$DATA_DIR/disputa.xlsx")
+check "xlsx uploaded with an API key" "$STATUS" "202"
+XLSX_ID=$(jq -r .uploadId "$DATA_DIR/body")
+upload_status "$XLSX_ID"
+check "xlsx pipeline reached MCP investigation" "$(jq -r .stage <<<"$BODY")" "INVESTIGATED"
+check "xlsx detected by magic bytes" "$(jq -r .format <<<"$BODY")" "xlsx"
+
+STATUS=$(curl -s -o "$DATA_DIR/body" -w '%{http_code}' -X POST "$BASE/v1/pqr/upload" -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: $DOCX_TYPE" --data-binary @"$DATA_DIR/macro.docx")
+MACRO_ID=$(jq -r .uploadId "$DATA_DIR/body")
+upload_status "$MACRO_ID"
+check "macro-enabled document quarantined" "$(jq -r .reason <<<"$BODY")" "OFFICE_MACROS"
+printf 'MZ\x90\x00 not a document' >"$DATA_DIR/fake.docx"
+STATUS=$(curl -s -o "$DATA_DIR/body" -w '%{http_code}' -X POST "$BASE/v1/pqr/upload" -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: $DOCX_TYPE" --data-binary @"$DATA_DIR/fake.docx")
+FAKE_ID=$(jq -r .uploadId "$DATA_DIR/body")
+upload_status "$FAKE_ID"
+check "executable disguised as .docx rejected" "$(jq -r .reason <<<"$BODY")" "EXECUTABLE_CONTENT"
+ls "$DATA_DIR/blobs/tenants/$TENANT_ID/inbox/$DOCX_ID.upload" >/dev/null 2>&1 && fail "processed upload still in inbox" || ok "processed raw upload deleted from inbox"
+
+echo "▶ 12. ledger and security audit log"
 TOKEN=$ADMIN_TOKEN
 req GET /v1/console/ledger
-check "ledger entries (1 trial + 6 consumption + 1 top-up)" "$(jq '.items | length' <<<"$BODY")" "8"
+check "ledger entries (1 trial + 8 consumption + 1 top-up)" "$(jq '.items | length' <<<"$BODY")" "10"
 req GET /v1/console/audit
 for action in WORKSPACE_CREATED USER_LOGIN API_KEY_MINTED USER_INVITED CREDITS_TOPPED_UP PQR_APPROVED; do
   check "audit log has $action" "$(jq --arg a "$action" '[.items[] | select(.action==$a)] | length > 0' <<<"$BODY")" "true"

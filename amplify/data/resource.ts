@@ -90,6 +90,9 @@ const schema = a
         remitterEmail: a.string(), // ciphertext
         remitterEmailMasked: a.string(),
         customerRef: a.string(),
+        sourceChannel: a.string(), // webhook | document-upload | test-console
+        sourceUploadId: a.string(),
+        sourceFormat: a.string(),
         subject: a.string(),
         rawBody: a.string(),
         attachmentKeys: a.string().array(),

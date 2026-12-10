@@ -114,3 +114,10 @@ func TestKMSEnvelopeCipher(t *testing.T) {
 		t.Fatal("encryption context must be enforced")
 	}
 }
+
+func TestRedactEmails(t *testing.T) {
+	got := RedactEmails("Escríbanme a jorge.restrepo@example.co o a elerizo@gmail.com, gracias.")
+	if got != "Escríbanme a j***o@e******.co o a e***o@g****.com, gracias." {
+		t.Fatalf("got %q", got)
+	}
+}

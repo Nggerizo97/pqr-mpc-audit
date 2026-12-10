@@ -176,6 +176,9 @@ type PqrCase struct {
 	RemitterEmailEnc      string       `json:"remitterEmailEnc" dynamodbav:"remitterEmail"`
 	RemitterEmailMasked   string       `json:"remitterEmailMasked" dynamodbav:"remitterEmailMasked"`
 	CustomerRef           string       `json:"customerRef,omitempty" dynamodbav:"customerRef,omitempty"`
+	SourceChannel         string       `json:"sourceChannel,omitempty" dynamodbav:"sourceChannel,omitempty"`   // webhook | document-upload | test-console
+	SourceUploadID        string       `json:"sourceUploadId,omitempty" dynamodbav:"sourceUploadId,omitempty"` // S3 inbox upload id
+	SourceFormat          string       `json:"sourceFormat,omitempty" dynamodbav:"sourceFormat,omitempty"`     // pdf | docx | xlsx | txt
 	Subject               string       `json:"subject" dynamodbav:"subject"`
 	RawBody               string       `json:"rawBody" dynamodbav:"rawBody"`
 	AttachmentKeys        []string     `json:"attachmentKeys" dynamodbav:"attachmentKeys,omitempty"`

@@ -15,12 +15,15 @@ import (
 )
 
 func main() {
-	d, _, err := bootstrap.Build(context.Background(), bootstrap.Options{})
+	d, x, err := bootstrap.Build(context.Background(), bootstrap.Options{})
 	if err != nil {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	httpapi.RegisterIngest(mux, d)
+	if x.InternalSecret != "" { // documents normalized by pqr-doc-extractor
+		httpapi.RegisterInternalIngest(mux, d, x.InternalSecret)
+	}
 	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", ""), ",")
 	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, mux)))
 }

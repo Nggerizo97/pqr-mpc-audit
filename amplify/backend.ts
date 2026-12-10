@@ -14,10 +14,14 @@ import { pqrMcpServerDemo } from "./functions/pqr-mcp-server-demo/resource";
 import { pqrCloseNotifier } from "./functions/pqr-close-notifier/resource";
 import { billingWebhookSim } from "./functions/billing-webhook-sim/resource";
 import { consoleApi } from "./functions/console-api/resource";
+import { pqrDocExtractor } from "./functions/pqr-doc-extractor/resource";
+import { Match, Rule } from "aws-cdk-lib/aws-events";
+import { LambdaFunction as LambdaTarget } from "aws-cdk-lib/aws-events-targets";
+import { AnyPrincipal } from "aws-cdk-lib/aws-iam";
 
 const backend = defineBackend({
   auth, data, storage,
-  pqrIngestWebhook, pqrMcpAgentWorker, pqrMcpServerDemo, pqrCloseNotifier, billingWebhookSim, consoleApi,
+  pqrIngestWebhook, pqrMcpAgentWorker, pqrMcpServerDemo, pqrCloseNotifier, billingWebhookSim, consoleApi, pqrDocExtractor,
 });
 
 const BEDROCK_MODEL_ID = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0";
@@ -31,6 +35,7 @@ const mcpDemo = fn(backend.pqrMcpServerDemo);
 const closer = fn(backend.pqrCloseNotifier);
 const billing = fn(backend.billingWebhookSim);
 const consoleFn = fn(backend.consoleApi);
+const extractor = fn(backend.pqrDocExtractor);
 const goFns = [ingest, worker, closer, billing, consoleFn];
 const stack = Stack.of(consoleFn);
 
@@ -45,6 +50,9 @@ backend.consoleApi.addEnvironment("BILLING_WEBHOOK_SECRET", secret("BILLING_WEBH
 backend.consoleApi.addEnvironment("SANDBOX_PASSWORD", secret("SANDBOX_PASSWORD"));
 backend.pqrMcpServerDemo.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_TOKEN"));
 backend.pqrMcpAgentWorker.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_TOKEN"));
+// pqr-doc-extractor → pqr-ingest-webhook internal calls are HMAC-signed with this secret.
+backend.pqrIngestWebhook.addEnvironment("INTERNAL_SERVICE_SECRET", secret("INTERNAL_SERVICE_SECRET"));
+backend.pqrDocExtractor.addEnvironment("INTERNAL_SERVICE_SECRET", secret("INTERNAL_SERVICE_SECRET"));
 
 // ---- KMS envelope encryption ------------------------------------------------------
 // Writers get kms:GenerateDataKey only. kms:Decrypt on the PII key is granted to
@@ -87,6 +95,7 @@ addDynamoPolicy(ingest, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("
 addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("ApiKey", "byKeyHash")]);
 addDynamoPolicy(ingest, ["dynamodb:UpdateItem"], [tableArn("ApiKey")]);
 addDynamoPolicy(ingest, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("BillingLedger")]);
+addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("PqrCase", "byTenant")]); // one case per document upload (idempotency)
 
 addTableEnv(worker, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
 addDynamoPolicy(worker, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
@@ -111,7 +120,7 @@ addDynamoPolicy(consoleFn, ["dynamodb:PutItem", "dynamodb:DeleteItem"], [tableAr
 addDynamoPolicy(consoleFn, ["dynamodb:GetItem", "dynamodb:PutItem"], [tableArn("PqrCase")]);
 addDynamoPolicy(consoleFn, ["dynamodb:PutItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]); // audit: no Update/Delete
 addDynamoPolicy(consoleFn, ["dynamodb:Query"], [
-  indexArn("UserAccount", "byTenant"), indexArn("ApiKey", "byTenant"), indexArn("DepartmentArea", "byTenant"),
+  indexArn("UserAccount", "byTenant"), indexArn("ApiKey", "byTenant"), indexArn("ApiKey", "byKeyHash"), indexArn("DepartmentArea", "byTenant"),
   indexArn("PqrCase", "byTenant"), indexArn("McpTraceLog", "byPqrCase"), indexArn("BillingLedger", "byTenant"),
   indexArn("SecurityAuditLog", "byTenant"),
 ]);
@@ -123,6 +132,69 @@ for (const f of [ingest, closer, consoleFn]) {
   f.addEnvironment("STORAGE_BUCKET_NAME", bucket.bucketName);
   bucket.grantPut(f, "tenants/*");
 }
+
+// ---- Document inbox (pqr-doc-extractor) ---------------------------------------------------
+const inboxObjects = `${bucket.bucketArn}/tenants/*/inbox/*`;
+const cfnBucket = backend.storage.resources.cfnResources.cfnBucket;
+cfnBucket.publicAccessBlockConfiguration = { blockPublicAcls: true, blockPublicPolicy: true, ignorePublicAcls: true, restrictPublicBuckets: true };
+cfnBucket.bucketEncryption = { serverSideEncryptionConfiguration: [{ serverSideEncryptionByDefault: { sseAlgorithm: "AES256" }, bucketKeyEnabled: true }] };
+cfnBucket.notificationConfiguration = { eventBridgeConfiguration: { eventBridgeEnabled: true } };
+cfnBucket.lifecycleConfiguration = {
+  rules: [
+    // Lifecycle prefixes cannot wildcard tenants/*/inbox/, so raw uploads are tagged pqr-inbox=1
+    // (enforced by the bucket policy below) and expire one day after creation.
+    { id: "expire-raw-inbox-uploads", status: "Enabled", expirationInDays: 1, tagFilters: [{ key: "pqr-inbox", value: "1" }] },
+    { id: "abort-incomplete-multipart", status: "Enabled", abortIncompleteMultipartUpload: { daysAfterInitiation: 1 } },
+  ],
+};
+cfnBucket.corsConfiguration = {
+  corsRules: [{
+    allowedMethods: ["PUT"], allowedOrigins: ALLOWED_ORIGINS.split(","), maxAge: 600,
+    allowedHeaders: ["content-type", "x-amz-server-side-encryption", "x-amz-tagging"],
+  }],
+};
+bucket.addToResourcePolicy(new PolicyStatement({ // TLS only
+  sid: "DenyInsecureTransport", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:*"],
+  resources: [bucket.bucketArn, `${bucket.bucketArn}/*`], conditions: { Bool: { "aws:SecureTransport": "false" } },
+}));
+bucket.addToResourcePolicy(new PolicyStatement({ // every PutObject must request SSE
+  sid: "DenyUnencryptedPuts", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:PutObject"],
+  resources: [`${bucket.bucketArn}/*`], conditions: { Null: { "s3:x-amz-server-side-encryption": "true" } },
+}));
+bucket.addToResourcePolicy(new PolicyStatement({ // inbox objects must be covered by the 1-day lifecycle rule
+  sid: "DenyUntaggedInboxPuts", effect: Effect.DENY, principals: [new AnyPrincipal()], actions: ["s3:PutObject"],
+  resources: [inboxObjects], conditions: { StringNotEquals: { "s3:RequestObjectTag/pqr-inbox": "1" } },
+}));
+
+// EventBridge rule in the function's own stack: it references the bucket name
+// (data → storage, like the other functions) and the storage stack references
+// nothing back, so there is no storage ↔ data cycle.
+new Rule(Stack.of(extractor), "PqrInboxObjectCreated", {
+  description: "S3 inbox uploads → pqr-doc-extractor",
+  eventPattern: {
+    source: ["aws.s3"], detailType: ["Object Created"],
+    detail: { bucket: { name: [bucket.bucketName] }, object: { key: Match.wildcard("tenants/*/inbox/*.upload") } },
+  },
+  targets: [new LambdaTarget(extractor, { retryAttempts: 2, maxEventAge: Duration.hours(1) })],
+});
+extractor.addEnvironment("STORAGE_BUCKET_NAME", bucket.bucketName);
+extractor.addEnvironment("INGEST_FUNCTION_NAME", ingest.functionName);
+extractor.addEnvironment("OCR_MODEL_ID", "amazon.nova-lite-v1:0");
+// Least privilege: inbox objects only; no DynamoDB, no KMS, no billing.
+extractor.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, resources: [inboxObjects],
+  // GetObjectTagging (read-only) lets redelivered events be recognised as already handled.
+  actions: ["s3:GetObject", "s3:GetObjectTagging", "s3:PutObjectTagging", "s3:DeleteObject"],
+}));
+extractor.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["bedrock:InvokeModel"],
+  resources: [`arn:aws:bedrock:${Stack.of(extractor).region}::foundation-model/amazon.nova-lite-v1:0`],
+}));
+ingest.grantInvoke(extractor);
+// console-api presigns inbox PUTs (the URL carries its permissions) and reads upload status tags.
+consoleFn.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, resources: [inboxObjects], actions: ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObjectTagging"],
+}));
 
 // ---- Async dispatch ----------------------------------------------------------------------
 worker.grantInvoke(ingest);
@@ -207,7 +279,7 @@ if (SES_FROM_EMAIL) {
 }
 
 // Concurrency caps (denial-of-wallet guard on top of the credit system).
-for (const [f, n] of [[ingest, 20], [worker, 10], [consoleFn, 20]] as const) {
+for (const [f, n] of [[ingest, 20], [worker, 10], [consoleFn, 20], [extractor, 5]] as const) {
   (f.node.defaultChild as { reservedConcurrentExecutions?: number }).reservedConcurrentExecutions = n;
 }
 

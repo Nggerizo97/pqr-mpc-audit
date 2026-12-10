@@ -55,6 +55,8 @@ export interface PqrCase {
   remitterNameMasked: string;
   remitterEmailMasked: string;
   customerRef?: string;
+  sourceChannel?: "webhook" | "document-upload" | "test-console";
+  sourceFormat?: string;
   subject: string;
   rawBody: string;
   attachmentKeys: string[] | null;
@@ -146,4 +148,17 @@ export interface Me {
   tenant: Tenant;
   user: UserView;
   areas?: DepartmentArea[];
+}
+
+export type StepState = "done" | "active" | "pending" | "failed";
+
+export interface UploadStatus {
+  uploadId: string;
+  stage: "PROCESSING" | "REJECTED" | "INGESTED" | "INVESTIGATED";
+  steps: { key: "uploaded" | "extracted" | "ingested" | "investigated"; state: StepState }[];
+  reason?: string;
+  format?: string;
+  caseId?: string;
+  radicadoNumber?: string;
+  caseStatus?: string;
 }

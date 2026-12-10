@@ -49,7 +49,8 @@ func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) 
 	req.RemitterEmail = strings.TrimSpace(req.RemitterEmail)
 	req.CustomerRef = security.CleanText(req.CustomerRef, 64)
 	req.Subject = security.CleanText(req.Subject, 200)
-	req.Body = security.CleanText(req.Body, 20000)
+	// Habeas Data: addresses typed inside the free text are masked before storage.
+	req.Body = security.RedactEmails(security.CleanText(req.Body, 20000))
 	switch {
 	case req.RemitterName == "":
 		return nil, apiErr(400, "validation_error", "remitterName is required")
@@ -84,12 +85,40 @@ func (d *Deps) Ingest(ctx context.Context, rawKey string, req domain.IngestReque
 	if aerr != nil {
 		return IngestResult{}, aerr
 	}
-	return d.IngestFor(ctx, tenant, key.ID, req)
+	return d.IngestFor(ctx, tenant, key.ID, req, IngestOptions{Channel: "webhook"})
+}
+
+// IngestOptions describes where a PQR came from.
+type IngestOptions struct {
+	Channel        string // webhook | document-upload | test-console
+	SourceUploadID string
+	SourceFormat   string
+}
+
+// FindCaseByUpload returns the case created from an S3 inbox upload, if any.
+func (d *Deps) FindCaseByUpload(ctx context.Context, tenantID, uploadID string) (domain.PqrCase, bool) {
+	if uploadID == "" {
+		return domain.PqrCase{}, false
+	}
+	cases, err := d.Store.ListPqrCases(ctx, tenantID)
+	if err != nil {
+		return domain.PqrCase{}, false
+	}
+	for _, c := range cases {
+		if c.SourceUploadID == uploadID {
+			return c, true
+		}
+	}
+	return domain.PqrCase{}, false
 }
 
 // IngestFor runs the pipeline for an already-authenticated tenant. apiKeyID is
 // empty for console Playground submissions (authenticated by the admin session).
-func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID string, req domain.IngestRequest) (IngestResult, *APIError) {
+func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID string, req domain.IngestRequest, opts IngestOptions) (IngestResult, *APIError) {
+	// Idempotency for at-least-once document events: one case per upload.
+	if c, ok := d.FindCaseByUpload(ctx, tenant.ID, opts.SourceUploadID); ok {
+		return IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: -1, SecurityFlags: c.SecurityFlags}, nil
+	}
 	atts, aerr := validateIngest(&req)
 	if aerr != nil {
 		return IngestResult{}, aerr
@@ -109,8 +138,9 @@ func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID str
 		RadicadoNumber:     fmt.Sprintf("PQR-%d-%05d", now.Year(), seq),
 		Status:             domain.StatusReceived,
 		RemitterNameMasked: security.MaskName(req.RemitterName), RemitterEmailMasked: security.MaskEmail(req.RemitterEmail),
-		CustomerRef: req.CustomerRef,
-		Subject:     req.Subject, RawBody: req.Body,
+		CustomerRef:   req.CustomerRef,
+		SourceChannel: opts.Channel, SourceUploadID: opts.SourceUploadID, SourceFormat: opts.SourceFormat,
+		Subject: req.Subject, RawBody: req.Body,
 		AttachmentKeys: []string{}, SecurityFlags: []string{}, CreatedAt: now,
 	}
 	// Habeas Data: remitter identity is encrypted before it touches storage.

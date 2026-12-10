@@ -30,6 +30,9 @@ func main() {
 	httpapi.RegisterConsole(mux, d, x.Auth)
 	httpapi.RegisterApprove(mux, d, x.Auth)
 	httpapi.RegisterBilling(mux, d, x.Auth)
+	if x.Objects != nil && x.Presigner != nil {
+		httpapi.RegisterUploads(mux, d, x.Auth, httpapi.UploadDeps{Objects: x.Objects, Presigner: x.Presigner})
+	}
 	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", ""), ",")
 	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, mux)))
 }

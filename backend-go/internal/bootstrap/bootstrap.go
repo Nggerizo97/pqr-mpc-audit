@@ -29,6 +29,7 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/blob"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
@@ -103,6 +104,8 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		d.Notifier = service.InProcessNotifier{Deps: d}
 		x.SessionTokens = &auth.SessionTokens{Secret: sessionSecret, TTL: 8 * time.Hour, Lookup: d.Store.GetUser}
 		x.Auth = x.SessionTokens
+		x.Objects = blob.Local{Root: filepath.Join(o.DataDir, "blobs")}
+		x.InternalSecret = LocalSecret(o.DataDir, "INTERNAL_SERVICE_SECRET", func() string { return security.RandomHex(32) })
 		log.Printf("bootstrap: USE_LOCAL_MOCKS=true (memory store, deterministic AI, outbox mail, AES-256-GCM PII) data=%s", o.DataDir)
 		return d, x, nil
 	}
@@ -143,8 +146,12 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	} else {
 		d.Mailer = &notify.SESMailer{Client: sesv2.NewFromConfig(cfg), From: os.Getenv("SES_FROM_EMAIL")}
 	}
+	x.InternalSecret = os.Getenv("INTERNAL_SERVICE_SECRET")
 	if b := os.Getenv("STORAGE_BUCKET_NAME"); b != "" {
-		d.Blob = blob.S3{Client: s3.NewFromConfig(cfg), Bucket: b}
+		s3c := s3.NewFromConfig(cfg)
+		d.Blob = blob.S3{Client: s3c, Bucket: b}
+		x.Objects = blob.S3{Client: s3c, Bucket: b}
+		x.Presigner = blob.S3Presigner{Client: s3c, Bucket: b}
 	} else {
 		d.Blob = blob.Local{Root: filepath.Join(os.TempDir(), "pqr-blobs")}
 	}
@@ -165,11 +172,17 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	return d, x, nil
 }
 
-// Extras are the console-auth pieces that only some entrypoints need.
+// Extras are the console-auth and document-inbox pieces that only some entrypoints need.
 type Extras struct {
 	Auth          auth.Authenticator
 	SessionTokens *auth.SessionTokens
 	Cognito       *service.CognitoIdentity
+	// Objects is the S3 inbox (local disk in mock mode).
+	Objects ingest.ObjectStore
+	// Presigner issues inbox upload URLs (set by the local server in mock mode).
+	Presigner blob.Presigner
+	// InternalSecret authenticates pqr-doc-extractor → pqr-ingest-webhook calls.
+	InternalSecret string
 }
 
 // wireCrypto sets the API-key hasher and the PII / config ciphers. With KMS
