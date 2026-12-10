@@ -428,3 +428,69 @@ func (s *MemoryStore) ListMcpTraces(_ context.Context, tenantID, caseID string) 
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StepOrder < out[j].StepOrder })
 	return out, nil
 }
+
+func (s *MemoryStore) SetAccountStatus(_ context.Context, id, status string) (domain.Tenant, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.db.Tenants[id]
+	if !ok {
+		return domain.Tenant{}, ErrNotFound
+	}
+	t.AccountStatus, t.AutoTopUpEnabled = status, false
+	return *t, s.persist()
+}
+
+// AnonymizedRef is the value written over identifiers in purged records.
+const AnonymizedRef = "ANONYMIZED"
+
+func (s *MemoryStore) PurgeTenant(_ context.Context, tenantID, anonRef string) (domain.PurgeReport, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var r domain.PurgeReport
+	for id, k := range s.db.ApiKeys {
+		if k.TenantID == tenantID {
+			delete(s.db.KeyHashes, k.KeyHash)
+			delete(s.db.ApiKeys, id)
+			r.ApiKeys++
+		}
+	}
+	for id, c := range s.db.Cases {
+		if c.TenantID == tenantID {
+			r.Traces += len(s.db.Traces[id])
+			delete(s.db.Traces, id)
+			delete(s.db.Cases, id)
+			r.Cases++
+		}
+	}
+	for id, a := range s.db.Areas {
+		if a.TenantID == tenantID {
+			delete(s.db.Areas, id)
+			r.Areas++
+		}
+	}
+	for _, e := range s.db.Ledger[tenantID] {
+		e.TenantID, e.PqrCaseID, e.ReferenceCode = anonRef, "", AnonymizedRef
+		s.db.Ledger[anonRef] = append(s.db.Ledger[anonRef], e)
+		r.LedgerAnonymized++
+	}
+	delete(s.db.Ledger, tenantID)
+	for _, e := range s.db.Audit[tenantID] {
+		e.TenantID, e.ActorUserID, e.ActorMaskedEmail, e.TargetResourceID, e.IPOrSource = anonRef, AnonymizedRef, "", "", AnonymizedRef
+		s.db.Audit[anonRef] = append(s.db.Audit[anonRef], e)
+		r.AuditAnonymized++
+	}
+	delete(s.db.Audit, tenantID)
+	for id, u := range s.db.Users {
+		if u.TenantID == tenantID {
+			delete(s.db.EmailIdx, u.EmailIndex)
+			delete(s.db.Users, id)
+			r.Users++
+		}
+	}
+	if t, ok := s.db.Tenants[tenantID]; ok {
+		delete(s.db.NitKeys, t.NitKey)
+		delete(s.db.Tenants, tenantID)
+	}
+	delete(s.db.TopUpRefs, tenantID)
+	return r, s.persist()
+}

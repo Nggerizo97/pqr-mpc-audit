@@ -286,6 +286,45 @@ for action in WORKSPACE_CREATED USER_LOGIN API_KEY_MINTED USER_INVITED CREDITS_T
 done
 grep -q "@altosdelrio.co" <<<"$BODY" && fail "audit log exposes raw emails" || ok "audit log actors are masked"
 
+echo "▶ 14. cancel service, then delete the account (Habeas Data purge)"
+TOKEN=$SPEC_TOKEN
+req POST /v1/console/billing/cancel '{}'
+check "specialist cannot cancel the service" "$STATUS" "403"
+TOKEN=$ADMIN_TOKEN
+req POST /v1/console/billing/cancel '{}'
+check "admin cancels the service" "$STATUS" "200"
+check "account is CANCELED" "$(jq -r .tenant.accountStatus <<<"$BODY")" "CANCELED"
+TOKEN=""; APIKEY_HDR="$API_KEY"
+req POST /v1/pqr/ingest "$PQR"
+check "webhook refused after cancellation (keys revoked)" "$STATUS" "401"
+APIKEY_HDR=""; TOKEN=$ADMIN_TOKEN
+req POST /v1/console/playground/simulate "$PQR"
+check "no new PQRs while canceled" "$STATUS" "403"
+req GET /v1/console/pqr
+check "case history still readable" "$STATUS" "200"
+req GET /v1/console/ledger
+check "billing ledger still readable" "$STATUS" "200"
+req GET /v1/console/audit
+check "SERVICE_CANCELED audited" "$(jq -r '.items[0].action' <<<"$BODY")" "SERVICE_CANCELED"
+
+req DELETE /v1/console/account '{"confirm":"not-the-nit"}'
+check "wrong confirmation refused" "$STATUS" "400"
+req DELETE /v1/console/account '{"confirm":"900.555.123-4"}'
+check "account deleted with the company NIT" "$STATUS" "200"
+check "all users purged" "$(jq -r .report.usersDeleted <<<"$BODY")" "2"
+[[ "$(jq -r .report.storageObjectsDeleted <<<"$BODY")" -ge 1 ]] && ok "stored files purged" || fail "no stored files purged"
+req GET /v1/console/me
+check "old session no longer works" "$STATUS" "401"
+TOKEN=""
+req POST /v1/auth/login '{"email":"admin@altosdelrio.co","password":"Str0ng-Passw0rd"}'
+check "deleted admin cannot sign in" "$STATUS" "401"
+[[ -e "$DATA_DIR/blobs/tenants/$TENANT_ID" ]] && fail "tenant files remain on disk" || ok "tenant folder removed from storage"
+grep -q "$TENANT_ID" "$DATA_DIR/db.json" && fail "db.json still references the tenant id" || ok "no record references the tenant id"
+grep -q "Laura Méndez\|altosdelrio" "$DATA_DIR/db.json" && fail "db.json still holds tenant PII" || ok "no tenant PII left in db.json"
+grep -q '"ACCOUNT_DELETED"' "$DATA_DIR/db.json" && ok "anonymized ACCOUNT_DELETED entry appended" || fail "ACCOUNT_DELETED entry missing"
+req POST /v1/auth/signup "$SIGNUP"
+check "the NIT can register a new workspace" "$STATUS" "201"
+
 echo
 echo "Result: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

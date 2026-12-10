@@ -279,3 +279,64 @@ func (p LocalPresigner) Verify(token string) (LocalUploadGrant, error) {
 	}
 	return g, nil
 }
+
+// TenantPrefix is the only prefix a purge may delete.
+func TenantPrefix(tenantID string) (string, error) {
+	if tenantID == "" || strings.ContainsAny(tenantID, "/.\\ ") {
+		return "", fmt.Errorf("invalid tenant id")
+	}
+	return "tenants/" + tenantID + "/", nil
+}
+
+// DeletePrefix removes every file under prefix and returns how many were removed.
+func (l Local) DeletePrefix(_ context.Context, prefix string) (int, error) {
+	p, err := l.path(strings.TrimSuffix(prefix, "/"))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	_ = filepath.Walk(p, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && !strings.HasSuffix(info.Name(), ".tags.json") {
+			n++
+		}
+		return nil
+	})
+	if err := os.RemoveAll(p); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// DeletePrefix removes every object version under prefix (ListObjectVersions
+// also works on unversioned buckets), so enabling versioning later cannot
+// leave purged personal data behind.
+func (s S3) DeletePrefix(ctx context.Context, prefix string) (int, error) {
+	n := 0
+	p := s3.NewListObjectVersionsPaginator(s.Client, &s3.ListObjectVersionsInput{Bucket: aws.String(s.Bucket), Prefix: aws.String(prefix)})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return n, err
+		}
+		var ids []types.ObjectIdentifier
+		for _, v := range page.Versions {
+			ids = append(ids, types.ObjectIdentifier{Key: v.Key, VersionId: v.VersionId})
+		}
+		for _, m := range page.DeleteMarkers {
+			ids = append(ids, types.ObjectIdentifier{Key: m.Key, VersionId: m.VersionId})
+		}
+		for i := 0; i < len(ids); i += 1000 {
+			batch := ids[i:min(i+1000, len(ids))]
+			out, err := s.Client.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: aws.String(s.Bucket),
+				Delete: &types.Delete{Objects: batch, Quiet: aws.Bool(true)}})
+			if err != nil {
+				return n, err
+			}
+			if len(out.Errors) > 0 {
+				return n, fmt.Errorf("s3 delete: %d objects failed (%s)", len(out.Errors), aws.ToString(out.Errors[0].Code))
+			}
+			n += len(batch)
+		}
+	}
+	return n, nil
+}

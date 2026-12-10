@@ -115,6 +115,9 @@ func (d *Deps) FindCaseByUpload(ctx context.Context, tenantID, uploadID string) 
 // IngestFor runs the pipeline for an already-authenticated tenant. apiKeyID is
 // empty for console Playground submissions (authenticated by the admin session).
 func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID string, req domain.IngestRequest, opts IngestOptions) (IngestResult, *APIError) {
+	if tenant.Status() != domain.AccountActive {
+		return IngestResult{}, apiErr(http.StatusForbidden, "service_canceled", "This workspace's service has been canceled; new PQRs are not accepted.")
+	}
 	// Idempotency for at-least-once document events: one case per upload.
 	if c, ok := d.FindCaseByUpload(ctx, tenant.ID, opts.SourceUploadID); ok {
 		return IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: -1, SecurityFlags: c.SecurityFlags}, nil

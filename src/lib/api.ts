@@ -2,6 +2,7 @@
 // tokens after an email + password sign-in) and AWS (Cognito ID tokens).
 // No AWS credentials, raw API keys or unmasked PII ever reach the browser.
 import type {
+  PurgeReport,
   UploadStatus,
   ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, Role, UserView,
 } from "./types";
@@ -177,6 +178,11 @@ export const api = {
     call<{ user: UserView }>("POST", "/v1/console/team", body),
   deactivate: (id: string) => call<{ deactivated: boolean }>("POST", `/v1/console/team/${id}/deactivate`, {}),
   audit: () => call<{ items: AuditEntry[] }>("GET", "/v1/console/audit"),
+
+  /** Stops the service: account becomes read-only and every API key is revoked. */
+  cancelService: () => call<{ tenant: Me["tenant"]; apiKeysRevoked: number }>("POST", "/v1/console/billing/cancel", {}),
+  /** Permanently purges the workspace. confirm = the company's NIT or "DELETE". */
+  deleteAccount: (confirm: string) => call<{ deleted: boolean; report: PurgeReport }>("DELETE", "/v1/console/account", { confirm }),
 
   /** Document inbox: presigned 60 s PUT bound to tenants/{tenantId}/inbox/{uuid}. */
   uploadUrl: (filename: string, contentType: string, contentLength: number) =>

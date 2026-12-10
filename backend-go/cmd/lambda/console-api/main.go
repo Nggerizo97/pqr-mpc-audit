@@ -28,11 +28,12 @@ func main() {
 	issuer := httpapi.CognitoIssuer{Identity: *x.Cognito, SandboxPassword: d.Config.SandboxPassword}
 	httpapi.RegisterAuth(mux, d, x.Auth, issuer)
 	httpapi.RegisterConsole(mux, d, x.Auth)
+	httpapi.RegisterLifecycle(mux, d, x.Auth)
 	httpapi.RegisterApprove(mux, d, x.Auth)
 	httpapi.RegisterBilling(mux, d, x.Auth)
 	if x.Objects != nil && x.Presigner != nil {
 		httpapi.RegisterUploads(mux, d, x.Auth, httpapi.UploadDeps{Objects: x.Objects, Presigner: x.Presigner})
 	}
 	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", ""), ",")
-	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, mux)))
+	lambda.Start(lambdaadapter.Handle(httpapi.CORS(origins, httpapi.TenantStatusGuard(d, x.Auth, mux))))
 }

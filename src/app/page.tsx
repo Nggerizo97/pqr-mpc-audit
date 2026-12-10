@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { authApi, errorText, type SignUpInput } from "@/lib/api";
 import { useSession } from "@/components/AppShell";
 import { Alert, Field, inputCls, Logo, Spinner } from "@/components/ui";
@@ -44,6 +44,13 @@ export default function Landing() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sandboxErr, setSandboxErr] = useState<string | null>(null);
+  const [deletedNotice, setDeletedNotice] = useState(false);
+  useEffect(() => {
+    if (window.sessionStorage.getItem("pqr.accountDeleted") === "1") {
+      window.sessionStorage.removeItem("pqr.accountDeleted");
+      setDeletedNotice(true); // eslint-disable-line react-hooks/set-state-in-effect
+    }
+  }, []);
   const [needsNewPassword, setNeedsNewPassword] = useState(false);
   const [signin, setSignin] = useState({ email: "", password: "", newPassword: "" });
   const [signup, setSignup] = useState<SignUpInput>({ companyName: "", nitOrTaxId: "", fullName: "", email: "", password: "" });
@@ -123,6 +130,13 @@ export default function Landing() {
         </div>
       </header>
 
+      {deletedNotice && (
+        <div className="mx-auto max-w-6xl px-4 pt-4">
+          <Alert tone="success" title="Your account was deleted" onClose={() => setDeletedNotice(false)}>
+            All users, cases, files and settings were permanently removed. Billing totals and the security log were kept only in anonymized form.
+          </Alert>
+        </div>
+      )}
       <section className="relative overflow-hidden bg-gradient-to-b from-indigo-50/70 via-white to-white">
         <div className="mx-auto grid max-w-6xl items-start gap-12 px-4 pb-20 pt-14 lg:grid-cols-[1.15fr_1fr]">
           <div>

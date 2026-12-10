@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
 import { Alert, Field, inputCls, Spinner } from "@/components/ui";
-import { api, errorText } from "@/lib/api";
+import { api, authApi, errorText, session } from "@/lib/api";
 import type { ApiKey, AuditAction, AuditEntry, DepartmentArea, Role, UserView } from "@/lib/types";
 import { cx, fmtDateTime, maskKey } from "@/lib/format";
 
@@ -36,6 +37,7 @@ function Settings() {
       <Departments report={report} />
       <McpIntegration report={report} />
       <AuditLog tick={auditTick} />
+      <DangerZone report={report} />
     </div>
   );
 }
@@ -335,6 +337,7 @@ const actionLabel: Record<AuditAction, string> = {
   USER_LOGIN: "Signed in", WORKSPACE_CREATED: "Workspace created", USER_INVITED: "Teammate added", USER_DEACTIVATED: "Teammate deactivated",
   API_KEY_MINTED: "API key created", API_KEY_REVOKED: "API key revoked", MCP_URL_UPDATED: "Integration URL changed",
   AREA_CHANGED: "Department changed", PQR_APPROVED: "PQR approved & sent", CREDITS_TOPPED_UP: "Credits purchased",
+  SERVICE_CANCELED: "Service canceled", ACCOUNT_DELETED: "Account deleted",
 };
 
 function AuditLog({ tick }: { tick: number }) {
@@ -365,5 +368,119 @@ function AuditLog({ tick }: { tick: number }) {
         </table>
       </div>
     </Card>
+  );
+}
+
+function DangerZone({ report }: { report: Report }) {
+  const { me, refreshMe } = useMe();
+  const router = useRouter();
+  const [modal, setModal] = useState<"cancel" | "delete" | null>(null);
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const t = me?.tenant;
+  if (!t) return null;
+  const canceled = t.accountStatus === "CANCELED";
+  const digits = (s: string) => s.replace(/\D/g, "");
+  const matches = confirm.trim() === "DELETE" || (!!t.nitOrTaxId && digits(confirm).length >= 6 && digits(confirm) === digits(t.nitOrTaxId));
+
+  async function cancelService() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api.cancelService();
+      await refreshMe();
+      setModal(null);
+      report(true, `Service canceled. ${r.apiKeysRevoked} API key(s) revoked; your history stays available read-only.`);
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAccount() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.deleteAccount(confirm.trim());
+      window.sessionStorage.setItem("pqr.accountDeleted", "1");
+      await authApi.signOut().catch(() => session.clear());
+      router.replace("/");
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-rose-200 bg-white shadow-sm">
+      <div className="border-b border-rose-100 px-4 py-2.5">
+        <h2 className="text-sm font-semibold text-rose-700">Danger zone</h2>
+      </div>
+      <div className="divide-y divide-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="max-w-2xl">
+            <p className="font-medium text-slate-900">Cancel service</p>
+            <p className="text-sm text-slate-600">
+              Stops new PQRs immediately: every API key is revoked and auto top-up is turned off. Cases, the billing ledger and the
+              audit log stay available read-only for legal compliance.
+            </p>
+          </div>
+          <button disabled={canceled} onClick={() => { setErr(null); setModal("cancel"); }}
+            className="rounded-lg border border-rose-300 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+            {canceled ? "Service canceled" : "Cancel service"}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="max-w-2xl">
+            <p className="font-medium text-slate-900">Delete account and purge data</p>
+            <p className="text-sm text-slate-600">
+              Permanently deletes all users and sign-ins, cases, investigation traces, departments, API keys and stored files.
+              Billing totals and the security log are kept only in anonymized form (Habeas Data, Ley 1581 de 2012). This cannot be undone.
+            </p>
+          </div>
+          <button onClick={() => { setErr(null); setConfirm(""); setModal("delete"); }}
+            className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">
+            Delete account
+          </button>
+        </div>
+      </div>
+
+      <Modal open={modal === "cancel"} onClose={() => !busy && setModal(null)} title="Cancel the service?">
+        <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
+          <li>Your systems stop sending PQRs: all API keys are revoked now.</li>
+          <li>No new cases, uploads, approvals or purchases.</li>
+          <li>You and your team keep read-only access to cases, the ledger and the audit log.</li>
+        </ul>
+        {err && <div className="mt-3"><Alert>{err}</Alert></div>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Keep service</button>
+          <button onClick={cancelService} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+            {busy && <Spinner />} Cancel service
+          </button>
+        </div>
+      </Modal>
+
+      <Modal open={modal === "delete"} onClose={() => !busy && setModal(null)} title="Delete account permanently?" dismissible={!busy}>
+        <div className="space-y-3">
+          <Alert tone="warning">
+            This permanently deletes <b>{t.companyName}</b>: every user, case, file and setting. Only anonymized billing totals and security
+            log entries are kept. It cannot be undone.
+          </Alert>
+          <Field label={`Type the company NIT (${t.nitOrTaxId ?? "—"}) or DELETE to confirm`}>
+            <input autoFocus value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} autoComplete="off" aria-label="Confirmation" />
+          </Field>
+          {err && <Alert>{err}</Alert>}
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Cancel</button>
+            <button onClick={deleteAccount} disabled={!matches || busy}
+              className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+              {busy ? <><Spinner /> Deleting…</> : "Delete everything"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </section>
   );
 }

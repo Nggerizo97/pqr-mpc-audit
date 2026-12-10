@@ -23,6 +23,7 @@ const MinPepperBytes = 32
 type KeyHasher struct {
 	apiKeyKey []byte
 	emailKey  []byte
+	anonKey   []byte
 }
 
 // NewKeyHasher derives independent sub-keys for each purpose from the pepper.
@@ -33,6 +34,7 @@ func NewKeyHasher(pepper []byte) (*KeyHasher, error) {
 	return &KeyHasher{
 		apiKeyKey: hmacSHA3(pepper, []byte("pqr/v1/api-key")),
 		emailKey:  hmacSHA3(pepper, []byte("pqr/v1/email-index")),
+		anonKey:   hmacSHA3(pepper, []byte("pqr/v1/anonymized-tenant")),
 	}, nil
 }
 
@@ -51,6 +53,13 @@ func (h *KeyHasher) HashAPIKey(raw string) string {
 // without storing the email in clear text.
 func (h *KeyHasher) EmailIndex(email string) string {
 	return hex.EncodeToString(hmacSHA3(h.emailKey, []byte(strings.ToLower(strings.TrimSpace(email)))))
+}
+
+// AnonRef is the stable pseudonym that replaces a deleted tenant's id in the
+// retained billing ledger and audit log. It cannot be reversed to the id
+// without the server-side pepper.
+func (h *KeyHasher) AnonRef(tenantID string) string {
+	return "anon_" + hex.EncodeToString(hmacSHA3(h.anonKey, []byte(tenantID)))[:32]
 }
 
 // DecodeSecret accepts hex, base64 or raw text and returns the bytes.

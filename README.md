@@ -112,7 +112,7 @@ npm run test:go      # unit + HTTP flow tests, with -race
 ```
 
 ```bash
-npm run test:e2e     # builds and starts the Go server on :8089 and runs 91 curl assertions (incl. .docx/.xlsx uploads and wrong-file triage)
+npm run test:e2e     # builds and starts the Go server on :8089 and runs 110 curl assertions (incl. document uploads, wrong-file triage, cancellation and account deletion)
 ```
 
 What is covered: sign-up with duplicate-NIT/email rejection, Argon2id login and rate limiting, RBAC (specialists blocked from
@@ -193,7 +193,7 @@ body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUs
 - **No AWS credentials in the browser.** The console API verifies Cognito ID tokens (signature, issuer, audience, `token_use`, expiry) and then loads the `UserAccount`, so role, tenant and department come from the server and deactivation is immediate. Locally, an Argon2id password check issues HMAC-signed session tokens. Sessions live in tab-scoped storage. No `NEXT_PUBLIC_*` secrets.
 - **RBAC:** `ADMIN` manages API keys, the integration URL, billing, the team and the audit log. `SPECIALIST` is bound to one department and can only list, open, edit and approve PQRs routed to it (other cases return 404).
 - **Sign-up:** one workspace per NIT. A second sign-up with the same NIT or email is rejected (409) inside one DynamoDB transaction, never merged.
-- **Immutable audit log:** `USER_LOGIN`, `WORKSPACE_CREATED`, `USER_INVITED`, `USER_DEACTIVATED`, `API_KEY_MINTED`, `API_KEY_REVOKED`, `MCP_URL_UPDATED`, `AREA_CHANGED`, `PQR_APPROVED` and `CREDITS_TOPPED_UP`, each with a masked actor and source IP. The Lambda roles can only `PutItem`/`Query` that table.
+- **Append-only audit log:** `USER_LOGIN`, `WORKSPACE_CREATED`, `USER_INVITED`, `USER_DEACTIVATED`, `API_KEY_MINTED`, `API_KEY_REVOKED`, `MCP_URL_UPDATED`, `AREA_CHANGED`, `PQR_APPROVED`, `CREDITS_TOPPED_UP`, `SERVICE_CANCELED` and `ACCOUNT_DELETED`, each with a masked actor and source IP. Entries are never deleted. The only update allowed is the anonymization step of an account deletion, which strips identifiers; console-api is the only role with `UpdateItem` on that table.
 - **API keys:** stored as HMAC-SHA3-512 digests with a server-side pepper (`API_KEY_HMAC_PEPPER`); the raw key appears once in a modal and never in the DOM afterwards. The Test Console uses the admin session, not a key.
 - **PII at rest (Habeas Data):** remitter names and emails, specialist emails, user emails and names, and the tenant MCP URL are AES-256-GCM encrypted, bound to tenant + field. In AWS every value gets its own KMS data key: writers only hold `kms:GenerateDataKey`, `kms:Decrypt` on the PII key is granted to `pqr-close-notifier` alone (and on the config key to the worker alone). Drafts carry a `[[REMITENTE]]` placeholder that is filled in only at send time. All read endpoints return masked values (`j***o@e******.co`), and audit subjects name the approver as `Especialista (ID: usr_8f2a)`.
 - **Attachments:** 5 MB body cap, max 5 files, MIME allowlist (`pdf`, `png`, `jpeg`) enforced by magic bytes; PDFs with `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/EmbeddedFiles`, `/Launch`, `/RichMedia`, `/XFA` are rejected before any LLM call and their bytes are never stored.
@@ -202,6 +202,25 @@ body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUs
 - **Human in the loop:** only an authenticated `approveAndClosePqr` call can send email or close a case; a conditional write makes double approval impossible.
 - **Denial of wallet:** credits are spent with a conditional `UpdateItem` (`creditsBalance >= :one`) before Bedrock runs; Lambda concurrency is capped.
 - **Least privilege:** each Go Lambda gets only the table/bucket/Bedrock/SES actions it needs (`amplify/backend.ts`).
+
+## Account lifecycle (Habeas Data)
+
+Both actions are `ADMIN`-only and live in **Settings → Danger zone**.
+
+- **Cancel service** (`POST /v1/console/billing/cancel`): the account becomes `CANCELED`, auto top-up is turned off, and every
+  API key is revoked, so webhooks and document uploads stop at once. Cases, the billing ledger and the audit log stay readable.
+  Every other authenticated write (approvals, keys, settings, team, uploads, Test Console, purchases) answers `403`, and ingest
+  refuses non-active workspaces even for documents already in flight. Recorded as `SERVICE_CANCELED`.
+- **Delete account** (`DELETE /v1/console/account`, body `{"confirm": "<NIT>" | "DELETE"}`): the account is locked as `DELETING`,
+  then the purge runs:
+  - every S3 object version under `tenants/{tenantId}/` is deleted;
+  - API keys, departments, cases, MCP traces, users (and their email/NIT uniqueness markers) and the tenant are deleted;
+  - users are deleted from Cognito (`AdminDeleteUser`) last, so an interrupted purge can be retried by the same admin;
+  - billing ledger and audit entries are kept only in anonymized form: re-keyed to an irreversible pseudonym (HMAC with the
+    server pepper), with case ids, references, actors and IPs removed, while credits, amounts, types and dates are preserved;
+  - an anonymized `ACCOUNT_DELETED` audit entry is appended.
+
+  The browser session is cleared and the user lands on `/`. The NIT can register a new workspace afterwards.
 
 ## Deploying to AWS (Amplify Gen 2)
 

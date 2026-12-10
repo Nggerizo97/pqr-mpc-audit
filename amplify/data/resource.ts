@@ -27,6 +27,7 @@ const schema = a
       mcpEndpointUrl: a.string(),
       mcpEndpointUrlMasked: a.string(),
       autoTopUpEnabled: a.boolean().default(false),
+      accountStatus: a.string(), // ACTIVE | CANCELED | DELETING
     }),
 
     UserAccount: a

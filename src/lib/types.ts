@@ -16,7 +16,21 @@ export interface Tenant {
   mcpEndpointMasked?: string;
   mcpConfigured: boolean;
   autoTopUpEnabled: boolean;
+  accountStatus: "ACTIVE" | "CANCELED" | "DELETING";
   createdAt?: string;
+}
+
+export interface PurgeReport {
+  apiKeysDeleted: number;
+  areasDeleted: number;
+  casesDeleted: number;
+  mcpTracesDeleted: number;
+  usersDeleted: number;
+  ledgerEntriesAnonymized: number;
+  auditEntriesAnonymized: number;
+  storageObjectsDeleted: number;
+  identityLoginsDeleted: number;
+  warnings: string[] | null;
 }
 
 export interface UserView {
@@ -133,7 +147,8 @@ export interface Notification {
 
 export type AuditAction =
   | "USER_LOGIN" | "WORKSPACE_CREATED" | "USER_INVITED" | "USER_DEACTIVATED" | "API_KEY_MINTED"
-  | "API_KEY_REVOKED" | "MCP_URL_UPDATED" | "AREA_CHANGED" | "PQR_APPROVED" | "CREDITS_TOPPED_UP";
+  | "API_KEY_REVOKED" | "MCP_URL_UPDATED" | "AREA_CHANGED" | "PQR_APPROVED" | "CREDITS_TOPPED_UP"
+  | "SERVICE_CANCELED" | "ACCOUNT_DELETED";
 
 export interface AuditEntry {
   id: string;

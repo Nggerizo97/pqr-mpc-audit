@@ -66,6 +66,7 @@ func main() {
 	httpapi.RegisterApprove(mux, d, x.Auth)
 	httpapi.RegisterBilling(mux, d, x.Auth)
 	httpapi.RegisterConsole(mux, d, x.Auth)
+	httpapi.RegisterLifecycle(mux, d, x.Auth)
 
 	// Document inbox: the same pqr-doc-extractor pipeline the S3 event runs in
 	// AWS, fed by local "presigned" PUTs and POST /v1/pqr/upload. OCR for
@@ -97,7 +98,7 @@ func main() {
 	origins := strings.Split(bootstrap.Env("ALLOWED_ORIGINS", "http://localhost:3000"), ",")
 	srv := &http.Server{
 		Addr:              bootstrap.Env("LISTEN_ADDR", "127.0.0.1") + ":" + port,
-		Handler:           httpapi.Logging(httpapi.CORS(origins, mux)),
+		Handler:           httpapi.Logging(httpapi.CORS(origins, httpapi.TenantStatusGuard(d, x.Auth, mux))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

@@ -108,6 +108,14 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
             <Alert title="Connection problem">{error}</Alert>
           </div>
         )}
+        {me?.tenant.accountStatus === "CANCELED" && (
+          <div className="mx-auto mt-4 max-w-7xl px-4">
+            <Alert tone="warning" title="Service canceled · read-only">
+              New PQRs are no longer accepted and all API keys were revoked. Your case history, billing ledger and audit log
+              remain available for legal compliance.{isAdmin && " You can permanently delete the account in Settings → Danger zone."}
+            </Alert>
+          </div>
+        )}
         <main className="mx-auto max-w-7xl px-4 py-6">
           {adminOnly && !isAdmin ? <Restricted /> : children}
         </main>

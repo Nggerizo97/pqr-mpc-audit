@@ -66,10 +66,28 @@ type Tenant struct {
 	TotalProcessed int    `json:"totalProcessed" dynamodbav:"totalProcessed"`
 	// McpEndpointEnc is the tenant MCP URL encrypted at rest (enc:v1...);
 	// McpEndpointMasked is the only form ever shown in the console.
-	McpEndpointEnc    string    `json:"mcpEndpointEnc" dynamodbav:"mcpEndpointUrl,omitempty"`
-	McpEndpointMasked string    `json:"mcpEndpointMasked" dynamodbav:"mcpEndpointUrlMasked,omitempty"`
-	AutoTopUpEnabled  bool      `json:"autoTopUpEnabled" dynamodbav:"autoTopUpEnabled"`
-	CreatedAt         time.Time `json:"createdAt" dynamodbav:"createdAt"`
+	McpEndpointEnc    string `json:"mcpEndpointEnc" dynamodbav:"mcpEndpointUrl,omitempty"`
+	McpEndpointMasked string `json:"mcpEndpointMasked" dynamodbav:"mcpEndpointUrlMasked,omitempty"`
+	AutoTopUpEnabled  bool   `json:"autoTopUpEnabled" dynamodbav:"autoTopUpEnabled"`
+	// AccountStatus is ACTIVE (empty for older records), CANCELED (read-only
+	// history, no ingestion) or DELETING (purge in progress).
+	AccountStatus string    `json:"accountStatus,omitempty" dynamodbav:"accountStatus,omitempty"`
+	CreatedAt     time.Time `json:"createdAt" dynamodbav:"createdAt"`
+}
+
+// Account lifecycle states.
+const (
+	AccountActive   = "ACTIVE"
+	AccountCanceled = "CANCELED"
+	AccountDeleting = "DELETING"
+)
+
+// Status returns the effective account status.
+func (t Tenant) Status() string {
+	if t.AccountStatus == "" {
+		return AccountActive
+	}
+	return t.AccountStatus
 }
 
 // Role is a user's permission level inside a tenant.
@@ -114,7 +132,23 @@ const (
 	AuditAreaChanged      AuditAction = "AREA_CHANGED"
 	AuditPqrApproved      AuditAction = "PQR_APPROVED"
 	AuditCreditsToppedUp  AuditAction = "CREDITS_TOPPED_UP"
+	AuditServiceCanceled  AuditAction = "SERVICE_CANCELED"
+	AuditAccountDeleted   AuditAction = "ACCOUNT_DELETED"
 )
+
+// PurgeReport summarizes a tenant purge (counts only, no identifiers).
+type PurgeReport struct {
+	ApiKeys           int      `json:"apiKeysDeleted"`
+	Areas             int      `json:"areasDeleted"`
+	Cases             int      `json:"casesDeleted"`
+	Traces            int      `json:"mcpTracesDeleted"`
+	Users             int      `json:"usersDeleted"`
+	LedgerAnonymized  int      `json:"ledgerEntriesAnonymized"`
+	AuditAnonymized   int      `json:"auditEntriesAnonymized"`
+	StorageObjects    int      `json:"storageObjectsDeleted"`
+	IdentitiesDeleted int      `json:"identityLoginsDeleted"`
+	Warnings          []string `json:"warnings"`
+}
 
 // SecurityAuditLog is an append-only record of a sensitive action.
 type SecurityAuditLog struct {

@@ -69,6 +69,9 @@ func uploadTenant(r *http.Request, d *service.Deps, a auth.Authenticator) (domai
 }
 
 func requireCredit(t domain.Tenant) *service.APIError {
+	if t.Status() != domain.AccountActive {
+		return bad(http.StatusForbidden, "service_canceled", "This workspace's service has been canceled; new documents are not accepted.")
+	}
 	if t.CreditsBalance < 1 { // checked before any extraction/OCR cost is incurred
 		return bad(http.StatusPaymentRequired, "payment_required", "no credits left: top up your balance to process documents")
 	}

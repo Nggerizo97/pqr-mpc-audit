@@ -109,3 +109,54 @@ func TestWorkspaceUniquenessAndAuditAppendOnly(t *testing.T) {
 		t.Fatal("audit must be tenant-scoped")
 	}
 }
+
+func TestPurgeTenantIsolatedAndAnonymized(t *testing.T) {
+	ctx := context.Background()
+	s, _ := NewMemoryStore("")
+	for _, tid := range []string{"t1", "t2"} {
+		_ = s.CreateWorkspace(ctx, domain.Tenant{ID: tid, NitKey: "nit-" + tid}, domain.UserAccount{ID: "u-" + tid, TenantID: tid, EmailIndex: "e-" + tid})
+		_ = s.PutApiKey(ctx, domain.ApiKey{ID: "k-" + tid, TenantID: tid, KeyHash: "h-" + tid, IsActive: true})
+		_ = s.PutArea(ctx, domain.DepartmentArea{ID: "a-" + tid, TenantID: tid})
+		_ = s.SavePqrCase(ctx, domain.PqrCase{ID: "c-" + tid, TenantID: tid})
+		_ = s.AppendMcpTrace(ctx, domain.McpTraceLog{ID: "tr-" + tid, PqrCaseID: "c-" + tid, TenantID: tid})
+		_ = s.AppendLedger(ctx, domain.BillingEntry{ID: "l-" + tid, TenantID: tid, PqrCaseID: "c-" + tid, ReferenceCode: "PQR-1", CreditsDelta: -1, AmountUSD: 0})
+		_ = s.AppendAudit(ctx, domain.SecurityAuditLog{ID: "au-" + tid, TenantID: tid, ActorUserID: "u-" + tid, ActorMaskedEmail: "a***@b.co", IPOrSource: "10.0.0.1"})
+	}
+	if _, err := s.SetAccountStatus(ctx, "t1", domain.AccountCanceled); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := s.PurgeTenant(ctx, "t1", "anon_x")
+	if err != nil || rep.Cases != 1 || rep.Traces != 1 || rep.Users != 1 || rep.ApiKeys != 1 || rep.Areas != 1 || rep.LedgerAnonymized != 1 || rep.AuditAnonymized != 1 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if _, err := s.GetTenant(ctx, "t1"); err != ErrNotFound {
+		t.Fatal("tenant must be gone")
+	}
+	if _, err := s.GetUserByEmailIndex(ctx, "e-t1"); err != ErrNotFound {
+		t.Fatal("user and email index must be gone")
+	}
+	if _, _, err := s.GetTenantByApiKeyHash(ctx, "h-t1"); err != ErrNotFound {
+		t.Fatal("API key must be gone")
+	}
+	l, _ := s.ListLedger(ctx, "anon_x")
+	if len(l) != 1 || l[0].PqrCaseID != "" || l[0].ReferenceCode != AnonymizedRef || l[0].CreditsDelta != -1 {
+		t.Fatalf("ledger not anonymized: %+v", l)
+	}
+	a, _ := s.ListAudit(ctx, "anon_x", 0)
+	if len(a) != 1 || a[0].ActorMaskedEmail != "" || a[0].IPOrSource != AnonymizedRef || a[0].ActorUserID != AnonymizedRef {
+		t.Fatalf("audit not anonymized: %+v", a)
+	}
+	if l, _ := s.ListLedger(ctx, "t1"); len(l) != 0 {
+		t.Fatal("ledger still keyed by the deleted tenant")
+	}
+	// The NIT is free again and the other tenant is untouched.
+	if err := s.CreateWorkspace(ctx, domain.Tenant{ID: "t3", NitKey: "nit-t1"}, domain.UserAccount{ID: "u3", TenantID: "t3", EmailIndex: "e-t1"}); err != nil {
+		t.Fatalf("NIT/email should be reusable after deletion: %v", err)
+	}
+	if c, err := s.GetPqrCase(ctx, "t2", "c-t2"); err != nil || c.ID != "c-t2" {
+		t.Fatal("other tenant affected")
+	}
+	if tr, _ := s.ListMcpTraces(ctx, "t2", "c-t2"); len(tr) != 1 {
+		t.Fatal("other tenant's traces affected")
+	}
+}

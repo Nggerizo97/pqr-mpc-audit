@@ -46,12 +46,13 @@ type TenantView struct {
 	McpEndpointMasked string      `json:"mcpEndpointMasked,omitempty"`
 	McpConfigured     bool        `json:"mcpConfigured"`
 	AutoTopUpEnabled  bool        `json:"autoTopUpEnabled"`
+	AccountStatus     string      `json:"accountStatus"`
 	CreatedAt         *time.Time  `json:"createdAt,omitempty"`
 }
 
 // tenantView exposes billing and integration fields to admins only.
 func tenantView(t domain.Tenant, admin bool) TenantView {
-	v := TenantView{ID: t.ID, CompanyName: t.CompanyName}
+	v := TenantView{ID: t.ID, CompanyName: t.CompanyName, AccountStatus: t.Status()}
 	if admin {
 		v.NitOrTaxID, v.Plan, v.CreditsBalance, v.TotalProcessed = t.NitOrTaxID, t.Plan, &t.CreditsBalance, &t.TotalProcessed
 		v.McpEndpointMasked, v.McpConfigured, v.AutoTopUpEnabled, v.CreatedAt = t.McpEndpointMasked, t.McpEndpointEnc != "", t.AutoTopUpEnabled, &t.CreatedAt

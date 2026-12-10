@@ -30,6 +30,12 @@ type Store interface {
 	CreateWorkspace(ctx context.Context, t domain.Tenant, admin domain.UserAccount) error
 	GetTenant(ctx context.Context, tenantID string) (domain.Tenant, error)
 	UpdateTenantSettings(ctx context.Context, tenantID, mcpEnc, mcpMasked string, autoTopUp bool) (domain.Tenant, error)
+	// SetAccountStatus changes the lifecycle status and always disables auto top-up.
+	SetAccountStatus(ctx context.Context, tenantID, status string) (domain.Tenant, error)
+	// PurgeTenant deletes every tenant record (keys, areas, cases, traces, users,
+	// uniqueness markers, tenant) and re-keys billing ledger and audit entries
+	// to anonRef with identifiers stripped. Idempotent, so a failed purge can be retried.
+	PurgeTenant(ctx context.Context, tenantID, anonRef string) (domain.PurgeReport, error)
 
 	// CreateUser adds a user to an existing tenant (email must be globally unique).
 	CreateUser(ctx context.Context, u domain.UserAccount) error

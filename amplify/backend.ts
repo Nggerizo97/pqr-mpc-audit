@@ -118,7 +118,13 @@ addDynamoPolicy(consoleFn, ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Up
 addDynamoPolicy(consoleFn, ["dynamodb:PutItem", "dynamodb:UpdateItem"], [tableArn("ApiKey")]);
 addDynamoPolicy(consoleFn, ["dynamodb:PutItem", "dynamodb:DeleteItem"], [tableArn("DepartmentArea")]);
 addDynamoPolicy(consoleFn, ["dynamodb:GetItem", "dynamodb:PutItem"], [tableArn("PqrCase")]);
-addDynamoPolicy(consoleFn, ["dynamodb:PutItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]); // audit: no Update/Delete
+addDynamoPolicy(consoleFn, ["dynamodb:PutItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]);
+// Account deletion (Habeas Data): batch-delete tenant records; ledger and audit entries are never deleted,
+// only re-keyed to an irreversible pseudonym with identifiers stripped (UpdateItem, used solely by the purge).
+addDynamoPolicy(consoleFn, ["dynamodb:DeleteItem", "dynamodb:BatchWriteItem"], [
+  tableArn("Tenant"), tableArn("UserAccount"), tableArn("ApiKey"), tableArn("DepartmentArea"), tableArn("PqrCase"), tableArn("McpTraceLog"),
+]);
+addDynamoPolicy(consoleFn, ["dynamodb:UpdateItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]);
 addDynamoPolicy(consoleFn, ["dynamodb:Query"], [
   indexArn("UserAccount", "byTenant"), indexArn("ApiKey", "byTenant"), indexArn("ApiKey", "byKeyHash"), indexArn("DepartmentArea", "byTenant"),
   indexArn("PqrCase", "byTenant"), indexArn("McpTraceLog", "byPqrCase"), indexArn("BillingLedger", "byTenant"),
@@ -202,6 +208,14 @@ consoleFn.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW, resources: [inboxObjects], actions: ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObjectTagging"],
 }));
 consoleFn.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, resources: [uploadStatusObjects], actions: ["s3:GetObject"] }));
+// Account deletion purges every object (and version) under tenants/{tenantId}/.
+consoleFn.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["s3:ListBucket", "s3:ListBucketVersions"], resources: [bucket.bucketArn],
+  conditions: { StringLike: { "s3:prefix": ["tenants/*"] } },
+}));
+consoleFn.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"], resources: [`${bucket.bucketArn}/tenants/*`],
+}));
 
 // ---- Async dispatch ----------------------------------------------------------------------
 worker.grantInvoke(ingest);

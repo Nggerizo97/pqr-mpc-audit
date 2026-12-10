@@ -49,13 +49,16 @@ type env struct {
 	secret string
 
 	internalSecret string
+	objects        blob.Local
+	deps           *service.Deps
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	store, _ := repository.NewMemoryStore("")
 	mux := http.NewServeMux()
-	srv := httptest.NewServer(mux)
+	var handler http.Handler = mux
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
 	hasher, _ := security.NewKeyHasher([]byte("0123456789abcdef0123456789abcdef-pepper"))
 	pii, _ := security.NewAESGCMCipher([]byte("0123456789abcdef0123456789abcdef"))
@@ -79,7 +82,9 @@ func newEnv(t *testing.T) *env {
 	const internalSecret = "internal-secret-0123456789abcdef"
 	RegisterInternalIngest(mux, d, internalSecret)
 	objects := blob.Local{Root: t.TempDir()}
-	d.Inbox = objects
+	d.Inbox, d.Storage, d.Blob = objects, objects, objects // one bucket, as in AWS
+	RegisterLifecycle(mux, d, tokens)
+	handler = TenantStatusGuard(d, tokens, mux)
 	pipeline := &ingest.Pipeline{Objects: objects, Extractor: ingest.NewExtractor(nil),
 		Forwarder: ingest.HandlerForwarder{Handler: mux, Secret: internalSecret}}
 	presigner := &blob.LocalPresigner{BaseURL: srv.URL, Secret: []byte(internalSecret)}
@@ -89,7 +94,7 @@ func newEnv(t *testing.T) *env {
 				t.Errorf("pipeline: %v", err)
 			}
 		}})
-	return &env{t: t, srv: srv, store: store, mail: mail, secret: "whsec", internalSecret: internalSecret}
+	return &env{t: t, srv: srv, store: store, mail: mail, secret: "whsec", internalSecret: internalSecret, objects: objects, deps: d}
 }
 
 // call sends a JSON request with either a bearer token or an X-API-Key.

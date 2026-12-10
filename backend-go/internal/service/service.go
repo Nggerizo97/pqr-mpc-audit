@@ -57,7 +57,9 @@ type Deps struct {
 	Notifier   CloseNotifier
 	// Inbox is the S3 document inbox. The worker deletes a raw upload once its
 	// case is classified as a valid PQR, or tags it for quarantine otherwise.
-	Inbox    InboxObjects
+	Inbox InboxObjects
+	// Storage deletes everything under tenants/{tenantId}/ when an account is purged.
+	Storage  PrefixDeleter
 	Identity IdentityProvider
 	// Hasher derives HMAC-SHA3-512 API-key digests and email blind indexes.
 	Hasher *security.KeyHasher
@@ -74,6 +76,11 @@ type Deps struct {
 type InboxObjects interface {
 	SetTags(ctx context.Context, key string, tags map[string]string) error
 	Delete(ctx context.Context, key string) error
+}
+
+// PrefixDeleter removes all stored objects under a prefix.
+type PrefixDeleter interface {
+	DeletePrefix(ctx context.Context, prefix string) (int, error)
 }
 
 // InProcessNotifier sends close-out emails synchronously (local server, tests).

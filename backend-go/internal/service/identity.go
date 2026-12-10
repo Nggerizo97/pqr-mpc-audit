@@ -21,6 +21,8 @@ type IdentityProvider interface {
 	// the temporary password at first sign-in (Cognito sends the invitation).
 	CreateLogin(ctx context.Context, email, password string, invite bool) (userID, passwordHash string, err error)
 	DeleteLogin(ctx context.Context, email string) error
+	// DeleteLoginByID removes a user's credentials by user id (Cognito sub).
+	DeleteLoginByID(ctx context.Context, userID string) error
 	DisableLogin(ctx context.Context, email, userID string) error
 	Name() string
 }
@@ -37,6 +39,7 @@ func (LocalIdentity) CreateLogin(_ context.Context, _, password string, _ bool) 
 	return repository.NewUserID(), security.HashPassword(password), nil
 }
 func (LocalIdentity) DeleteLogin(context.Context, string) error          { return nil }
+func (LocalIdentity) DeleteLoginByID(context.Context, string) error      { return nil } // the hash lives in the UserAccount, purged with it
 func (LocalIdentity) DisableLogin(context.Context, string, string) error { return nil }
 
 // CognitoIdentity provisions users in the Amplify Auth user pool. Self sign-up
@@ -87,6 +90,16 @@ func (c CognitoIdentity) CreateLogin(ctx context.Context, email, password string
 
 func (c CognitoIdentity) DeleteLogin(ctx context.Context, email string) error {
 	_, err := c.Client.AdminDeleteUser(ctx, &cip.AdminDeleteUserInput{UserPoolId: aws.String(c.UserPoolID), Username: aws.String(email)})
+	return err
+}
+
+// DeleteLoginByID deletes the Cognito user; with email sign-in the username is the sub.
+func (c CognitoIdentity) DeleteLoginByID(ctx context.Context, userID string) error {
+	_, err := c.Client.AdminDeleteUser(ctx, &cip.AdminDeleteUserInput{UserPoolId: aws.String(c.UserPoolID), Username: aws.String(userID)})
+	var nf *types.UserNotFoundException
+	if errors.As(err, &nf) {
+		return nil
+	}
 	return err
 }
 
