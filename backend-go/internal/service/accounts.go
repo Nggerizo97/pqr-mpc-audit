@@ -101,7 +101,7 @@ func (d *Deps) SignUp(ctx context.Context, in SignUpInput, source string) (domai
 		switch {
 		case errors.Is(err, repository.ErrNitTaken):
 			return domain.Tenant{}, domain.UserAccount{}, apiErr(http.StatusConflict, "nit_taken",
-				"A workspace for this NIT already exists. Ask its administrator to invite you from Settings → Team.")
+				"A workspace for this NIT already exists. If you created it, sign in (use \"Forgot password?\" if needed); otherwise ask its administrator to invite you from Settings → Team.")
 		case errors.Is(err, repository.ErrEmailTaken):
 			return domain.Tenant{}, domain.UserAccount{}, apiErr(http.StatusConflict, "email_taken", "An account with this email already exists. Sign in instead.")
 		}

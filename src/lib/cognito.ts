@@ -2,7 +2,7 @@
 // NEXT_PUBLIC_AUTH_MODE=cognito. The user pool id and client id are public
 // identifiers, not secrets.
 import { Amplify } from "aws-amplify";
-import { confirmSignIn, fetchAuthSession, signIn, signOut } from "aws-amplify/auth";
+import { confirmResetPassword, confirmSignIn, fetchAuthSession, resetPassword, signIn, signOut } from "aws-amplify/auth";
 
 let configured = false;
 function configure() {
@@ -37,4 +37,45 @@ export async function cognitoIdToken(): Promise<string | undefined> {
 export async function cognitoSignOut() {
   configure();
   await signOut();
+}
+
+/** Maps Cognito's reset errors to messages a user can act on. */
+function resetError(e: unknown): Error {
+  const name = (e as { name?: string })?.name ?? "";
+  const message = (e as { message?: string })?.message ?? String(e);
+  switch (name) {
+    case "CodeMismatchException":
+    case "ExpiredCodeException":
+      return new Error("That code is wrong or has expired. Request a new one.");
+    case "LimitExceededException":
+    case "TooManyRequestsException":
+    case "TooManyFailedAttemptsException":
+      return new Error("Too many attempts. Please wait a few minutes and try again.");
+    case "InvalidPasswordException":
+      return new Error(`Password: ${message}`);
+    case "NotAuthorizedException":
+      return new Error("This account can't reset its password yet. If you were invited, sign in with the temporary password from your invitation.");
+    default:
+      return new Error(message);
+  }
+}
+
+/** Emails a reset code (Cognito sends it). Unknown emails look the same as known ones. */
+export async function cognitoForgotPassword(email: string): Promise<void> {
+  configure();
+  try {
+    await resetPassword({ username: email });
+  } catch (e) {
+    if ((e as { name?: string })?.name === "UserNotFoundException") return;
+    throw resetError(e);
+  }
+}
+
+export async function cognitoConfirmReset(email: string, code: string, newPassword: string): Promise<void> {
+  configure();
+  try {
+    await confirmResetPassword({ username: email, confirmationCode: code, newPassword });
+  } catch (e) {
+    throw resetError(e);
+  }
 }

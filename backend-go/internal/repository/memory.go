@@ -175,6 +175,17 @@ func (s *MemoryStore) UpdateUser(_ context.Context, u domain.UserAccount) error 
 	return s.persist()
 }
 
+func (s *MemoryStore) SetPasswordHash(_ context.Context, userID, tenantID, hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.db.Users[userID]
+	if !ok || u.TenantID != tenantID {
+		return ErrNotFound
+	}
+	u.PasswordHash = hash
+	return s.persist()
+}
+
 func (s *MemoryStore) AppendAudit(_ context.Context, e domain.SecurityAuditLog) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

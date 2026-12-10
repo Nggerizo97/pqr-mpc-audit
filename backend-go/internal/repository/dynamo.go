@@ -206,6 +206,23 @@ func (s *DynamoStore) ListUsers(ctx context.Context, tenantID string) ([]domain.
 	return out, err
 }
 
+// SetPasswordHash stores a local-mode password hash. In AWS, passwords live in Cognito.
+func (s *DynamoStore) SetPasswordHash(ctx context.Context, userID, tenantID, hash string) error {
+	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: &s.t.User, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: userID}},
+		UpdateExpression:    aws.String("SET passwordHash = :h, updatedAt = :n"),
+		ConditionExpression: aws.String("tenantId = :t"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":h": &types.AttributeValueMemberS{Value: hash}, ":t": &types.AttributeValueMemberS{Value: tenantID},
+			":n": &types.AttributeValueMemberS{Value: now()},
+		},
+	})
+	if isCondFail(err) {
+		return ErrNotFound
+	}
+	return err
+}
+
 func (s *DynamoStore) UpdateUser(ctx context.Context, u domain.UserAccount) error {
 	vals := map[string]types.AttributeValue{
 		":a": &types.AttributeValueMemberBOOL{Value: u.IsActive}, ":t": &types.AttributeValueMemberS{Value: u.TenantID},

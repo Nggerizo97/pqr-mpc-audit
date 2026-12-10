@@ -125,6 +125,21 @@ export const authApi = {
   },
 
   /** Returns {needsNewPassword:true} when an invited Cognito user must set a password. */
+  /** Sends a password reset code by email (Cognito in AWS, the outbox locally). */
+  async forgotPassword(email: string): Promise<void> {
+    if (AUTH_MODE === "cognito") {
+      const { cognitoForgotPassword } = await import("./cognito");
+      return cognitoForgotPassword(email.trim());
+    }
+    await call("POST", "/v1/auth/password/forgot", { email: email.trim() }, false);
+  },
+  async resetPassword(email: string, code: string, newPassword: string): Promise<void> {
+    if (AUTH_MODE === "cognito") {
+      const { cognitoConfirmReset } = await import("./cognito");
+      return cognitoConfirmReset(email.trim(), code.trim(), newPassword);
+    }
+    await call("POST", "/v1/auth/password/reset", { email: email.trim(), code: code.trim(), newPassword }, false);
+  },
   async signIn(email: string, password: string, newPassword?: string): Promise<AuthResponse | { needsNewPassword: true }> {
     if (AUTH_MODE === "cognito") {
       const { cognitoSignIn } = await import("./cognito");

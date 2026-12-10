@@ -44,6 +44,8 @@ type Store interface {
 	ListUsers(ctx context.Context, tenantID string) ([]domain.UserAccount, error)
 	// UpdateUser overwrites mutable fields (isActive, lastLoginAt, areaId) of a tenant's user.
 	UpdateUser(ctx context.Context, u domain.UserAccount) error
+	// SetPasswordHash replaces a user's local-mode password hash (password reset).
+	SetPasswordHash(ctx context.Context, userID, tenantID, hash string) error
 
 	// AppendAudit is append-only: entries can never be updated or deleted.
 	AppendAudit(ctx context.Context, e domain.SecurityAuditLog) error

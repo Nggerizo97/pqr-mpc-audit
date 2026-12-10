@@ -134,6 +134,7 @@ const (
 	AuditCreditsToppedUp  AuditAction = "CREDITS_TOPPED_UP"
 	AuditServiceCanceled  AuditAction = "SERVICE_CANCELED"
 	AuditAccountDeleted   AuditAction = "ACCOUNT_DELETED"
+	AuditPasswordReset    AuditAction = "PASSWORD_RESET"
 )
 
 // PurgeReport summarizes a tenant purge (counts only, no identifiers).

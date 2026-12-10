@@ -148,7 +148,7 @@ export interface Notification {
 export type AuditAction =
   | "USER_LOGIN" | "WORKSPACE_CREATED" | "USER_INVITED" | "USER_DEACTIVATED" | "API_KEY_MINTED"
   | "API_KEY_REVOKED" | "MCP_URL_UPDATED" | "AREA_CHANGED" | "PQR_APPROVED" | "CREDITS_TOPPED_UP"
-  | "SERVICE_CANCELED" | "ACCOUNT_DELETED";
+  | "SERVICE_CANCELED" | "ACCOUNT_DELETED" | "PASSWORD_RESET";
 
 export interface AuditEntry {
   id: string;

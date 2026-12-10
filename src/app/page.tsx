@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { authApi, errorText, type SignUpInput } from "@/lib/api";
+import { ApiError, AUTH_MODE, authApi, errorText, type SignUpInput } from "@/lib/api";
 import { useSession } from "@/components/AppShell";
 import { Alert, Field, inputCls, Logo, Spinner } from "@/components/ui";
 import { cx } from "@/lib/format";
@@ -34,7 +34,7 @@ const plans = [
   { name: "Scale", price: "$300", unit: "1,000 PQRs · $0.30 each" },
 ];
 
-type Tab = "signin" | "signup";
+type Tab = "signin" | "signup" | "reset";
 
 export default function Landing() {
   const router = useRouter();
@@ -43,6 +43,10 @@ export default function Landing() {
   const [tab, setTab] = useState<Tab>("signup");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [errCode, setErrCode] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [resetStep, setResetStep] = useState<"request" | "confirm">("request");
+  const [reset, setReset] = useState({ email: "", code: "", newPassword: "", confirm: "" });
   const [sandboxErr, setSandboxErr] = useState<string | null>(null);
   const [deletedNotice, setDeletedNotice] = useState(false);
   // The sandbox is offered only when the backend says it is on (SANDBOX_ENABLED at deploy time).
@@ -65,16 +69,19 @@ export default function Landing() {
   const openForm = (t: Tab) => {
     setTab(t);
     setErr(null);
+    setErrCode(null);
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
   async function run(kind: string, fn: () => Promise<unknown>) {
     setBusy(kind);
     setErr(null);
+    setErrCode(null);
     try {
       await fn();
     } catch (e) {
       setErr(errorText(e));
+      setErrCode(e instanceof ApiError ? e.code : null);
     } finally {
       setBusy(null);
     }
@@ -98,6 +105,33 @@ export default function Landing() {
         return;
       }
       router.push("/dashboard");
+    });
+  };
+
+  const startReset = (email: string) => {
+    setReset({ email, code: "", newPassword: "", confirm: "" });
+    setResetStep("request");
+    setNotice(null);
+    openForm("reset");
+  };
+
+  const doForgot = (e: React.FormEvent) => {
+    e.preventDefault();
+    run("forgot", async () => {
+      await authApi.forgotPassword(reset.email);
+      setResetStep("confirm");
+    });
+  };
+
+  const doReset = (e: React.FormEvent) => {
+    e.preventDefault();
+    run("reset", async () => {
+      if (reset.newPassword !== reset.confirm) throw new Error("The two passwords don't match.");
+      await authApi.resetPassword(reset.email, reset.code, reset.newPassword);
+      setSignin({ email: reset.email, password: "", newPassword: "" });
+      setNeedsNewPassword(false);
+      setTab("signin");
+      setNotice("Password updated. Sign in with your new password.");
     });
   };
 
@@ -198,16 +232,74 @@ export default function Landing() {
           <div ref={formRef} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-200/60">
             <div className="mb-5 grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-sm font-medium" role="tablist">
               {(["signin", "signup"] as Tab[]).map((t) => (
-                <button key={t} role="tab" aria-selected={tab === t} onClick={() => { setTab(t); setErr(null); }}
-                  className={cx("rounded-md py-2", tab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                <button key={t} role="tab" aria-selected={tab === t || (t === "signin" && tab === "reset")} onClick={() => { setTab(t); setErr(null); setErrCode(null); }}
+                  className={cx("rounded-md py-2", tab === t || (t === "signin" && tab === "reset") ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
                   {t === "signin" ? "Sign in" : "Create company workspace"}
                 </button>
               ))}
             </div>
 
-            {err && <div className="mb-4"><Alert title={tab === "signin" ? "Could not sign you in" : "Could not create your workspace"} onClose={() => setErr(null)}>{err}</Alert></div>}
+            {notice && !err && (
+              <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">{notice}</div>
+            )}
+            {err && (
+              <div className="mb-4">
+                <Alert title={tab === "signin" ? "Could not sign you in" : tab === "reset" ? "Could not reset your password" : "Could not create your workspace"}
+                  onClose={() => { setErr(null); setErrCode(null); }}>
+                  {err}
+                  {tab === "signup" && (errCode === "nit_taken" || errCode === "email_taken") && (
+                    <span className="mt-2 flex flex-wrap gap-3">
+                      <button type="button" className="font-semibold underline" onClick={() => { setSignin({ ...signin, email: signup.email }); openForm("signin"); }}>Sign in</button>
+                      <button type="button" className="font-semibold underline" onClick={() => startReset(signup.email)}>Reset my password</button>
+                    </span>
+                  )}
+                </Alert>
+              </div>
+            )}
 
-            {tab === "signup" ? (
+            {tab === "reset" ? (
+              resetStep === "request" ? (
+                <form onSubmit={doForgot} className="space-y-3">
+                  <p className="text-sm text-slate-600">Enter your work email and we will send you a 6-digit code to choose a new password.</p>
+                  <Field label="Work email">
+                    <input required type="email" className={inputCls} autoComplete="email" value={reset.email}
+                      onChange={(e) => setReset({ ...reset, email: e.target.value })} />
+                  </Field>
+                  <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-70">
+                    {busy === "forgot" ? <><Spinner /> Sending code…</> : "Send reset code"}
+                  </button>
+                  <p className="text-center text-xs text-slate-500">
+                    <button type="button" onClick={() => openForm("signin")} className="font-medium text-indigo-600 hover:underline">Back to sign in</button>
+                  </p>
+                </form>
+              ) : (
+                <form onSubmit={doReset} className="space-y-3">
+                  <p className="text-sm text-slate-600">
+                    If <span className="font-medium text-slate-900">{reset.email}</span> has an account, a 6-digit code is on its way. Check your spam folder too.
+                    {AUTH_MODE !== "cognito" && <span className="block text-xs text-slate-500">Local mode: the email is written to local-data/outbox.jsonl.</span>}
+                  </p>
+                  <Field label="Code from the email">
+                    <input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} className={inputCls} value={reset.code}
+                      onChange={(e) => setReset({ ...reset, code: e.target.value.replace(/\D/g, "") })} />
+                  </Field>
+                  <Field label="New password" hint="At least 10 characters, mixing upper and lower case, numbers and symbols.">
+                    <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={reset.newPassword}
+                      onChange={(e) => setReset({ ...reset, newPassword: e.target.value })} />
+                  </Field>
+                  <Field label="Repeat new password">
+                    <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={reset.confirm}
+                      onChange={(e) => setReset({ ...reset, confirm: e.target.value })} />
+                  </Field>
+                  <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-70">
+                    {busy === "reset" ? <><Spinner /> Saving…</> : "Set new password"}
+                  </button>
+                  <p className="flex justify-center gap-4 text-xs text-slate-500">
+                    <button type="button" disabled={!!busy} onClick={() => run("forgot", () => authApi.forgotPassword(reset.email))} className="font-medium text-indigo-600 hover:underline">Send a new code</button>
+                    <button type="button" onClick={() => openForm("signin")} className="font-medium text-indigo-600 hover:underline">Back to sign in</button>
+                  </p>
+                </form>
+              )
+            ) : tab === "signup" ? (
               <form onSubmit={doSignUp} className="space-y-3">
                 <Field label="Company name">
                   <input required className={inputCls} placeholder="Administración Conjunto Altos del Río" value={signup.companyName}
@@ -242,7 +334,8 @@ export default function Landing() {
                   <input required type="email" className={inputCls} autoComplete="email" value={signin.email}
                     onChange={(e) => setSignin({ ...signin, email: e.target.value })} />
                 </Field>
-                <Field label={needsNewPassword ? "Temporary password" : "Password"}>
+                <Field label={needsNewPassword ? "Temporary password" : "Password"}
+                  hint={needsNewPassword ? undefined : <button type="button" onClick={() => startReset(signin.email)} className="font-medium text-indigo-600 hover:underline">Forgot password?</button>}>
                   <input required type="password" className={inputCls} autoComplete="current-password" value={signin.password}
                     onChange={(e) => setSignin({ ...signin, password: e.target.value })} />
                 </Field>

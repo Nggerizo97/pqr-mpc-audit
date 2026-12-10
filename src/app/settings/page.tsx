@@ -337,7 +337,7 @@ const actionLabel: Record<AuditAction, string> = {
   USER_LOGIN: "Signed in", WORKSPACE_CREATED: "Workspace created", USER_INVITED: "Teammate added", USER_DEACTIVATED: "Teammate deactivated",
   API_KEY_MINTED: "API key created", API_KEY_REVOKED: "API key revoked", MCP_URL_UPDATED: "Integration URL changed",
   AREA_CHANGED: "Department changed", PQR_APPROVED: "PQR approved & sent", CREDITS_TOPPED_UP: "Credits purchased",
-  SERVICE_CANCELED: "Service canceled", ACCOUNT_DELETED: "Account deleted",
+  SERVICE_CANCELED: "Service canceled", ACCOUNT_DELETED: "Account deleted", PASSWORD_RESET: "Password reset",
 };
 
 function AuditLog({ tick }: { tick: number }) {

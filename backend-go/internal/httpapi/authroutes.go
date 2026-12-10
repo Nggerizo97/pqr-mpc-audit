@@ -116,6 +116,51 @@ func RegisterAuth(mux *http.ServeMux, d *service.Deps, a auth.Authenticator, iss
 		respondSession(w, r, u, in.Email, 200)
 	})
 
+	// Password reset (local mode). In AWS the browser talks to Cognito directly,
+	// which emails and checks the code, so these routes are not mounted there.
+	if issuer.Mode() == "local" {
+		mux.HandleFunc("POST /v1/auth/password/forgot", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Email string `json:"email"`
+			}
+			if e := decodeJSON(w, r, 1<<10, &in); e != nil {
+				writeErr(w, e)
+				return
+			}
+			key := "forgot|" + ipKey(r)
+			if limiter.Blocked(key) {
+				writeErr(w, bad(http.StatusTooManyRequests, "rate_limited", "Too many reset requests. Please wait 15 minutes."))
+				return
+			}
+			limiter.Fail(key) // every request counts: caps emails per IP
+			d.RequestPasswordReset(r.Context(), strings.TrimSpace(in.Email))
+			writeJSON(w, http.StatusAccepted, map[string]any{"sent": true})
+		})
+		mux.HandleFunc("POST /v1/auth/password/reset", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Email       string `json:"email"`
+				Code        string `json:"code"`
+				NewPassword string `json:"newPassword"`
+			}
+			if e := decodeJSON(w, r, 2<<10, &in); e != nil {
+				writeErr(w, e)
+				return
+			}
+			key := "reset|" + ipKey(r) + "|" + d.Hasher.EmailIndex(in.Email)
+			if limiter.Blocked(key) {
+				writeErr(w, bad(http.StatusTooManyRequests, "rate_limited", "Too many failed attempts. Please wait 15 minutes."))
+				return
+			}
+			if e := d.ResetPassword(r.Context(), strings.TrimSpace(in.Email), strings.TrimSpace(in.Code), in.NewPassword, clientSource(r, "password-reset")); e != nil {
+				limiter.Fail(key)
+				writeErr(w, e)
+				return
+			}
+			limiter.Reset(key)
+			writeJSON(w, 200, map[string]any{"reset": true})
+		})
+	}
+
 	// Called by the browser right after a Cognito sign-in to record USER_LOGIN.
 	mux.HandleFunc("POST /v1/auth/session", withAuth(a, func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if u, err := d.Store.GetUser(r.Context(), p.UserID); err == nil {
