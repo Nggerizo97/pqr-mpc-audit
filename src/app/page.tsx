@@ -141,7 +141,7 @@ export default function Landing() {
         <div className="mx-auto grid max-w-6xl items-start gap-12 px-4 pb-20 pt-14 lg:grid-cols-[1.15fr_1fr]">
           <div>
             <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-indigo-100 bg-white px-3 py-1 text-xs font-medium text-indigo-700">
-              For property managers, HOAs and service operators in Colombia & LatAm
+              For property managers, HOAs and service operators in Colombia & Latam
             </p>
             <h1 className="text-4xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
               Answer every PQR on time, <span className="text-indigo-600">without adding headcount.</span>
