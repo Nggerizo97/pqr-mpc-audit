@@ -3,6 +3,8 @@
 // identifiers, not secrets.
 import { Amplify } from "aws-amplify";
 import { confirmResetPassword, confirmSignIn, fetchAuthSession, resetPassword, signIn, signOut } from "aws-amplify/auth";
+import { cognitoUserPoolsTokenProvider } from "aws-amplify/auth/cognito";
+import { sessionStorage } from "aws-amplify/utils";
 
 let configured = false;
 function configure() {
@@ -11,13 +13,33 @@ function configure() {
   const userPoolClientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
   if (!userPoolId || !userPoolClientId) throw new Error("Cognito is not configured (NEXT_PUBLIC_COGNITO_USER_POOL_ID / NEXT_PUBLIC_COGNITO_CLIENT_ID).");
   Amplify.configure({ Auth: { Cognito: { userPoolId, userPoolClientId } } });
+  // Keep Cognito tokens in sessionStorage, next to the app's own session (lib/api.ts), so both end
+  // together. In localStorage they outlived the app session and signIn failed with
+  // "There is already a signed in user".
+  cognitoUserPoolsTokenProvider.setKeyValueStorage(sessionStorage);
+  try {
+    for (const k of Object.keys(window.localStorage)) {
+      if (k.startsWith("CognitoIdentityServiceProvider.")) window.localStorage.removeItem(k); // left by older versions
+    }
+  } catch {
+    // storage unavailable (private mode): nothing to clean
+  }
   configured = true;
 }
 
 /** SRP sign-in. Invited users must replace their temporary password first. */
 export async function cognitoSignIn(email: string, password: string, newPassword?: string): Promise<"DONE" | "NEW_PASSWORD_REQUIRED"> {
   configure();
-  const res = await signIn({ username: email, password });
+  let res;
+  try {
+    res = await signIn({ username: email, password });
+  } catch (e) {
+    if ((e as { name?: string })?.name !== "UserAlreadyAuthenticatedException") throw e;
+    // A Cognito session outlived the app session. End it and sign in again, so the
+    // password just typed is always checked.
+    await signOut();
+    res = await signIn({ username: email, password });
+  }
   if (res.nextStep.signInStep === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED") {
     if (!newPassword) return "NEW_PASSWORD_REQUIRED";
     const c = await confirmSignIn({ challengeResponse: newPassword });

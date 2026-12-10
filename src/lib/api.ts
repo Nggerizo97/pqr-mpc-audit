@@ -89,7 +89,11 @@ async function call<T>(method: string, path: string, body?: unknown, auth = true
     throw new ApiError(res.status, "bad_response", `Unexpected response from the server (HTTP ${res.status}).`);
   }
   if (!res.ok) {
-    if (res.status === 401 && auth) session.clear();
+    if (res.status === 401 && auth) {
+      const wasCognito = session.get()?.kind === "cognito";
+      session.clear();
+      if (wasCognito) void import("./cognito").then((m) => m.cognitoSignOut()).catch(() => {}); // end both sessions
+    }
     throw new ApiError(res.status, json?.error?.code ?? "error", json?.error?.message ?? res.statusText, json);
   }
   return json as T;
