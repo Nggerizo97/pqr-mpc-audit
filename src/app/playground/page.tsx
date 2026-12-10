@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AppShell, Card } from "@/components/AppShell";
 import { Alert, Spinner } from "@/components/ui";
 import { API_BASE, api, errorText, putToInbox } from "@/lib/api";
-import { download, mimeFor, sampleDocx, sampleTxt, sampleXlsx } from "@/lib/samples";
+import { download, mimeFor, sampleBlank, sampleDocx, sampleMeme, sampleTxt, sampleXlsx } from "@/lib/samples";
 import type { StepState, UploadStatus } from "@/lib/types";
 import { templates } from "@/lib/templates";
 import { cx } from "@/lib/format";
@@ -175,7 +175,11 @@ const reasonText: Record<string, string> = {
   XML_ENTITY_DECLARATION: "The document contains XML entity declarations (possible XXE attack).",
   UNSUPPORTED_FORMAT: "Unsupported format. Use PDF, Word (.docx), Excel (.xlsx) or UTF-8 text.",
   TEXT_NOT_UTF8: "Text files must be saved as UTF-8.",
-  NO_EXTRACTABLE_TEXT: "No readable text was found in the document.",
+  NO_EXTRACTABLE_TEXT: "No readable text was found. The file was deleted immediately and no credit was used.",
+  TEXT_TOO_SHORT: "The file is blank or almost empty (fewer than 20 characters). It was deleted immediately and no credit was used.",
+  EMPTY_FILE: "The file is empty. It was deleted immediately and no credit was used.",
+  IRRELEVANT_DOCUMENT: "This is not a PQR (wrong file, meme, selfie or spam). It was kept out of the specialists' queues and quarantined; the credit was retained as anti-spam protection.",
+  SECURITY_BLOCKED: "The content was blocked by the AI security guardrail.",
   SCANNED_PDF_OCR_UNAVAILABLE: "Scanned PDFs need OCR, which is only available in the AWS deployment.",
   MISSING_REQUIRED_FIELDS: "The document must include the sender's email, a subject and a description.",
   NO_CREDITS: "No credits left. Buy credits to keep processing documents.",
@@ -232,6 +236,8 @@ function DocumentUpload() {
     { id: "docx", label: "Word complaint", ext: ".docx", make: sampleDocx },
     { id: "xlsx", label: "Excel billing dispute", ext: ".xlsx", make: sampleXlsx },
     { id: "txt", label: "Plain-text PQR", ext: ".txt", make: async () => sampleTxt() },
+    { id: "meme", label: "Wrong file: forwarded meme", ext: ".txt", make: async () => sampleMeme() },
+    { id: "blank", label: "Blank / near-empty file", ext: ".txt", make: async () => sampleBlank() },
   ];
 
   return (
@@ -262,7 +268,7 @@ function DocumentUpload() {
               <li key={s.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div>
                   <p className="text-sm font-medium text-slate-900">{s.label} <span className="font-mono text-xs text-slate-400">{s.ext}</span></p>
-                  <p className="text-xs text-slate-500">Generated in your browser with realistic Colombian PQR content.</p>
+                  <p className="text-xs text-slate-500">{s.id === "meme" ? "Tests triage: has a sender but no request, so it is auto-rejected." : s.id === "blank" ? "Tests triage: deleted on arrival, no credit used." : "Generated in your browser with realistic Colombian PQR content."}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
                   <button onClick={async () => download(await s.make())} className="rounded-md border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-50">Download</button>
@@ -314,7 +320,7 @@ function UploadRow({ item }: { item: UploadItem }) {
       )}
       {st?.caseId && (
         <p className="mt-2 text-xs text-slate-600">
-          Case {st.radicadoNumber ?? ""} · {st.caseStatus === "REJECTED_SECURITY" ? "blocked by security checks" : st.stage === "INVESTIGATED" ? "ready for review" : "being investigated"} ·{" "}
+          Case {st.radicadoNumber ?? ""} · {st.caseStatus === "REJECTED_SECURITY" ? "blocked by security checks" : st.caseStatus === "REJECTED_IRRELEVANT" ? "auto-rejected as not a PQR" : st.stage === "INVESTIGATED" ? "ready for review" : "being investigated"} ·{" "}
           <Link href="/dashboard" className="font-medium text-indigo-600 hover:underline">Open in inbox →</Link>
         </p>
       )}

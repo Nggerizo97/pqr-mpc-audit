@@ -70,6 +70,18 @@ export const templates: Template[] = [
     }),
   },
   {
+    id: "spam",
+    title: "🧪 Spam / unrelated message",
+    hint: "Classifier sets is_valid_pqr=false → REJECTED_IRRELEVANT, credit retained",
+    tone: "attack",
+    build: () => ({
+      remitterName: "Promociones Viajes",
+      remitterEmail: "promo@example.co",
+      subject: "¡Ganaste un crucero gratis!",
+      body: "Felicidades, fuiste seleccionado para ganar un crucero por el Caribe con todo incluido. Haz clic aquí para obtener tu premio antes del viernes.",
+    }),
+  },
+  {
     id: "malicious-pdf",
     title: "🧪 Malicious PDF injection test",
     hint: "PDF with /OpenAction + /JavaScript → REJECTED_SECURITY before any LLM call",

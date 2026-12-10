@@ -79,6 +79,7 @@ func newEnv(t *testing.T) *env {
 	const internalSecret = "internal-secret-0123456789abcdef"
 	RegisterInternalIngest(mux, d, internalSecret)
 	objects := blob.Local{Root: t.TempDir()}
+	d.Inbox = objects
 	pipeline := &ingest.Pipeline{Objects: objects, Extractor: ingest.NewExtractor(nil),
 		Forwarder: ingest.HandlerForwarder{Handler: mux, Secret: internalSecret}}
 	presigner := &blob.LocalPresigner{BaseURL: srv.URL, Secret: []byte(internalSecret)}

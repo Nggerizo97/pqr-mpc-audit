@@ -7,6 +7,7 @@ const statusStyles: Record<CaseStatus, string> = {
   READY_FOR_REVIEW: "bg-indigo-50 text-indigo-700 ring-indigo-300",
   CLOSED: "bg-emerald-50 text-emerald-700 ring-emerald-300",
   REJECTED_SECURITY: "bg-rose-50 text-rose-700 ring-rose-300",
+  REJECTED_IRRELEVANT: "bg-zinc-100 text-zinc-600 ring-zinc-300",
 };
 
 const statusLabel: Record<CaseStatus, string> = {
@@ -15,6 +16,7 @@ const statusLabel: Record<CaseStatus, string> = {
   READY_FOR_REVIEW: "Ready for review",
   CLOSED: "Closed",
   REJECTED_SECURITY: "Rejected · security",
+  REJECTED_IRRELEVANT: "Auto-rejected · not a PQR",
 };
 
 export function StatusBadge({ status }: { status: CaseStatus }) {

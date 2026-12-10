@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/aws/aws-lambda-go/events"
 
@@ -46,10 +47,46 @@ const (
 	TagFormat     = "pqr-format"
 	StatusDone    = "processed"
 	StatusRejectd = "rejected"
+	// StatusQuarantine: ingested but classified as irrelevant (or blocked by the
+	// guardrail); kept for review until the 1-day lifecycle rule expires it.
+	StatusQuarantine = "quarantine"
 )
 
 // InboxSuffix marks raw uploads; EventBridge/S3 filters match it.
 const InboxSuffix = ".upload"
+
+// MinMeaningfulChars: documents with fewer letters/digits are treated as a
+// wrong or blank file: deleted at once, never ingested, never charged.
+const MinMeaningfulChars = 20
+
+// StatusKey holds the outcome of an upload whose raw object was deleted before
+// any case existed (empty / near-empty files). It contains no document data.
+func StatusKey(tenantID, uploadID string) string {
+	return "tenants/" + tenantID + "/upload-status/" + uploadID + ".json"
+}
+
+// StatusMarker is the JSON stored at StatusKey.
+type StatusMarker struct {
+	UploadID   string    `json:"uploadId"`
+	Stage      string    `json:"stage"`
+	Reason     string    `json:"reason"`
+	Format     string    `json:"format"`
+	HTTPStatus int       `json:"httpStatus"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+// emptyReasons are deleted immediately instead of quarantined.
+var emptyReasons = map[string]bool{ReasonEmpty: true, ReasonNoText: true, ReasonTooShort: true}
+
+func meaningfulChars(s string) int {
+	n := 0
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n
+}
 
 var inboxKeyRe = regexp.MustCompile(`^tenants/([A-Za-z0-9-]{8,64})/inbox/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.upload$`)
 
@@ -260,6 +297,13 @@ func (p *Pipeline) Process(ctx context.Context, o ObjectCreated) (Outcome, error
 		}
 		return out, err
 	}
+	content := ext.Text
+	if ext.Fields != nil {
+		content = ext.Fields.Subject + " " + ext.Fields.Body
+	}
+	if meaningfulChars(content) < MinMeaningfulChars {
+		return p.finish(ctx, o.Key, out, reject(ReasonTooShort, "the document has fewer than %d meaningful characters", MinMeaningfulChars))
+	}
 	var req domain.IngestRequest
 	var missing []string
 	if ext.Fields != nil {
@@ -300,10 +344,27 @@ func (p *Pipeline) Process(ctx context.Context, o ObjectCreated) (Outcome, error
 	}
 }
 
-// finish tags the object. Processed uploads are deleted right away (the case
-// now holds the encrypted data); rejected ones stay quarantined until the
-// 1-day lifecycle rule expires them.
+// finish records the outcome on the object:
+//   - empty / near-empty files are deleted at once (no case, no credit) and a
+//     small status marker remembers the 422 outcome;
+//   - other rejections are tagged and quarantined until the 1-day lifecycle rule;
+//   - ingested files are tagged "processed"; the worker deletes them after a
+//     valid classification or quarantines them if they are irrelevant.
 func (p *Pipeline) finish(ctx context.Context, key string, out Outcome, rejection error) (Outcome, error) {
+	if r, ok := IsReject(rejection); ok && emptyReasons[r.Reason] {
+		out.Status, out.Reason = StatusRejectd, r.Reason
+		m, _ := json.Marshal(StatusMarker{UploadID: out.UploadID, Stage: "REJECTED", Reason: r.Reason, Format: string(out.Format),
+			HTTPStatus: 422, CreatedAt: time.Now().UTC()})
+		if err := p.Objects.PutTagged(ctx, StatusKey(out.TenantID, out.UploadID), "application/json", m,
+			map[string]string{InboxTagKey: InboxTagValue}); err != nil {
+			return out, err
+		}
+		if err := p.Objects.Delete(ctx, key); err != nil {
+			return out, err
+		}
+		log.Printf("doc-extractor: deleted empty upload %s (%s)", out.UploadID, r.Reason)
+		return out, nil
+	}
 	tags := map[string]string{InboxTagKey: InboxTagValue, TagFormat: string(out.Format)}
 	if out.Format == "" {
 		tags[TagFormat] = "unknown"
@@ -317,13 +378,19 @@ func (p *Pipeline) finish(ctx context.Context, key string, out Outcome, rejectio
 		out.Status = StatusDone
 		tags[TagStatus], tags[TagCase] = StatusDone, out.CaseID
 	}
-	if err := p.Objects.SetTags(ctx, key, tags); err != nil {
-		return out, err
-	}
 	if out.Status == StatusDone {
-		if err := p.Objects.Delete(ctx, key); err != nil {
-			log.Printf("doc-extractor: could not delete processed upload %s: %v", out.UploadID, err)
+		// The worker may already have settled the object (deleted it as a valid
+		// PQR or quarantined it as irrelevant); never undo that.
+		cur, err := p.Objects.GetTags(ctx, key)
+		if errors.Is(err, ErrObjectNotFound) || (err == nil && cur[TagStatus] == StatusQuarantine) {
+			return out, nil
 		}
+	}
+	if err := p.Objects.SetTags(ctx, key, tags); err != nil {
+		if out.Status == StatusDone && errors.Is(err, ErrObjectNotFound) {
+			return out, nil
+		}
+		return out, err
 	}
 	return out, nil
 }

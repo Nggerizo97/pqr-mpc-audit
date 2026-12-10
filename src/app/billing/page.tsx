@@ -19,6 +19,7 @@ const txStyle: Record<BillingEntry["transactionType"], string> = {
   TRIAL_GRANT: "bg-sky-100 text-sky-800",
   PQR_CONSUMPTION: "bg-slate-100 text-slate-700",
   TOPUP_SIMULATED: "bg-emerald-100 text-emerald-800",
+  CREDIT_RETAINED: "bg-zinc-100 text-zinc-700",
 };
 
 function Billing() {
@@ -112,7 +113,10 @@ function Billing() {
                 <tr key={e.id}>
                   <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmtDateTime(e.createdAt)}</td>
                   <td className="px-4 py-2"><span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold", txStyle[e.transactionType])}>{e.transactionType}</span></td>
-                  <td className="px-4 py-2 font-mono text-xs">{e.referenceCode}</td>
+                  <td className="px-4 py-2 font-mono text-xs">
+                    {e.referenceCode}
+                    {e.reason && <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 font-sans text-[11px] text-zinc-700" title="Credit kept as anti-spam protection">{e.reason}</span>}
+                  </td>
                   <td className={cx("px-4 py-2 text-right font-semibold tabular-nums", e.creditsDelta > 0 ? "text-emerald-700" : "text-slate-700")}>{e.creditsDelta > 0 ? `+${e.creditsDelta}` : e.creditsDelta}</td>
                   <td className="px-4 py-2 text-right tabular-nums">{e.balanceAfter}</td>
                   <td className="px-4 py-2 text-right tabular-nums">{e.amountUsd ? fmtUsd(e.amountUsd) : "—"}</td>

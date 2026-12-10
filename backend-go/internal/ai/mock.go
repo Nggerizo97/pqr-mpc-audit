@@ -30,6 +30,9 @@ var (
 	reRecurso = regexp.MustCompile(`(?i)recurso|reposici[oó]n|apelaci[oó]n`)
 	reReclamo = regexp.MustCompile(`(?i)reclam|cobr|factur|reembolso|devoluci[oó]n|garant[ií]a|duplicad`)
 	reQueja   = regexp.MustCompile(`(?i)queja|inconform|mal servicio|maltrato|grosero|demora`)
+	// rePQRVocabulary: any sign of a customer request. Content without it is
+	// treated as irrelevant (the offline stand-in for the model's is_valid_pqr).
+	rePQRVocabulary = regexp.MustCompile(`(?i)solicit|reclam|queja|petici|cobr|factur|pago|pagu|cuota|administraci|daño|dano|repar|garant|filtra|gotera|humedad|servicio|saldo|cuenta|contrato|arriendo|inmueble|apartamento|apto|conjunto|copropiedad|recurso|reposici|derecho|devoluci|reembolso|manten|porter|vigilan|ruido|multa|certificad|paz y salvo|consulta|informaci|respuesta|parqueadero|residente|ascensor|request|complaint|claim|refund|invoice|billing|repair|warranty|inquiry`)
 )
 
 func (MockAnalyzer) Analyze(_ context.Context, in AnalyzeInput) (Analysis, error) {
@@ -39,6 +42,13 @@ func (MockAnalyzer) Analyze(_ context.Context, in AnalyzeInput) (Analysis, error
 	}
 	lower := strings.ToLower(text)
 	a := Analysis{}
+	if !rePQRVocabulary.MatchString(text) {
+		valid := false
+		a.IsValidPQR, a.LegalType = &valid, domain.LegalPeticion
+		a.RejectionReason = "El contenido no contiene ninguna solicitud, queja, reclamo o consulta de un cliente (posible archivo equivocado o spam)."
+		a.Summary = "Contenido sin relación con una PQR."
+		return a, nil
+	}
 	switch {
 	case reRecurso.MatchString(text):
 		a.LegalType = domain.LegalRecurso

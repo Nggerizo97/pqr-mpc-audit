@@ -58,6 +58,7 @@ const (
 	ReasonMalformed       = "MALFORMED_DOCUMENT"
 	ReasonInvalidUTF8     = "TEXT_NOT_UTF8"
 	ReasonNoText          = "NO_EXTRACTABLE_TEXT"
+	ReasonTooShort        = "TEXT_TOO_SHORT"
 	ReasonOCRUnavailable  = "SCANNED_PDF_OCR_UNAVAILABLE"
 	ReasonMissingFields   = "MISSING_REQUIRED_FIELDS"
 	ReasonNoCredits       = "NO_CREDITS"

@@ -105,6 +105,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		x.SessionTokens = &auth.SessionTokens{Secret: sessionSecret, TTL: 8 * time.Hour, Lookup: d.Store.GetUser}
 		x.Auth = x.SessionTokens
 		x.Objects = blob.Local{Root: filepath.Join(o.DataDir, "blobs")}
+		d.Inbox = x.Objects
 		x.InternalSecret = LocalSecret(o.DataDir, "INTERNAL_SERVICE_SECRET", func() string { return security.RandomHex(32) })
 		log.Printf("bootstrap: USE_LOCAL_MOCKS=true (memory store, deterministic AI, outbox mail, AES-256-GCM PII) data=%s", o.DataDir)
 		return d, x, nil
@@ -152,6 +153,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		d.Blob = blob.S3{Client: s3c, Bucket: b}
 		x.Objects = blob.S3{Client: s3c, Bucket: b}
 		x.Presigner = blob.S3Presigner{Client: s3c, Bucket: b}
+		d.Inbox = x.Objects
 	} else {
 		d.Blob = blob.Local{Root: filepath.Join(os.TempDir(), "pqr-blobs")}
 	}

@@ -55,7 +55,10 @@ type Deps struct {
 	Mailer     notify.Mailer
 	Dispatcher Dispatcher
 	Notifier   CloseNotifier
-	Identity   IdentityProvider
+	// Inbox is the S3 document inbox. The worker deletes a raw upload once its
+	// case is classified as a valid PQR, or tags it for quarantine otherwise.
+	Inbox    InboxObjects
+	Identity IdentityProvider
 	// Hasher derives HMAC-SHA3-512 API-key digests and email blind indexes.
 	Hasher *security.KeyHasher
 	// PII encrypts remitter/specialist/user names and emails at rest.
@@ -65,6 +68,12 @@ type Deps struct {
 	Config       Config
 	Now          func() time.Time
 	HTTP         *http.Client
+}
+
+// InboxObjects is the part of the S3 inbox the worker needs.
+type InboxObjects interface {
+	SetTags(ctx context.Context, key string, tags map[string]string) error
+	Delete(ctx context.Context, key string) error
 }
 
 // InProcessNotifier sends close-out emails synchronously (local server, tests).

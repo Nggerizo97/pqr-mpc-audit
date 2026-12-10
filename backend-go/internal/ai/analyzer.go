@@ -38,7 +38,14 @@ type Analysis struct {
 	Summary    string           `json:"summary"`
 	Routing    []RoutingHint    `json:"routing"`
 	Componente string           `json:"componente"`
+	// IsValidPQR is false when the content is unrelated to any customer
+	// request (meme, selfie, blank scan, spam). Missing means true.
+	IsValidPQR      *bool  `json:"is_valid_pqr,omitempty"`
+	RejectionReason string `json:"rejection_reason,omitempty"`
 }
+
+// Valid reports the (defaulted) is_valid_pqr verdict.
+func (a Analysis) Valid() bool { return a.IsValidPQR == nil || *a.IsValidPQR }
 
 // AnalyzeInput is what the classifier sees.
 type AnalyzeInput struct {
@@ -82,6 +89,10 @@ func Normalize(a Analysis, areas []domain.DepartmentArea) (Analysis, []domain.Ar
 		a.LegalType = domain.LegalPeticion
 	}
 	a.Summary = security.CleanText(a.Summary, 1200)
+	a.RejectionReason = security.CleanText(a.RejectionReason, 300)
+	if !a.Valid() && a.RejectionReason == "" {
+		a.RejectionReason = "El contenido no corresponde a una petición, queja, reclamo o recurso."
+	}
 	if !componentes[a.Componente] {
 		a.Componente = ""
 	}

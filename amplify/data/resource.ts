@@ -83,7 +83,7 @@ const schema = a
       .model({
         tenantId: a.id().required(),
         radicadoNumber: a.string().required(),
-        status: a.string().required(),
+        status: a.string().required(), // RECEIVED | ANALYZING | READY_FOR_REVIEW | CLOSED | REJECTED_SECURITY | REJECTED_IRRELEVANT
         legalType: a.string(),
         remitterName: a.string(), // ciphertext
         remitterNameMasked: a.string(),
@@ -137,6 +137,7 @@ const schema = a
         balanceAfter: a.integer(),
         amountUsd: a.float(),
         referenceCode: a.string(),
+        reason: a.string(), // e.g. IRRELEVANT_DOCUMENT on CREDIT_RETAINED entries
       })
       .secondaryIndexes((index) => [index("tenantId").name("byTenant")]),
   })

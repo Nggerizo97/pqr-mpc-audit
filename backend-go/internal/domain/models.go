@@ -28,6 +28,9 @@ const (
 	StatusReadyForReview   CaseStatus = "READY_FOR_REVIEW"
 	StatusClosed           CaseStatus = "CLOSED"
 	StatusRejectedSecurity CaseStatus = "REJECTED_SECURITY"
+	// StatusRejectedIrrelevant: the classifier found no customer request in the
+	// content (meme, selfie, blank scan, spam). Hidden from specialist queues.
+	StatusRejectedIrrelevant CaseStatus = "REJECTED_IRRELEVANT"
 )
 
 // LegalType is the legal nature of the request under Colombian law
@@ -230,7 +233,13 @@ const (
 	TxTrialGrant     TransactionType = "TRIAL_GRANT"
 	TxPqrConsumption TransactionType = "PQR_CONSUMPTION"
 	TxTopUpSimulated TransactionType = "TOPUP_SIMULATED"
+	// TxCreditRetained is a zero-delta annotation recording why the credit
+	// already consumed for a case is kept (the ledger is append-only).
+	TxCreditRetained TransactionType = "CREDIT_RETAINED"
 )
+
+// LedgerReasonIrrelevant marks credits retained for irrelevant submissions (anti-spam).
+const LedgerReasonIrrelevant = "IRRELEVANT_DOCUMENT"
 
 // BillingEntry is one immutable row of the credit ledger.
 type BillingEntry struct {
@@ -242,6 +251,7 @@ type BillingEntry struct {
 	BalanceAfter    int             `json:"balanceAfter" dynamodbav:"balanceAfter"`
 	AmountUSD       float64         `json:"amountUsd" dynamodbav:"amountUsd"`
 	ReferenceCode   string          `json:"referenceCode" dynamodbav:"referenceCode"`
+	Reason          string          `json:"reason,omitempty" dynamodbav:"reason,omitempty"`
 	CreatedAt       time.Time       `json:"createdAt" dynamodbav:"createdAt"`
 }
 

@@ -40,6 +40,9 @@ func CanAccessCase(p auth.Principal, c domain.PqrCase) bool {
 	if p.IsAdmin() {
 		return true
 	}
+	if c.Status == domain.StatusRejectedIrrelevant { // never in specialist queues
+		return false
+	}
 	return p.Role == domain.RoleSpecialist && p.AreaID != "" && c.RoutedTo(p.AreaID)
 }
 

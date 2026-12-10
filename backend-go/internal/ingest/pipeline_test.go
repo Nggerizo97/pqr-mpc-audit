@@ -61,7 +61,7 @@ func TestInboxKeyBinding(t *testing.T) {
 	}
 }
 
-func TestPipelineProcessesAndDeletes(t *testing.T) {
+func TestPipelineProcessesAndTagsForTheWorker(t *testing.T) {
 	p, s, fw := newPipeline(t)
 	ctx := context.Background()
 	key := upload(t, s, uid(1), docx(t, complaint...))
@@ -72,11 +72,12 @@ func TestPipelineProcessesAndDeletes(t *testing.T) {
 	if len(fw.calls) != 1 || fw.calls[0].RemitterEmail != "ana.gomez@example.co" || fw.calls[0].CustomerRef != "APT-1204" {
 		t.Fatalf("forwarded: %+v", fw.calls)
 	}
-	if _, err := s.Get(ctx, key, 10); err != blob.ErrNotFound {
-		t.Fatal("processed raw upload must be deleted")
+	// The worker deletes (valid PQR) or quarantines (irrelevant) it after classification.
+	if tags, err := s.GetTags(ctx, key); err != nil || tags[TagStatus] != StatusDone || tags[InboxTagKey] != InboxTagValue {
+		t.Fatalf("ingested upload must stay tagged for the worker: %v %v", tags, err)
 	}
 	// At-least-once delivery: a redelivered event does not ingest twice.
-	if outs, _ := p.Handle(ctx, S3EventFor("bucket", key, 100)); len(outs) != 1 || outs[0].Status != "ignored" || len(fw.calls) != 1 {
+	if outs, _ := p.Handle(ctx, S3EventFor("bucket", key, 100)); len(outs) != 1 || outs[0].Status != StatusDone || len(fw.calls) != 1 {
 		t.Fatalf("redelivery: %+v calls=%d", outs, len(fw.calls))
 	}
 }
@@ -175,5 +176,32 @@ func TestInternalSignature(t *testing.T) {
 	}
 	if VerifyInternal(secret, "t1", "u1", "docx", ts, sig, body, now.Add(10*time.Minute)) == nil {
 		t.Fatal("stale signature accepted")
+	}
+}
+
+func TestEmptyAndNearEmptyUploadsAreDeletedWithoutIngest(t *testing.T) {
+	p, s, fw := newPipeline(t)
+	ctx := context.Background()
+	for i, data := range [][]byte{
+		[]byte("Hola :) ok"), // fewer than 20 meaningful characters
+		docx(t, " ", "\t"),   // blank Word document
+		[]byte("%PDF-1.4\n%%EOF"),
+	} {
+		key := upload(t, s, uid(300+i), data)
+		outs, err := p.Handle(ctx, S3EventFor("b", key, int64(len(data))))
+		if err != nil || outs[0].Status != StatusRejectd || !emptyReasons[outs[0].Reason] {
+			t.Fatalf("case %d: %+v %v", i, outs, err)
+		}
+		if _, err := s.Get(ctx, key, 10); err != blob.ErrNotFound {
+			t.Fatalf("case %d: empty upload must be deleted immediately", i)
+		}
+		b, err := s.Get(ctx, StatusKey(tenant, uid(300+i)), 4096)
+		var m StatusMarker
+		if err != nil || json.Unmarshal(b, &m) != nil || m.HTTPStatus != 422 || m.Stage != "REJECTED" {
+			t.Fatalf("case %d: status marker %s %v", i, b, err)
+		}
+	}
+	if len(fw.calls) != 0 {
+		t.Fatal("empty uploads must never be forwarded (no credit charged)")
 	}
 }

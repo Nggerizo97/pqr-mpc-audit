@@ -1,6 +1,6 @@
 // Mirrors the masked view models of backend-go/internal/httpapi/views.go.
 // The console API never returns raw emails, names, API keys or ciphertext.
-export type CaseStatus = "RECEIVED" | "ANALYZING" | "READY_FOR_REVIEW" | "CLOSED" | "REJECTED_SECURITY";
+export type CaseStatus = "RECEIVED" | "ANALYZING" | "READY_FOR_REVIEW" | "CLOSED" | "REJECTED_SECURITY" | "REJECTED_IRRELEVANT";
 export type LegalType = "PETICION" | "QUEJA" | "RECLAMO" | "RECURSO";
 export type Role = "ADMIN" | "SPECIALIST";
 export type AreaKind = "BILLING" | "MAINTENANCE" | "LEGAL" | "GENERAL";
@@ -91,7 +91,8 @@ export interface McpTraceLog {
 export interface BillingEntry {
   id: string;
   pqrCaseId?: string;
-  transactionType: "TRIAL_GRANT" | "PQR_CONSUMPTION" | "TOPUP_SIMULATED";
+  transactionType: "TRIAL_GRANT" | "PQR_CONSUMPTION" | "TOPUP_SIMULATED" | "CREDIT_RETAINED";
+  reason?: string;
   creditsDelta: number;
   balanceAfter: number;
   amountUsd: number;
@@ -161,4 +162,5 @@ export interface UploadStatus {
   caseId?: string;
   radicadoNumber?: string;
   caseStatus?: string;
+  rawDeleted?: boolean;
 }

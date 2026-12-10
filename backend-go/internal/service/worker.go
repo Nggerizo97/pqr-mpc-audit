@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
@@ -50,6 +52,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		c.Status = domain.StatusRejectedSecurity
 		c.SecurityFlags = append(c.SecurityFlags, security.FlagGuardrailBlocked)
 		c.AiSummary = "Bedrock Guardrails (Prompt Attack = HIGH) bloqueó el contenido. No se ejecutaron herramientas MCP."
+		w.settleInbox(ctx, c, "GUARDRAIL_BLOCKED")
 		return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
 	}
 	if err != nil {
@@ -63,6 +66,26 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		c.SecurityFlags = append(c.SecurityFlags, "AI_FALLBACK_HEURISTIC")
 	}
 	analysis, routing := ai.Normalize(analysis, areas)
+
+	// Wrong file / spam: no routing, no MCP calls, no draft, hidden from
+	// specialists. The credit already consumed at ingest is kept (anti-spam)
+	// and the reason is recorded as an append-only ledger annotation.
+	if !analysis.Valid() {
+		c.Status = domain.StatusRejectedIrrelevant
+		c.AiSummary = "Rechazado automáticamente como no relacionado: " + analysis.RejectionReason
+		c.SecurityFlags = append(c.SecurityFlags, "IRRELEVANT_CONTENT")
+		c.AreaRouting, c.PrimaryAreaID = nil, ""
+		balance := 0
+		if t, err := w.Store.GetTenant(ctx, tenantID); err == nil {
+			balance = t.CreditsBalance
+		}
+		_ = w.Store.AppendLedger(ctx, domain.BillingEntry{
+			ID: repository.NewID(), TenantID: tenantID, PqrCaseID: c.ID, TransactionType: domain.TxCreditRetained,
+			CreditsDelta: 0, BalanceAfter: balance, ReferenceCode: c.RadicadoNumber, Reason: domain.LedgerReasonIrrelevant, CreatedAt: w.now(),
+		})
+		w.settleInbox(ctx, c, domain.LedgerReasonIrrelevant)
+		return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+	}
 	c.LegalType = analysis.LegalType
 	c.AreaRouting = routing
 	c.AiSummary = analysis.Summary
@@ -164,5 +187,28 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	}
 	c.DraftResponse = draft
 	c.Status = domain.StatusReadyForReview
+	w.settleInbox(ctx, c, "")
 	return w.Store.UpdatePqrCase(ctx, c, domain.StatusAnalyzing)
+}
+
+// settleInbox finishes the raw S3 upload a case came from: deleted when the
+// case is a valid PQR (its data now lives encrypted in the case), otherwise
+// tagged pqr-status=quarantine so the 1-day lifecycle rule removes it.
+func (w *Worker) settleInbox(ctx context.Context, c domain.PqrCase, quarantineReason string) {
+	if c.SourceUploadID == "" || w.Inbox == nil {
+		return
+	}
+	key := ingest.InboxKey(c.TenantID, c.SourceUploadID)
+	var err error
+	if quarantineReason == "" {
+		err = w.Inbox.Delete(ctx, key)
+	} else {
+		err = w.Inbox.SetTags(ctx, key, map[string]string{
+			ingest.InboxTagKey: ingest.InboxTagValue, ingest.TagStatus: ingest.StatusQuarantine,
+			ingest.TagReason: quarantineReason, ingest.TagCase: c.ID, ingest.TagFormat: c.SourceFormat,
+		})
+	}
+	if err != nil && !errors.Is(err, ingest.ErrObjectNotFound) {
+		log.Printf("worker: inbox object for case %s: %v", c.ID, err)
+	}
 }

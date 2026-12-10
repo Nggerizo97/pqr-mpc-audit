@@ -182,7 +182,12 @@ export const api = {
   uploadUrl: (filename: string, contentType: string, contentLength: number) =>
     call<{ uploadId: string; upload: { url: string; method: string; headers: Record<string, string> }; expiresInSeconds: number }>(
       "POST", "/v1/pqr/upload-url", { filename, contentType, contentLength }),
-  uploadStatus: (id: string) => call<UploadStatus>("GET", `/v1/pqr/uploads/${id}`),
+  /** 422 means the document was rejected; its body still carries the pipeline status. */
+  uploadStatus: (id: string) =>
+    call<UploadStatus>("GET", `/v1/pqr/uploads/${id}`).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 422 && e.body) return e.body as UploadStatus;
+      throw e;
+    }),
 
   /** Playground: runs the real webhook pipeline authenticated by the admin session (no API key in the browser). */
   async simulate(payload: unknown) {

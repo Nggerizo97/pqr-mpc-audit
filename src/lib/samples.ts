@@ -109,3 +109,19 @@ export function download(file: File) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** A "wrong file": a forwarded meme. It has a sender, so it is ingested, then classified as not a PQR. */
+export function sampleMeme(): File {
+  const text = [
+    "Correo: pedro.perez@example.co",
+    "Asunto: FW: jajaja mira esto",
+    "Cuando por fin es viernes y el jefe dice una cosita más 😂😂",
+    "Envíalo a tu amigo que siempre llega tarde #memes #viernes",
+  ].join("\n");
+  return new File([text], "meme-reenviado.txt", { type: "text/plain" });
+}
+
+/** A blank scan / near-empty file: deleted on arrival without using a credit. */
+export function sampleBlank(): File {
+  return new File(["   \n  ok  \n\n"], "escaneo-en-blanco.txt", { type: "text/plain" });
+}

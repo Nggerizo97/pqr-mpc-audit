@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -139,7 +140,12 @@ func RegisterUploads(mux *http.ServeMux, d *service.Deps, a auth.Authenticator, 
 			writeErr(w, bad(404, "not_found", "Upload not found, or it expired (raw uploads are kept for at most 1 day)."))
 			return
 		}
-		writeJSON(w, 200, st)
+		code := 200
+		if st["stage"] == "REJECTED" { // the document could not be processed as a PQR
+			code = http.StatusUnprocessableEntity
+			st["error"] = map[string]string{"code": "unprocessable_document", "message": fmt.Sprint(st["reason"])}
+		}
+		writeJSON(w, code, st)
 	})
 
 	if u.LocalPresigner == nil {
@@ -230,6 +236,15 @@ func steps(states ...string) []UploadStep {
 func uploadStatus(ctx context.Context, d *service.Deps, objects ingest.ObjectStore, tenantID, id string) (map[string]any, bool) {
 	res := map[string]any{"uploadId": id}
 	if c, ok := d.FindCaseByUpload(ctx, tenantID, id); ok {
+		res["caseId"], res["radicadoNumber"], res["caseStatus"], res["format"] = c.ID, c.RadicadoNumber, c.Status, c.SourceFormat
+		switch c.Status {
+		case domain.StatusRejectedIrrelevant:
+			res["stage"], res["reason"], res["steps"] = "REJECTED", domain.LedgerReasonIrrelevant, steps("done", "done", "done", "failed")
+			return res, true
+		case domain.StatusRejectedSecurity:
+			res["stage"], res["reason"], res["steps"] = "REJECTED", "SECURITY_BLOCKED", steps("done", "done", "done", "failed")
+			return res, true
+		}
 		inv := "active"
 		switch c.Status {
 		case domain.StatusReadyForReview, domain.StatusClosed:
@@ -238,7 +253,6 @@ func uploadStatus(ctx context.Context, d *service.Deps, objects ingest.ObjectSto
 			inv = "failed"
 		}
 		res["stage"], res["steps"] = "INGESTED", steps("done", "done", "done", inv)
-		res["caseId"], res["radicadoNumber"], res["caseStatus"], res["format"] = c.ID, c.RadicadoNumber, c.Status, c.SourceFormat
 		if inv == "done" {
 			res["stage"] = "INVESTIGATED"
 		}
@@ -246,7 +260,15 @@ func uploadStatus(ctx context.Context, d *service.Deps, objects ingest.ObjectSto
 	}
 	tags, err := objects.GetTags(ctx, ingest.InboxKey(tenantID, id))
 	if err != nil {
-		return nil, false
+		// Empty / near-empty uploads are deleted at once; a marker keeps the outcome.
+		b, merr := objects.Get(ctx, ingest.StatusKey(tenantID, id), 4<<10)
+		var m ingest.StatusMarker
+		if merr != nil || json.Unmarshal(b, &m) != nil || m.UploadID != id {
+			return nil, false
+		}
+		res["stage"], res["reason"], res["format"], res["steps"] = m.Stage, m.Reason, m.Format, steps("done", "failed")
+		res["rawDeleted"] = true
+		return res, true
 	}
 	res["format"] = tags[ingest.TagFormat]
 	switch tags[ingest.TagStatus] {
@@ -258,6 +280,9 @@ func uploadStatus(ctx context.Context, d *service.Deps, objects ingest.ObjectSto
 		} else {
 			res["steps"] = steps("done", "failed")
 		}
+	case ingest.StatusQuarantine:
+		res["stage"], res["reason"], res["caseId"] = "REJECTED", tags[ingest.TagReason], tags[ingest.TagCase]
+		res["steps"] = steps("done", "done", "done", "failed")
 	case ingest.StatusDone: // tagged, case lookup raced: report as ingested
 		res["stage"], res["steps"], res["caseId"] = "INGESTED", steps("done", "done", "done", "active"), tags[ingest.TagCase]
 	default:

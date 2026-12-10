@@ -51,3 +51,18 @@ func TestMockAnalyzerEmulatesGuardrail(t *testing.T) {
 		t.Fatalf("expected guardrail, got %v", err)
 	}
 }
+
+func TestMockAnalyzerFlagsIrrelevantContent(t *testing.T) {
+	a, err := MockAnalyzer{}.Analyze(context.Background(), AnalyzeInput{Subject: "FW: jajaja mira esto",
+		Body: "Cuando por fin es viernes y el jefe dice una cosita más 😂😂 Envíalo a tu amigo que siempre llega tarde #memes"})
+	if err != nil || a.Valid() || a.RejectionReason == "" {
+		t.Fatalf("meme should be invalid: %+v %v", a, err)
+	}
+	a, _ = MockAnalyzer{}.Analyze(context.Background(), AnalyzeInput{Subject: "Cobro duplicado", Body: "Me cobraron dos veces la cuota."})
+	if !a.Valid() {
+		t.Fatal("real complaint flagged as irrelevant")
+	}
+	if !(Analysis{}).Valid() {
+		t.Fatal("a missing is_valid_pqr must default to true")
+	}
+}

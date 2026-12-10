@@ -244,10 +244,42 @@ upload_status "$FAKE_ID"
 check "executable disguised as .docx rejected" "$(jq -r .reason <<<"$BODY")" "EXECUTABLE_CONTENT"
 ls "$DATA_DIR/blobs/tenants/$TENANT_ID/inbox/$DOCX_ID.upload" >/dev/null 2>&1 && fail "processed upload still in inbox" || ok "processed raw upload deleted from inbox"
 
-echo "▶ 12. ledger and security audit log"
+echo "▶ 12. triage: near-empty file and an irrelevant 'wrong file'"
+req GET /v1/console/me
+CREDITS_BEFORE=$(jq -r .tenant.creditsBalance <<<"$BODY")
+printf '  \n ok \n' >"$DATA_DIR/blank.txt"
+STATUS=$(curl -s -o "$DATA_DIR/body" -w '%{http_code}' -X POST "$BASE/v1/pqr/upload" -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: text/plain" --data-binary @"$DATA_DIR/blank.txt")
+BLANK_ID=$(jq -r .uploadId "$DATA_DIR/body")
+upload_status "$BLANK_ID"
+check "near-empty upload answers 422" "$STATUS" "422"
+check "near-empty upload reason" "$(jq -r .reason <<<"$BODY")" "TEXT_TOO_SHORT"
+check "near-empty raw file deleted immediately" "$(jq -r .rawDeleted <<<"$BODY")" "true"
+[[ -e "$DATA_DIR/blobs/tenants/$TENANT_ID/inbox/$BLANK_ID.upload" ]] && fail "blank file still in inbox" || ok "blank file not kept in inbox"
+req GET /v1/console/me
+check "no credit charged for an empty file" "$(jq -r .tenant.creditsBalance <<<"$BODY")" "$CREDITS_BEFORE"
+
+printf 'Correo: pedro.perez@example.co\nAsunto: FW: jajaja mira esto\nCuando por fin es viernes y el jefe dice una cosita mas. Envialo a tu amigo que siempre llega tarde #memes\n' >"$DATA_DIR/meme.txt"
+STATUS=$(curl -s -o "$DATA_DIR/body" -w '%{http_code}' -X POST "$BASE/v1/pqr/upload" -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: text/plain" --data-binary @"$DATA_DIR/meme.txt")
+MEME_ID=$(jq -r .uploadId "$DATA_DIR/body")
+upload_status "$MEME_ID"
+check "irrelevant upload answers 422" "$STATUS" "422"
+check "irrelevant upload reason" "$(jq -r .reason <<<"$BODY")" "IRRELEVANT_DOCUMENT"
+check "irrelevant case status" "$(jq -r .caseStatus <<<"$BODY")" "REJECTED_IRRELEVANT"
+MEME_CASE=$(jq -r .caseId <<<"$BODY")
+check "raw file quarantined for the 1-day lifecycle" "$(jq -r '."pqr-status"' "$DATA_DIR/blobs/tenants/$TENANT_ID/inbox/$MEME_ID.upload.tags.json" 2>/dev/null)" "quarantine"
+req GET /v1/console/me
+check "credit retained for an irrelevant document" "$(jq -r .tenant.creditsBalance <<<"$BODY")" "$((CREDITS_BEFORE - 1))"
+req GET /v1/console/ledger
+check "ledger records IRRELEVANT_DOCUMENT" "$(jq -r --arg c "$MEME_CASE" '[.items[] | select(.pqrCaseId==$c and .transactionType=="CREDIT_RETAINED")][0].reason' <<<"$BODY")" "IRRELEVANT_DOCUMENT"
+TOKEN=$SPEC_TOKEN
+req GET "/v1/console/pqr/$MEME_CASE"
+check "irrelevant case hidden from specialists" "$STATUS" "404"
+TOKEN=$ADMIN_TOKEN
+
+echo "▶ 13. ledger and security audit log"
 TOKEN=$ADMIN_TOKEN
 req GET /v1/console/ledger
-check "ledger entries (1 trial + 8 consumption + 1 top-up)" "$(jq '.items | length' <<<"$BODY")" "10"
+check "ledger entries (1 trial + 9 consumption + 1 top-up + 1 retained note)" "$(jq '.items | length' <<<"$BODY")" "12"
 req GET /v1/console/audit
 for action in WORKSPACE_CREATED USER_LOGIN API_KEY_MINTED USER_INVITED CREDITS_TOPPED_UP PQR_APPROVED; do
   check "audit log has $action" "$(jq --arg a "$action" '[.items[] | select(.action==$a)] | length > 0' <<<"$BODY")" "true"

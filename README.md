@@ -112,7 +112,7 @@ npm run test:go      # unit + HTTP flow tests, with -race
 ```
 
 ```bash
-npm run test:e2e     # builds and starts the Go server on :8089 and runs 79 curl assertions (incl. .docx/.xlsx uploads)
+npm run test:e2e     # builds and starts the Go server on :8089 and runs 91 curl assertions (incl. .docx/.xlsx uploads and wrong-file triage)
 ```
 
 What is covered: sign-up with duplicate-NIT/email rejection, Argon2id login and rate limiting, RBAC (specialists blocked from
@@ -139,8 +139,19 @@ Besides the JSON webhook, companies can drop documents (`.pdf`, `.docx`, `.xlsx`
 4. Labelled fields (`Nombre`, `Correo`, `Unidad`, `Asunto`, `Detalle`) become the PQR payload, which is sent to `pqr-ingest-webhook`
    over a signed internal call (IAM invoke + HMAC over tenant, upload, timestamp and body). Credits, PII encryption and MCP dispatch
    therefore stay in one place, and redelivered events never create a second case.
-5. Processed raw files are deleted. Rejected ones are tagged `pqr-status=rejected` with a reason and expire with the 1-day lifecycle rule.
-   `GET /v1/pqr/uploads/{id}` reports the stage: uploaded → extracted → ingested → investigated.
+5. Once a case is classified as a valid PQR, the worker deletes the raw file. Files rejected during extraction are tagged
+   `pqr-status=rejected` with a reason and expire with the 1-day lifecycle rule.
+   `GET /v1/pqr/uploads/{id}` reports the stage: uploaded → extracted → ingested → investigated. Rejected uploads answer `422`.
+
+**Wrong-file triage.** Two layers keep junk out of the specialists' queues:
+
+- **Empty or near-empty files** (fewer than 20 letters/digits after extraction) are deleted from S3 immediately. They are never sent
+  to ingest, so no credit is used, and the upload status answers `422` with `TEXT_TOO_SHORT`.
+- **Readable but unrelated content** (a forwarded meme, a selfie, a blank scan with a caption, spam) is ingested normally, then the
+  classifier returns `is_valid_pqr: false` and a `rejection_reason`. The case becomes `REJECTED_IRRELEVANT`: it gets no routing, no
+  MCP calls and no draft, and specialists never see it. The raw file is tagged `pqr-status=quarantine` so the 1-day lifecycle rule
+  removes it. The credit is kept as anti-spam protection, and a zero-amount `CREDIT_RETAINED` ledger entry records the reason
+  `IRRELEVANT_DOCUMENT`. Webhook submissions get the same classification.
 
 The extractor's role can only read, tag and delete `tenants/*/inbox/*`, call `bedrock:InvokeModel` on Nova Lite and invoke the ingest
 function. It has no DynamoDB, KMS or billing permissions. The bucket blocks public access, denies non-TLS requests and `PutObject`

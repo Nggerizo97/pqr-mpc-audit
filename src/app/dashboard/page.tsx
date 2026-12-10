@@ -15,6 +15,7 @@ const filters: { k: "ALL" | CaseStatus; l: string }[] = [
   { k: "ANALYZING", l: "Analyzing" },
   { k: "CLOSED", l: "Closed" },
   { k: "REJECTED_SECURITY", l: "Security" },
+  { k: "REJECTED_IRRELEVANT", l: "Not a PQR" },
 ];
 
 export default function DashboardPage() {
@@ -59,10 +60,11 @@ function Inbox() {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Open PQRs" value={cases.filter((c) => c.status !== "CLOSED" && c.status !== "REJECTED_SECURITY").length} />
+        <Stat label="Open PQRs" value={cases.filter((c) => c.status !== "CLOSED" && !c.status.startsWith("REJECTED")).length} />
         <Stat label="Ready for review" value={counts.READY_FOR_REVIEW ?? 0} tone="indigo" />
         <Stat label="SLA at risk (≤3 business days)" value={atRisk} tone={atRisk ? "rose" : undefined} />
-        <Stat label="Blocked by security" value={counts.REJECTED_SECURITY ?? 0} tone={counts.REJECTED_SECURITY ? "amber" : undefined} />
+        <Stat label="Auto-rejected (security / not a PQR)" value={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0)}
+          tone={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0) ? "amber" : undefined} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
@@ -99,7 +101,7 @@ function Inbox() {
                       <span key={r.areaId} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{r.area.split(" ")[0]} {r.weight}%</span>
                     ))}
                   </div>
-                  {c.slaDeadline && c.status !== "REJECTED_SECURITY" && (
+                  {c.slaDeadline && !c.status.startsWith("REJECTED") && (
                     <div className="mt-1.5"><SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED"} /></div>
                   )}
                 </button>
@@ -215,7 +217,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
               {c.customerRef && <>· customer <span className="font-mono">{c.customerRef}</span></>} · received {fmtDateTime(c.createdAt)}
             </p>
           </div>
-          {c.status !== "REJECTED_SECURITY" && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED"} />}
+          {!c.status.startsWith("REJECTED") && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED"} />}
         </div>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div>
@@ -247,7 +249,17 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         )}
       </Card>
 
-      {c.status !== "REJECTED_SECURITY" && (
+      {c.status === "REJECTED_IRRELEVANT" && (
+        <Card title="Automatically rejected">
+          <p className="text-sm text-slate-600">
+            This submission does not contain a petition, complaint, claim or appeal (for example a meme, a selfie, a blank scan or spam),
+            so it was kept out of the specialists&apos; queues. No investigation ran and no response will be sent. The credit was retained
+            as anti-spam protection and is recorded in the billing ledger as <code>IRRELEVANT_DOCUMENT</code>.
+          </p>
+        </Card>
+      )}
+
+      {!c.status.startsWith("REJECTED") && (
         <Card title={c.status === "CLOSED" ? "Final response sent" : "Draft response (editable)"}
           actions={c.closedAt && <span className="text-xs text-slate-500">Closed {fmtDateTime(c.closedAt)} by {c.closedByLabel}</span>}>
           <textarea value={draft} readOnly={!editable} onChange={(e) => { setDraft(e.target.value); setDirty(true); }}

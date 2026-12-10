@@ -139,7 +139,7 @@ func TestDocumentUploadPipeline(t *testing.T) {
 		Stage, Reason string
 		Steps         []struct{ Key, State string }
 	}
-	e.call("GET", "/v1/pqr/uploads/"+up.UploadID, admin, "", nil, 200, &rej)
+	e.call("GET", "/v1/pqr/uploads/"+up.UploadID, admin, "", nil, 422, &rej)
 	if st != 202 || rej.Stage != "REJECTED" || rej.Reason != ingest.ReasonMacros || rej.Steps[1].State != "failed" {
 		t.Fatalf("macro: %d %+v", st, rej)
 	}
@@ -181,4 +181,105 @@ func TestInternalIngestAuthAndIdempotency(t *testing.T) {
 		t.Fatalf("a redelivered document must not spend a second credit: %d", me.Tenant.CreditsBalance)
 	}
 	_ = context.Background()
+}
+
+func (e *env) upload(bearer, ct string, data []byte) string {
+	e.t.Helper()
+	st, b := e.raw("POST", e.srv.URL+"/v1/pqr/upload", map[string]string{"Authorization": "Bearer " + bearer, "Content-Type": ct}, data)
+	var up struct {
+		UploadID string `json:"uploadId"`
+	}
+	_ = json.Unmarshal(b, &up)
+	if st != 202 {
+		e.t.Fatalf("upload: %d %s", st, b)
+	}
+	return up.UploadID
+}
+
+func TestIrrelevantAndEmptyDocumentTriage(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Altos del Río", "900.555.123-4", "admin@altos.co")
+	credits := func() int {
+		var me struct{ Tenant struct{ CreditsBalance int } }
+		e.call("GET", "/v1/console/me", admin, "", nil, 200, &me)
+		return me.Tenant.CreditsBalance
+	}
+
+	// Near-empty file: deleted at once, 422, no credit.
+	id := e.upload(admin, "text/plain", []byte("Hola, ok!"))
+	var st struct {
+		Stage, Reason string
+		RawDeleted    bool
+	}
+	e.call("GET", "/v1/pqr/uploads/"+id, admin, "", nil, 422, &st)
+	if st.Stage != "REJECTED" || st.Reason != ingest.ReasonTooShort || !st.RawDeleted || credits() != 5 {
+		t.Fatalf("empty upload: %+v credits=%d", st, credits())
+	}
+
+	// A forwarded meme: ingested (1 credit kept), then classified irrelevant.
+	meme := "Correo: pedro.perez@example.co\nAsunto: FW: jajaja mira esto\nCuando por fin es viernes y el jefe dice una cosita más. Envíalo a tu amigo que siempre llega tarde #memes"
+	id = e.upload(admin, "text/plain", []byte(meme))
+	var irr struct {
+		Stage, Reason, CaseID, CaseStatus string
+		Steps                             []struct{ Key, State string }
+	}
+	e.call("GET", "/v1/pqr/uploads/"+id, admin, "", nil, 422, &irr)
+	if irr.Stage != "REJECTED" || irr.Reason != "IRRELEVANT_DOCUMENT" || irr.CaseStatus != "REJECTED_IRRELEVANT" || irr.Steps[3].State != "failed" {
+		t.Fatalf("irrelevant: %+v", irr)
+	}
+	if credits() != 4 {
+		t.Fatalf("the credit for an irrelevant document must be kept, got %d", credits())
+	}
+	var ledger struct {
+		Items []struct {
+			TransactionType, Reason, PqrCaseID string
+			CreditsDelta                       int
+		}
+	}
+	e.call("GET", "/v1/console/ledger", admin, "", nil, 200, &ledger)
+	if l := ledger.Items[0]; l.TransactionType != "CREDIT_RETAINED" || l.Reason != "IRRELEVANT_DOCUMENT" || l.CreditsDelta != 0 || l.PqrCaseID != irr.CaseID {
+		t.Fatalf("ledger annotation: %+v", ledger.Items[0])
+	}
+	var detail struct {
+		Case struct {
+			Status, AiSummary string
+			AreaRouting       []any
+		}
+	}
+	e.call("GET", "/v1/console/pqr/"+irr.CaseID, admin, "", nil, 200, &detail)
+	if detail.Case.Status != "REJECTED_IRRELEVANT" || len(detail.Case.AreaRouting) != 0 || !strings.Contains(detail.Case.AiSummary, "no relacionado") {
+		t.Fatalf("case: %+v", detail.Case)
+	}
+	var traces struct{ Traces []any }
+	e.call("GET", "/v1/console/pqr/"+irr.CaseID, admin, "", nil, 200, &traces)
+	if len(traces.Traces) != 0 {
+		t.Fatal("no MCP tool may run for an irrelevant document")
+	}
+
+	// Specialists never see it; a valid document from the same tenant is deleted after classification.
+	var me struct{ Areas []struct{ ID, Kind string } }
+	e.call("GET", "/v1/console/me", admin, "", nil, 200, &me)
+	e.call("POST", "/v1/console/team", admin, "", map[string]string{"fullName": "Pedro Pérez", "email": "pedro@altos.co",
+		"areaId": me.Areas[0].ID, "role": "SPECIALIST", "temporaryPassword": "Temp-Passw0rd"}, 201, nil)
+	var spec struct{ Token string }
+	e.call("POST", "/v1/auth/login", "", "", map[string]string{"email": "pedro@altos.co", "password": "Temp-Passw0rd"}, 200, &spec)
+	e.call("GET", "/v1/console/pqr/"+irr.CaseID, spec.Token, "", nil, 404, nil)
+	var list struct{ Items []struct{ ID string } }
+	e.call("GET", "/v1/console/pqr", spec.Token, "", nil, 200, &list)
+	for _, it := range list.Items {
+		if it.ID == irr.CaseID {
+			t.Fatal("irrelevant case leaked into a specialist queue")
+		}
+	}
+
+	// Webhook spam is triaged the same way.
+	e.call("POST", "/v1/console/playground/simulate", admin, "", map[string]string{"remitterName": "Spam", "remitterEmail": "promo@example.co",
+		"subject": "Gana un crucero gratis", "body": "Felicidades, fuiste seleccionado para ganar un crucero por el Caribe. Haz clic aquí."}, 202, nil)
+	var cases struct {
+		Items []struct{ Status, Subject string }
+	}
+	e.call("GET", "/v1/console/pqr", admin, "", nil, 200, &cases)
+	if cases.Items[0].Subject != "Gana un crucero gratis" || cases.Items[0].Status != "REJECTED_IRRELEVANT" {
+		t.Fatalf("webhook spam: %+v", cases.Items[0])
+	}
 }

@@ -97,10 +97,10 @@ addDynamoPolicy(ingest, ["dynamodb:UpdateItem"], [tableArn("ApiKey")]);
 addDynamoPolicy(ingest, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("BillingLedger")]);
 addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("PqrCase", "byTenant")]); // one case per document upload (idempotency)
 
-addTableEnv(worker, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
+addTableEnv(worker, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog", "BillingLedger");
 addDynamoPolicy(worker, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
 addDynamoPolicy(worker, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant")]);
-addDynamoPolicy(worker, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("McpTraceLog")]);
+addDynamoPolicy(worker, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("McpTraceLog"), tableArn("BillingLedger")]); // ledger: CREDIT_RETAINED notes
 
 addTableEnv(closer, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
 addDynamoPolicy(closer, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
@@ -186,6 +186,12 @@ extractor.addToRolePolicy(new PolicyStatement({
   // GetObjectTagging (read-only) lets redelivered events be recognised as already handled.
   actions: ["s3:GetObject", "s3:GetObjectTagging", "s3:PutObjectTagging", "s3:DeleteObject"],
 }));
+// Empty/near-empty uploads are deleted at once; a tiny marker (no document data, 1-day tag) keeps the 422 outcome.
+const uploadStatusObjects = `${bucket.bucketArn}/tenants/*/upload-status/*`;
+extractor.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, resources: [uploadStatusObjects], actions: ["s3:PutObject", "s3:PutObjectTagging"] }));
+// The worker settles the raw upload after classification: delete (valid PQR) or quarantine tag (irrelevant).
+worker.addEnvironment("STORAGE_BUCKET_NAME", bucket.bucketName);
+worker.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, resources: [inboxObjects], actions: ["s3:PutObjectTagging", "s3:DeleteObject"] }));
 extractor.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW, actions: ["bedrock:InvokeModel"],
   resources: [`arn:aws:bedrock:${Stack.of(extractor).region}::foundation-model/amazon.nova-lite-v1:0`],
@@ -195,6 +201,7 @@ ingest.grantInvoke(extractor);
 consoleFn.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW, resources: [inboxObjects], actions: ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObjectTagging"],
 }));
+consoleFn.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, resources: [uploadStatusObjects], actions: ["s3:GetObject"] }));
 
 // ---- Async dispatch ----------------------------------------------------------------------
 worker.grantInvoke(ingest);
