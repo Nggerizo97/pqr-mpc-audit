@@ -38,6 +38,9 @@ type Config struct {
 	SandboxEnabled bool
 	// SandboxPassword is the password of the seeded sandbox users.
 	SandboxPassword string
+	// PublicIngestURL is the full webhook endpoint customers POST PQRs to. In AWS it is
+	// the pqr-ingest-webhook Function URL, a different host from the console API.
+	PublicIngestURL string
 }
 
 // CloseNotifier delivers the close-out emails for an approved case. Locally it

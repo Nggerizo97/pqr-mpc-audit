@@ -41,6 +41,9 @@ func main() {
 	if os.Getenv("MCP_DEMO_URL") == "" {
 		os.Setenv("MCP_DEMO_URL", "http://localhost:"+port+"/v1/mcp/demo")
 	}
+	if os.Getenv("PUBLIC_INGEST_URL") == "" { // one server locally: ingest shares the console's host
+		os.Setenv("PUBLIC_INGEST_URL", bootstrap.Env("PUBLIC_API_BASE_URL", "http://localhost:"+port)+"/v1/pqr/ingest")
+	}
 	if os.Getenv("MCP_SHARED_TOKEN") == "" {
 		os.Setenv("MCP_SHARED_TOKEN", "local-mcp-token")
 	}

@@ -119,7 +119,7 @@ export interface SignUpInput {
 }
 
 export const authApi = {
-  config: () => call<{ mode: string; sandboxEnabled: boolean }>("GET", "/v1/auth/config", undefined, false),
+  config: () => call<{ mode: string; sandboxEnabled: boolean; ingestUrl?: string }>("GET", "/v1/auth/config", undefined, false),
 
   async signUp(input: SignUpInput) {
     const r = await call<AuthResponse>("POST", "/v1/auth/signup", input, false);

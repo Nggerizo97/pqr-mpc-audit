@@ -45,7 +45,7 @@ func RegisterAuth(mux *http.ServeMux, d *service.Deps, a auth.Authenticator, iss
 	ipKey := func(r *http.Request) string { return strings.SplitN(clientSource(r, ""), " ", 2)[0] }
 
 	mux.HandleFunc("GET /v1/auth/config", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"mode": issuer.Mode(), "sandboxEnabled": d.Config.SandboxEnabled})
+		writeJSON(w, 200, map[string]any{"mode": issuer.Mode(), "sandboxEnabled": d.Config.SandboxEnabled, "ingestUrl": d.Config.PublicIngestURL})
 	})
 
 	respondSession := func(w http.ResponseWriter, r *http.Request, u domain.UserAccount, email string, status int) {

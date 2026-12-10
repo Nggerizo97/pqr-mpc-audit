@@ -289,6 +289,8 @@ const consoleUrl = consoleFn.addFunctionUrl({
   cors: cors([HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT, HttpMethod.DELETE], ["content-type", "authorization"]),
 });
 consoleFn.addEnvironment("ALLOWED_ORIGINS", ALLOWED_ORIGINS);
+// Shown in the console's "Connect your own system" snippet: ingest has its own Function URL.
+consoleFn.addEnvironment("PUBLIC_INGEST_URL", `${ingestUrl.url}v1/pqr/ingest`);
 const billingUrl = billing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE }); // HMAC-signed gateway events
 
 // ---- SES -----------------------------------------------------------------------------------------

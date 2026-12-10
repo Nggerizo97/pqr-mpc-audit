@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell, Card } from "@/components/AppShell";
 import { Alert, Spinner } from "@/components/ui";
-import { API_BASE, api, errorText, putToInbox } from "@/lib/api";
+import { API_BASE, AUTH_MODE, api, authApi, errorText, putToInbox } from "@/lib/api";
 import { download, mimeFor, sampleBlank, sampleDocx, sampleMeme, sampleTxt, sampleXlsx } from "@/lib/samples";
 import type { StepState, UploadStatus } from "@/lib/types";
 import { templates } from "@/lib/templates";
@@ -50,6 +50,14 @@ interface Shot {
 function Playground() {
   const [tpl, setTpl] = useState(templates[0].id);
   const [payload, setPayload] = useState(() => JSON.stringify(templates[0].build(), null, 2));
+  // In AWS the ingest webhook has its own Function URL (not the console API's), so ask the backend.
+  const [ingestUrl, setIngestUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    authApi.config().then((c) => { if (live && c.ingestUrl) setIngestUrl(c.ingestUrl); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const endpoint = ingestUrl ?? (AUTH_MODE === "cognito" ? null : `${API_BASE}/v1/pqr/ingest`);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Shot[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -80,7 +88,7 @@ function Playground() {
     }
   }
 
-  const curl = `curl -X POST ${API_BASE}/v1/pqr/ingest \\
+  const curl = `curl -X POST ${endpoint ?? "<loading endpoint…>"} \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: $PQR_API_KEY" \\
   --data @pqr.json`;
@@ -110,6 +118,14 @@ function Playground() {
             <li>Create an API key in <Link href="/settings" className="text-indigo-600 underline">Settings → API keys</Link> and store it in your secrets manager.</li>
             <li>Forward every incoming PQR as JSON to the ingest endpoint:</li>
           </ol>
+          <dl className="mt-3 space-y-1 text-xs text-slate-600">
+            <div><dt className="inline font-semibold">Endpoint (POST): </dt>
+              <dd className="inline break-all font-mono text-slate-900">{endpoint ?? "loading…"}</dd></div>
+            <div><dt className="inline font-semibold">Headers: </dt>
+              <dd className="inline font-mono">Content-Type: application/json · X-API-Key: &lt;your key&gt;</dd></div>
+            <div><dt className="inline font-semibold">Body: </dt>
+              <dd className="inline">the JSON in the Request panel is a valid example.</dd></div>
+          </dl>
           <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-3 text-[11px] leading-relaxed text-slate-200">{curl}</pre>
           <p className="mt-2 text-xs text-slate-500">
             Responses: <b>202</b> accepted · <b>401</b> invalid key · <b>402</b> no credits · <b>413</b> over 5 MB · <b>422</b> unsafe attachment.

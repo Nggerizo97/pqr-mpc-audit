@@ -80,6 +80,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		AllowLocalNetwork: o.Local && Bool("ALLOW_LOCAL_MCP", true),
 		KeyEnv:            Env("API_KEY_ENV", "test"),
 		SandboxEnabled:    Bool("SANDBOX_ENABLED", o.Local),
+		PublicIngestURL:   os.Getenv("PUBLIC_INGEST_URL"),
 	}}
 	x := &Extras{}
 
