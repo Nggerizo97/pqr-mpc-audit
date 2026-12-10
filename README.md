@@ -278,7 +278,7 @@ Amplify Gen 3, a separate service with app names instead of app ids, so it canno
 `AMPLIFY_APP_ID` is not set, the workflow finds or creates a classic app named `pqr-mpc-audit-backend`
 (no repository, no builds) with branch `main`, and logs its id so you can pin it in `AMPLIFY_APP_ID`.
 
-**IAM role.** Trust policy for OIDC (account `<ACCOUNT_ID>`, provider `token.actions.githubusercontent.com`):
+**IAM role.** Trust policy for OIDC (account `<ACCOUNT_ID>`, provider `token.actions.githubusercontent.com`). GitHub sends this repository's `sub` claim with owner and repository ids (`owner@id/repo@id`); copy it from the "Diagnose OIDC sign-in" step of a failed run if it ever changes:
 
 ```json
 {
@@ -289,7 +289,7 @@ Amplify Gen 3, a separate service with app names instead of app ids, so it canno
     "Action": "sts:AssumeRoleWithWebIdentity",
     "Condition": {
       "StringEquals": { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
-      "StringLike": { "token.actions.githubusercontent.com:sub": "repo:Nggerizo97/pqr-mpc-audit:ref:refs/heads/main" }
+      "StringLike": { "token.actions.githubusercontent.com:sub": "repo:Nggerizo97@94940993/pqr-mpc-audit@1490248191:ref:refs/heads/main" }
     }
   }]
 }
