@@ -28,6 +28,12 @@ type Store interface {
 	// CreateWorkspace atomically creates a tenant and its first ADMIN user,
 	// failing with ErrNitTaken / ErrEmailTaken instead of merging.
 	CreateWorkspace(ctx context.Context, t domain.Tenant, admin domain.UserAccount) error
+	// TrialUsed reports whether any trial key (keyed HMACs of the NIT and admin
+	// email) was recorded before. MarkTrialUsed records them. These markers are
+	// never purged with the account, so deleting and re-creating a workspace
+	// cannot claim the free credits again.
+	TrialUsed(ctx context.Context, keys []string) (bool, error)
+	MarkTrialUsed(ctx context.Context, keys []string) error
 	GetTenant(ctx context.Context, tenantID string) (domain.Tenant, error)
 	UpdateTenantSettings(ctx context.Context, tenantID, mcpEnc, mcpMasked string, autoTopUp bool) (domain.Tenant, error)
 	// SetAccountStatus changes the lifecycle status and always disables auto top-up.

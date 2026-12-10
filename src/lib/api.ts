@@ -184,6 +184,8 @@ export const api = {
   clarificationReceived: (id: string, information: string) =>
     call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/clarification/received`, { information }),
   withdraw: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/withdraw`, {}),
+  resendNotice: (id: string, kind: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/notices/${kind}/resend`, {}),
+  resendCloseEmails: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/notify/resend`, {}),
   approve: (id: string, finalResponse: string) =>
     call<{ case: PqrCase; notification: Notification }>("POST", `/v1/pqr/${id}/approve`, { finalResponse }),
 

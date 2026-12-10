@@ -76,6 +76,18 @@ func (d *Deps) SignUp(ctx context.Context, in SignUpInput, source string) (domai
 		return domain.Tenant{}, domain.UserAccount{}, apiErr(http.StatusConflict, "email_taken", "An account with this email already exists. Sign in instead.")
 	}
 
+	// One free trial per company and per mailbox, even across deleted accounts.
+	trialKeys := d.trialKeys(nitKey, in.Email)
+	trialUsed, err := d.Store.TrialUsed(ctx, trialKeys)
+	if err != nil {
+		log.Printf("signup: trial lookup: %v", err)
+		return domain.Tenant{}, domain.UserAccount{}, apiErr(500, "internal", "could not create workspace")
+	}
+	credits := domain.TrialCredits
+	if trialUsed {
+		credits = 0
+	}
+
 	userID, pwHash, err := d.Identity.CreateLogin(ctx, in.Email, in.Password, false)
 	if errors.Is(err, ErrLoginExists) {
 		return domain.Tenant{}, domain.UserAccount{}, apiErr(http.StatusConflict, "email_taken", "An account with this email already exists. Sign in instead.")
@@ -88,7 +100,7 @@ func (d *Deps) SignUp(ctx context.Context, in SignUpInput, source string) (domai
 	now := d.now()
 	t := domain.Tenant{
 		ID: repository.NewID(), CompanyName: in.CompanyName, NitOrTaxID: security.CleanText(in.NitOrTaxID, 32), NitKey: nitKey,
-		Plan: domain.PlanTrial, CreditsBalance: domain.TrialCredits, CreatedAt: now,
+		Plan: domain.PlanTrial, CreditsBalance: credits, CreatedAt: now,
 	}
 	t.OwnerID = t.ID
 	admin := domain.UserAccount{ID: userID, TenantID: t.ID, Role: domain.RoleAdmin, PasswordHash: pwHash, IsActive: true, CreatedAt: now}
@@ -106,6 +118,9 @@ func (d *Deps) SignUp(ctx context.Context, in SignUpInput, source string) (domai
 			return domain.Tenant{}, domain.UserAccount{}, apiErr(http.StatusConflict, "email_taken", "An account with this email already exists. Sign in instead.")
 		}
 		return domain.Tenant{}, domain.UserAccount{}, apiErr(500, "internal", "could not create workspace")
+	}
+	if err := d.Store.MarkTrialUsed(ctx, trialKeys); err != nil {
+		log.Printf("signup: could not record trial for %s: %v", t.ID, err)
 	}
 	if err := d.provisionDefaults(ctx, t, in.Email); err != nil {
 		log.Printf("signup: defaults for %s: %v", t.ID, err)

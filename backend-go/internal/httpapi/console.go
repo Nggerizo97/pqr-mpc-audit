@@ -155,6 +155,24 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		liveRemaining(&c)
 		writeJSON(w, 200, map[string]any{"case": caseView(c)})
 	})
+	// Resend after a delivery failure (e.g. once the SES sender is verified).
+	any_("POST /v1/console/pqr/{id}/notices/{kind}/resend", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		c, e := d.ResendNotice(r.Context(), p, r.PathValue("id"), r.PathValue("kind"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		liveRemaining(&c)
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+	any_("POST /v1/console/pqr/{id}/notify/resend", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		c, e := d.ResendCloseNotifications(r.Context(), p, r.PathValue("id"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
 	any_("POST /v1/console/pqr/{id}/withdraw", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		c, e := d.WithdrawCase(r.Context(), p, r.PathValue("id"), clientSource(r, "console"))
 		if e != nil {

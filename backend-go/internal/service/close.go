@@ -168,7 +168,7 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	for _, e := range mails {
 		sent, err := d.Mailer.Send(ctx, e)
 		if err != nil {
-			res.Errors = append(res.Errors, e.Kind+": "+err.Error())
+			res.Errors = append(res.Errors, e.Kind+": "+notify.Describe(err))
 			continue
 		}
 		res.Emails = append(res.Emails, sent)

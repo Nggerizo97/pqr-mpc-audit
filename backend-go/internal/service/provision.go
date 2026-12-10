@@ -44,11 +44,13 @@ func (d *Deps) SealArea(ctx context.Context, a *domain.DepartmentArea, email str
 
 // provisionDefaults grants the trial credits and creates the default areas.
 func (d *Deps) provisionDefaults(ctx context.Context, t domain.Tenant, adminEmail string) error {
-	if err := d.Store.AppendLedger(ctx, domain.BillingEntry{
-		ID: repository.NewID(), TenantID: t.ID, TransactionType: domain.TxTrialGrant,
-		CreditsDelta: domain.TrialCredits, BalanceAfter: domain.TrialCredits, ReferenceCode: "TRIAL-" + t.ID[:8], CreatedAt: d.now(),
-	}); err != nil {
-		return err
+	if t.CreditsBalance > 0 { // no grant when this NIT or mailbox already used its trial
+		if err := d.Store.AppendLedger(ctx, domain.BillingEntry{
+			ID: repository.NewID(), TenantID: t.ID, TransactionType: domain.TxTrialGrant,
+			CreditsDelta: t.CreditsBalance, BalanceAfter: t.CreditsBalance, ReferenceCode: "TRIAL-" + t.ID[:8], CreatedAt: d.now(),
+		}); err != nil {
+			return err
+		}
 	}
 	for _, s := range defaultAreas {
 		a := domain.DepartmentArea{ID: repository.NewID(), TenantID: t.ID, Name: s.name, Kind: s.kind, SpecialistName: s.who, SlaBusinessDays: s.days}

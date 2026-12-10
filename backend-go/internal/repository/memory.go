@@ -26,6 +26,8 @@ type memoryDB struct {
 	Cases     map[string]*domain.PqrCase           `json:"cases"`
 	Traces    map[string][]domain.McpTraceLog      `json:"traces"` // caseId -> traces
 	Ledger    map[string][]domain.BillingEntry     `json:"ledger"` // tenantId -> entries
+	// TrialKeys survive PurgeTenant on purpose (anti-abuse); HMACs only.
+	TrialKeys map[string]string `json:"trialKeys"` // trial key -> date first used (no tenant id: it must not survive a purge)
 }
 
 // MemoryStore is a thread-safe in-memory Store with optional JSON persistence,
@@ -183,6 +185,31 @@ func (s *MemoryStore) SetPasswordHash(_ context.Context, userID, tenantID, hash 
 		return ErrNotFound
 	}
 	u.PasswordHash = hash
+	return s.persist()
+}
+
+func (s *MemoryStore) TrialUsed(_ context.Context, keys []string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range keys {
+		if _, ok := s.db.TrialKeys[k]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *MemoryStore) MarkTrialUsed(_ context.Context, keys []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db.TrialKeys == nil { // db.json written by an older version
+		s.db.TrialKeys = map[string]string{}
+	}
+	for _, k := range keys {
+		if _, ok := s.db.TrialKeys[k]; !ok {
+			s.db.TrialKeys[k] = time.Now().UTC().Format("2006-01-02")
+		}
+	}
 	return s.persist()
 }
 

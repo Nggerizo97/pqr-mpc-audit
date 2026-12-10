@@ -62,6 +62,7 @@ function Inbox() {
 
   return (
     <div className="space-y-4">
+      <WelcomeBanner company={me?.tenant.companyName} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Open PQRs" value={cases.filter((c) => c.status !== "CLOSED" && c.status !== "WITHDRAWN" && !c.status.startsWith("REJECTED")).length} />
         <Stat label="Ready for review" value={counts.READY_FOR_REVIEW ?? 0} tone="indigo" />
@@ -330,13 +331,24 @@ const noticeLabel: Record<CaseNotice["kind"], string> = {
   WITHDRAWN: "Closure for desistimiento tácito",
 };
 
-function NoticeLine({ n }: { n: CaseNotice }) {
+/** One line per email kind: its latest outcome, how many attempts, and Resend after a failure. */
+function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: number; onResend?: () => void; busy?: boolean }) {
   const tone = n.status === "SENT" ? "text-emerald-700" : n.status === "FAILED" ? "text-rose-700" : "text-amber-700";
   const label = n.status === "SENT" ? "Emailed" : n.status === "FAILED" ? "Failed" : "Not sent (no valid petitioner email)";
   return (
-    <li className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-      <span className="text-slate-700">{noticeLabel[n.kind] ?? n.kind}</span>
-      <span className={cx("text-xs", tone)} title={n.detail}>{label} · {fmtDateTime(n.at)}{n.status === "FAILED" && n.detail ? ` · ${n.detail}` : ""}</span>
+    <li className="text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-slate-700">{noticeLabel[n.kind] ?? n.kind}</span>
+        <span className={cx("text-xs", tone)}>
+          {label} · {fmtDateTime(n.at)}{attempts > 1 ? ` · ${attempts} attempts` : ""}
+          {onResend && (
+            <button onClick={onResend} disabled={busy} className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">
+              {busy ? "Sending…" : "Resend"}
+            </button>
+          )}
+        </span>
+      </div>
+      {n.status === "FAILED" && n.detail && <p className="mt-0.5 text-xs text-rose-700">{n.detail}</p>}
     </li>
   );
 }
@@ -350,6 +362,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
   const [err, setErr] = useState<string | null>(null);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const notices = c.notices ?? [];
+  const kinds = [...new Set(notices.map((n) => n.kind))];
   const rounds = c.clarifications ?? [];
   const open = c.status === "AWAITING_INFO" ? rounds[rounds.length - 1] : undefined;
   const [now] = useState(() => Date.now()); // captured when the case is opened
@@ -374,8 +387,30 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
 
   return (
     <Card title="Petitioner communication">
-      {notices.length > 0 ? (
-        <ul className="space-y-1.5">{notices.map((n, i) => <NoticeLine key={i} n={n} />)}</ul>
+      {kinds.length > 0 || c.status === "CLOSED" ? (
+        <ul className="space-y-2">
+          {kinds.map((k) => {
+            const all = notices.filter((n) => n.kind === k);
+            const last = all[all.length - 1];
+            const delivered = all.some((n) => n.status === "SENT");
+            return <NoticeLine key={k} n={delivered ? all.filter((n) => n.status === "SENT").pop()! : last} attempts={all.length}
+              busy={busy === "resend-" + k} onResend={!delivered && last.status === "FAILED" ? () => act("resend-" + k, () => api.resendNotice(c.id, k)) : undefined} />;
+          })}
+          {c.status === "CLOSED" && c.notificationStatus && (
+            <li className="text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-slate-700">Final response and department copies</span>
+                <span className={cx("text-xs", c.notificationStatus === "SENT" ? "text-emerald-700" : c.notificationStatus === "FAILED" ? "text-rose-700" : "text-amber-700")}>
+                  {c.notificationStatus === "SENT" ? "Emailed" : c.notificationStatus === "FAILED" ? "Failed" : c.notificationStatus === "PARTIAL" ? "Partly delivered" : "Sending…"}
+                  {c.notificationStatus === "FAILED" && (
+                    <button onClick={() => act("resend-close", () => api.resendCloseEmails(c.id))} disabled={busy === "resend-close"}
+                      className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">{busy === "resend-close" ? "Sending…" : "Resend"}</button>
+                  )}
+                </span>
+              </div>
+            </li>
+          )}
+        </ul>
       ) : (
         <p className="text-sm text-slate-500">No emails sent to the petitioner yet.</p>
       )}
@@ -472,5 +507,36 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
         </div>
       </Modal>
     </Card>
+  );
+}
+
+/** Shown once, right after sign-up: confirms the workspace and explains the credits. */
+function WelcomeBanner({ company }: { company?: string }) {
+  const [kind, setKind] = useState<string | null>(null);
+  useEffect(() => {
+    const k = window.sessionStorage.getItem("pqr.welcome");
+    if (k) {
+      window.sessionStorage.removeItem("pqr.welcome");
+      setKind(k); // eslint-disable-line react-hooks/set-state-in-effect
+    }
+  }, []);
+  if (!kind) return null;
+  const trial = kind === "trial";
+  return (
+    <div role="status" className={cx("flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm",
+      trial ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900")}>
+      <div>
+        <p className="font-semibold">Your workspace{company ? ` ${company}` : ""} was created successfully.</p>
+        {trial ? (
+          <p className="mt-0.5">You have 5 free PQR credits. Next: create an API key in <Link href="/settings" className="underline">Settings</Link> or send a test PQR from the <Link href="/playground" className="underline">Test Console</Link>.</p>
+        ) : (
+          <p className="mt-0.5">
+            The free trial was not added: this NIT or email already used it in an earlier workspace (one trial per company).
+            You can buy credits in <Link href="/billing" className="underline">Billing</Link>.
+          </p>
+        )}
+      </div>
+      <button onClick={() => setKind(null)} aria-label="Dismiss" className="text-lg leading-none opacity-60 hover:opacity-100">×</button>
+    </div>
   );
 }

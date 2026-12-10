@@ -222,6 +222,12 @@ Both actions are `ADMIN`-only and live in **Settings → Danger zone**.
 
   The browser session is cleared and the user lands on `/`. The NIT can register a new workspace afterwards.
 
+**One free trial per company.** Sign-up records keyed HMACs (server pepper) of the company NIT and of the admin
+mailbox as `TRIAL#` markers. They are not purged with the account, so deleting and re-creating a workspace gets 0 free
+credits. The NIT is compared without its DIAN check digit (`900.555.123-4` = `900555123`), and emails without
+`+tags` or Gmail dots. The markers hold no tenant id and cannot be turned back into the NIT or email; the deletion
+screen discloses them.
+
 ## Petitioner communication (receipt and clarification)
 
 - **Filing receipt (constancia de radicación):** after classification the worker asks `pqr-close-notifier`, the only
@@ -232,6 +238,8 @@ Both actions are `ADMIN`-only and live in **Settings → Danger zone**.
   that were left, and the petitioner gets one month to answer. Staff paste what arrives ("Record information & resume
   deadline"): it is appended to the case and the term resumes from that day with the remaining days. After the month,
   a person may close the case as `WITHDRAWN` (desistimiento tácito), which emails the petitioner a notice.
+- Permanent SES errors (for example an unverified sender) are recorded once, not retried; failed petitioner and
+  closing emails can be resent from the case once the cause is fixed.
 - All three actions are audited (`CLARIFICATION_REQUESTED`, `CLARIFICATION_RECEIVED`, `CASE_WITHDRAWN`). Emails go
   through SES; while the account is in the SES sandbox they only reach verified addresses.
 

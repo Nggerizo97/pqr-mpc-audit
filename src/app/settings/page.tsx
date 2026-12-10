@@ -438,7 +438,8 @@ function DangerZone({ report }: { report: Report }) {
             <p className="font-medium text-slate-900">Delete account and purge data</p>
             <p className="text-sm text-slate-600">
               Permanently deletes all users and sign-ins, cases, investigation traces, departments, API keys and stored files.
-              Billing totals and the security log are kept only in anonymized form (Habeas Data, Ley 1581 de 2012). This cannot be undone.
+              Billing totals and the security log are kept only in anonymized form (Habeas Data, Ley 1581 de 2012). A one-way fingerprint of
+              the NIT and admin email is kept only to prevent repeat free trials; it cannot be turned back into either. This cannot be undone.
             </p>
           </div>
           <button onClick={() => { setErr(null); setConfirm(""); setModal("delete"); }}
@@ -466,8 +467,8 @@ function DangerZone({ report }: { report: Report }) {
       <Modal open={modal === "delete"} onClose={() => !busy && setModal(null)} title="Delete account permanently?" dismissible={!busy}>
         <div className="space-y-3">
           <Alert tone="warning">
-            This permanently deletes <b>{t.companyName}</b>: every user, case, file and setting. Only anonymized billing totals and security
-            log entries are kept. It cannot be undone.
+            This permanently deletes <b>{t.companyName}</b>: every user, case, file and setting. Only anonymized billing totals, security
+            log entries and a one-way fingerprint of the NIT and email (so the free trial cannot be claimed again) are kept. It cannot be undone.
           </Alert>
           <Field label={`Type the company NIT (${t.nitOrTaxId ?? "—"}) or DELETE to confirm`}>
             <input autoFocus value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} autoComplete="off" aria-label="Confirmation" />

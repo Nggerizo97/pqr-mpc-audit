@@ -32,10 +32,16 @@ func (s syncDispatcher) Dispatch(ctx context.Context, t, c string) error {
 type captureMailer struct {
 	mu   sync.Mutex
 	sent []notify.Email
+	fail error // when set, every send fails with it (simulates SES errors)
 }
 
 func (m *captureMailer) Send(ctx context.Context, e notify.Email) (notify.Sent, error) {
 	m.mu.Lock()
+	if m.fail != nil {
+		err := m.fail
+		m.mu.Unlock()
+		return notify.Sent{}, err
+	}
 	m.sent = append(m.sent, e)
 	m.mu.Unlock()
 	return (&notify.OutboxMailer{}).Send(ctx, e)

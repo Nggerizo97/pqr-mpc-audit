@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
@@ -129,12 +130,14 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 		return nil // case moved on (or was rejected); nothing to tell the petitioner
 	}
 	notice := domain.CaseNotice{Kind: kind, At: d.now()}
+	retry := false
 	if !security.ValidEmail(email) {
 		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "the request has no valid petitioner email"
 	} else {
 		msg.To = []string{email}
 		if _, err := d.Mailer.Send(ctx, msg); err != nil {
-			notice.Status, notice.Detail = "FAILED", truncate(err.Error(), 300)
+			notice.Status, notice.Detail = "FAILED", notify.Describe(err)
+			retry = notify.Retryable(err)
 		} else {
 			notice.Status = "SENT"
 		}
@@ -156,15 +159,59 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 			break
 		}
 	}
-	if notice.Status == "FAILED" {
+	if notice.Status == "FAILED" && retry { // transient: let the async invoke retry
 		return fmt.Errorf("notice %s for %s: %s", kind, caseID, notice.Detail)
 	}
 	return nil
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+// ResendNotice sends a petitioner notice again after a failure (for example
+// once the SES sender is verified). A notice that was delivered is not resent.
+func (d *Deps) ResendNotice(ctx context.Context, p auth.Principal, caseID, kind string) (domain.PqrCase, *APIError) {
+	c, e := d.loadAccessibleCase(ctx, p, caseID)
+	if e != nil {
+		return c, e
 	}
-	return s[:n]
+	switch kind {
+	case domain.NoticeReceipt, domain.NoticeClarification, domain.NoticeWithdrawn:
+	default:
+		return c, apiErr(400, "validation_error", "unknown notice")
+	}
+	if alreadySent(c, kind) {
+		return c, apiErr(409, "already_sent", "this email was already delivered")
+	}
+	if _, ok := noticeEmail(kind, c, "", ""); !ok {
+		return c, apiErr(409, "invalid_state", "this email does not apply to the case in its current state")
+	}
+	if d.Notifier == nil {
+		return c, apiErr(503, "unavailable", "email delivery is not configured")
+	}
+	if err := d.Notifier.SendNotice(ctx, c.TenantID, c.ID, kind); err != nil {
+		log.Printf("resend %s for %s: %v", kind, c.ID, err)
+	}
+	c, _ = d.Store.GetPqrCase(ctx, c.TenantID, c.ID) // in-process delivery may have recorded the outcome
+	return c, nil
+}
+
+// ResendCloseNotifications retries the response and audit emails of a closed
+// case when none were delivered. Partial deliveries are not resent (no duplicates).
+func (d *Deps) ResendCloseNotifications(ctx context.Context, p auth.Principal, caseID string) (domain.PqrCase, *APIError) {
+	c, e := d.loadAccessibleCase(ctx, p, caseID)
+	if e != nil {
+		return c, e
+	}
+	if c.Status != domain.StatusClosed || c.NotificationStatus != "FAILED" {
+		return c, apiErr(409, "invalid_state", "only closed cases whose emails all failed can be resent")
+	}
+	c.NotifiedAt, c.NotificationStatus = nil, "QUEUED"
+	if e := d.saveCase(ctx, c, domain.StatusClosed); e != nil {
+		return c, e
+	}
+	if d.Notifier != nil {
+		if _, err := d.Notifier.Notify(ctx, c.TenantID, c.ID); err != nil {
+			log.Printf("resend close emails for %s: %v", c.ID, err)
+		}
+	}
+	c, _ = d.Store.GetPqrCase(ctx, c.TenantID, c.ID)
+	return c, nil
 }

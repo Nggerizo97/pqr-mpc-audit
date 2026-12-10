@@ -149,6 +149,36 @@ func (s *DynamoStore) CreateWorkspace(ctx context.Context, t domain.Tenant, admi
 	return txErr(err, map[int]error{0: ErrConflict, 1: ErrNitTaken, 2: ErrConflict, 3: ErrEmailTaken})
 }
 
+// Trial markers live in the Tenant table as TRIAL#<hmac> items. PurgeTenant
+// deletes only the tenant and its NIT# marker, so these outlive the account.
+func (s *DynamoStore) TrialUsed(ctx context.Context, keys []string) (bool, error) {
+	for _, k := range keys {
+		out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
+			TableName: &s.t.Tenant, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: "TRIAL#" + k}},
+			ConsistentRead: aws.Bool(true),
+		})
+		if err != nil {
+			return false, err
+		}
+		if len(out.Item) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *DynamoStore) MarkTrialUsed(ctx context.Context, keys []string) error {
+	for _, k := range keys {
+		_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
+			TableName: &s.t.Tenant, Item: marker("TRIAL#"+k, "trial-used"), ConditionExpression: notExists, // no tenant id: it must not survive a purge
+		})
+		if err != nil && !isCondFail(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 func txErr(err error, byIndex map[int]error) error {
 	var tce *types.TransactionCanceledException
 	if errors.As(err, &tce) {

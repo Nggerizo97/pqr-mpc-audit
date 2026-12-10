@@ -92,6 +92,8 @@ export default function Landing() {
     run("signup", async () => {
       const r = await authApi.signUp(signup);
       if ("needsNewPassword" in r) throw new Error("Please sign in to finish setting up your account.");
+      // Read once by the dashboard's welcome banner.
+      window.sessionStorage.setItem("pqr.welcome", (r.tenant.creditsBalance ?? 0) > 0 ? "trial" : "no-trial");
       router.push("/dashboard");
     });
   };
