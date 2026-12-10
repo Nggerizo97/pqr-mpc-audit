@@ -24,7 +24,9 @@ type Email struct {
 	To      []string
 	Subject string
 	Text    string
-	Kind    string // REMITTER_RESPONSE | SPECIALIST_AUDIT
+	// HTML is an optional HTML alternative of Text (multipart/alternative).
+	HTML string
+	Kind string // REMITTER_RESPONSE | SPECIALIST_AUDIT | ...
 }
 
 // Sent is the delivery receipt. It never contains raw addresses.
@@ -82,7 +84,8 @@ func (m *OutboxMailer) Send(_ context.Context, e Email) (Sent, error) {
 	b, _ := json.Marshal(struct {
 		Sent
 		Text string `json:"text"`
-	}{s, e.Text})
+		HTML string `json:"html,omitempty"`
+	}{s, e.Text, e.HTML})
 	_, err = f.Write(append(b, '\n'))
 	return s, err
 }
@@ -94,12 +97,16 @@ type SESMailer struct {
 }
 
 func (m *SESMailer) Send(ctx context.Context, e Email) (Sent, error) {
+	body := &types.Body{Text: &types.Content{Data: aws.String(e.Text), Charset: aws.String("UTF-8")}}
+	if e.HTML != "" {
+		body.Html = &types.Content{Data: aws.String(e.HTML), Charset: aws.String("UTF-8")}
+	}
 	out, err := m.Client.SendEmail(ctx, &sesv2.SendEmailInput{
 		FromEmailAddress: aws.String(m.From),
 		Destination:      &types.Destination{ToAddresses: e.To},
 		Content: &types.EmailContent{Simple: &types.Message{
 			Subject: &types.Content{Data: aws.String(e.Subject), Charset: aws.String("UTF-8")},
-			Body:    &types.Body{Text: &types.Content{Data: aws.String(e.Text), Charset: aws.String("UTF-8")}},
+			Body:    body,
 		}},
 	})
 	if err != nil {

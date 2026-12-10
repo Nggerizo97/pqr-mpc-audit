@@ -2,7 +2,7 @@
 # (Amplify Gen 3 Hosting) rebuilt with the backend's real outputs.
 #
 # Setup (once), in GitHub > Settings > Secrets and variables > Actions:
-#   Variables: AWS_ROLE_ARN (OIDC, preferred). Optional: AMPLIFY_APP_ID, ALLOWED_ORIGINS, SES_FROM_EMAIL,
+#   Variables: AWS_ROLE_ARN (OIDC, preferred). Optional: AMPLIFY_APP_ID, ALLOWED_ORIGINS, SES_FROM_EMAIL, PUBLIC_SITE_URL,
 #              GEN3_APP_NAME, GEN3_ENVIRONMENTS, FRONTEND_DEPLOY.
 #   Secrets:   API_KEY_HMAC_PEPPER, BILLING_WEBHOOK_SECRET, MCP_SHARED_TOKEN, SANDBOX_PASSWORD,
 #              INTERNAL_SERVICE_SECRET. Without AWS_ROLE_ARN: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
@@ -41,6 +41,8 @@ jobs:
       # Read by amplify/backend.ts at synth time (backend config), and mirrored to Hosting.
       ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS || 'https://pqr-mpc-audit.amplify.app,https://preview-n7mz--pqr-mpc-audit.amplify.app' }}
       SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL || 'ni_c_o1997@hotmail.com' }}
+      # Where the public lookup page (/consulta) and the petitioner email links point. Empty: first https origin above.
+      PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
       SANDBOX_ENABLED: "false"
       BEDROCK_MODEL_ID: amazon.nova-lite-v1:0
       # Lambda concurrency caps; set the variable to true after raising the account limit above ~100.
@@ -134,6 +136,7 @@ jobs:
           MCP_SHARED_TOKEN: ${{ secrets.MCP_SHARED_TOKEN }}
           SANDBOX_PASSWORD: ${{ secrets.SANDBOX_PASSWORD }}
           INTERNAL_SERVICE_SECRET: ${{ secrets.INTERNAL_SERVICE_SECRET }}
+          FEEDBACK_TOKEN_SECRET: ${{ secrets.FEEDBACK_TOKEN_SECRET }} # optional: generated once when unset
         run: node scripts/ci/sync-backend-secrets.mjs "${{ steps.app.outputs.app_id }}" "$BACKEND_BRANCH"
 
       - name: Deploy backend

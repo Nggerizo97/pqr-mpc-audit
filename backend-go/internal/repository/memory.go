@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ type memoryDB struct {
 	Ledger    map[string][]domain.BillingEntry     `json:"ledger"` // tenantId -> entries
 	// TrialKeys survive PurgeTenant on purpose (anti-abuse); HMACs only.
 	TrialKeys map[string]string `json:"trialKeys"` // trial key -> date first used (no tenant id: it must not survive a purge)
+	// LookupKeys: public lookup key -> "tenantId/caseId".
+	LookupKeys map[string]string `json:"lookupKeys"`
 }
 
 // MemoryStore is a thread-safe in-memory Store with optional JSON persistence,
@@ -498,6 +501,9 @@ func (s *MemoryStore) PurgeTenant(_ context.Context, tenantID, anonRef string) (
 		if c.TenantID == tenantID {
 			r.Traces += len(s.db.Traces[id])
 			delete(s.db.Traces, id)
+			if c.LookupKey != "" {
+				delete(s.db.LookupKeys, c.LookupKey)
+			}
 			delete(s.db.Cases, id)
 			r.Cases++
 		}
@@ -533,4 +539,28 @@ func (s *MemoryStore) PurgeTenant(_ context.Context, tenantID, anonRef string) (
 	}
 	delete(s.db.TopUpRefs, tenantID)
 	return r, s.persist()
+}
+
+func (s *MemoryStore) PutLookupMarker(_ context.Context, key, tenantID, caseID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db.LookupKeys == nil {
+		s.db.LookupKeys = map[string]string{}
+	}
+	if _, ok := s.db.LookupKeys[key]; ok {
+		return ErrConflict
+	}
+	s.db.LookupKeys[key] = tenantID + "/" + caseID
+	return s.persist()
+}
+
+func (s *MemoryStore) GetLookupMarker(_ context.Context, key string) (string, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ref, ok := s.db.LookupKeys[key]
+	if !ok {
+		return "", "", ErrNotFound
+	}
+	t, c, _ := strings.Cut(ref, "/")
+	return t, c, nil
 }

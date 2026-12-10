@@ -37,14 +37,100 @@ const (
 	// StatusWithdrawn: closed by a human for desistimiento tácito after the
 	// petitioner did not complete the request within one month (art. 17).
 	StatusWithdrawn CaseStatus = "WITHDRAWN"
+	// StatusProposedResolution: a specialist approved the response and it was sent.
+	// The legal SLA clock is paused and the petitioner has a conformity window of
+	// ConformityWindowBusinessDays to confirm or object before the case closes.
+	StatusProposedResolution CaseStatus = "PROPOSED_RESOLUTION"
+	// StatusObjected: the petitioner disagreed within the window. Final closure is
+	// blocked until a second-level review issues a motivated supplemental response.
+	StatusObjected CaseStatus = "OBJECTED"
+	// StatusClosedConfirmed: closed because the petitioner confirmed satisfaction,
+	// or because a second review issued its supplemental response (ClosureReason says which).
+	StatusClosedConfirmed CaseStatus = "CLOSED_CONFIRMED"
+	// StatusClosedExpired: the conformity window ended without an objection.
+	StatusClosedExpired CaseStatus = "CLOSED_EXPIRED"
 )
+
+// ConformityWindowBusinessDays is how long the petitioner has to confirm or
+// object to a proposed resolution before it closes on its own.
+const ConformityWindowBusinessDays = 5
+
+// Closure reasons (PqrCase.ClosureReason).
+const (
+	ClosureCitizenConfirmed = "CITIZEN_CONFIRMED"
+	ClosureWindowExpired    = "WINDOW_EXPIRED"
+	ClosureSecondReview     = "SECOND_REVIEW"
+)
+
+// IsFinal reports whether a status is a terminal (closed) state.
+func (s CaseStatus) IsFinal() bool {
+	switch s {
+	case StatusClosed, StatusClosedConfirmed, StatusClosedExpired, StatusWithdrawn, StatusRejectedSecurity, StatusRejectedIrrelevant:
+		return true
+	}
+	return false
+}
+
+// ResponseIssued reports whether the petitioner was (or is being) sent a response
+// in this status, so the response emails apply.
+func (s CaseStatus) ResponseIssued() bool {
+	switch s {
+	case StatusClosed, StatusProposedResolution, StatusObjected, StatusClosedConfirmed, StatusClosedExpired:
+		return true
+	}
+	return false
+}
+
+// transitions is the case state machine. Final closure (CLOSED_*) is reachable
+// only from PROPOSED_RESOLUTION (confirmation or expired window) or from
+// OBJECTED once the second review is completed (see ClosureAllowed).
+var transitions = map[CaseStatus][]CaseStatus{
+	StatusReceived:           {StatusAnalyzing, StatusRejectedSecurity},
+	StatusAnalyzing:          {StatusReadyForReview, StatusRejectedSecurity, StatusRejectedIrrelevant},
+	StatusReadyForReview:     {StatusProposedResolution, StatusAwaitingInfo},
+	StatusAwaitingInfo:       {StatusReadyForReview, StatusWithdrawn},
+	StatusProposedResolution: {StatusObjected, StatusClosedConfirmed, StatusClosedExpired},
+	StatusObjected:           {StatusClosedConfirmed},
+}
+
+// CanTransition reports whether the state machine allows from -> to.
+func CanTransition(from, to CaseStatus) bool {
+	for _, s := range transitions[from] {
+		if s == to {
+			return true
+		}
+	}
+	return false
+}
 
 // Notice kinds: emails to the petitioner other than the final response.
 const (
 	NoticeReceipt       = "RECEIPT"       // constancia de radicación, after classification
 	NoticeClarification = "CLARIFICATION" // request to complete the petition (art. 17)
 	NoticeWithdrawn     = "WITHDRAWN"     // closure for desistimiento tácito
+	// NoticeObjectionAlert goes to the routed department, not the petitioner:
+	// the petitioner objected to the proposed resolution.
+	NoticeObjectionAlert = "OBJECTION_ALERT"
 )
+
+// ObjectionReview is the automated comparison of an objection against the
+// response it disputes, prepared for the second-level reviewer.
+type ObjectionReview struct {
+	UnresolvedPoints []string  `json:"unresolvedPoints" dynamodbav:"unresolvedPoints"`
+	Summary          string    `json:"summary" dynamodbav:"summary"`
+	Source           string    `json:"source" dynamodbav:"source"` // bedrock:<model> | heuristic
+	GeneratedAt      time.Time `json:"generatedAt" dynamodbav:"generatedAt"`
+	ForReopenCount   int       `json:"forReopenCount" dynamodbav:"forReopenCount"`
+}
+
+// IssuedResponse is a response sent to the petitioner, kept when a second
+// review replaces it.
+type IssuedResponse struct {
+	Kind     string    `json:"kind" dynamodbav:"kind"` // PROPOSED | SUPPLEMENTAL
+	Text     string    `json:"text" dynamodbav:"text"`
+	IssuedAt time.Time `json:"issuedAt" dynamodbav:"issuedAt"`
+	IssuedBy string    `json:"issuedBy" dynamodbav:"issuedBy"`
+}
 
 // CaseNotice records one email to the petitioner. Never holds an address.
 type CaseNotice struct {
@@ -170,6 +256,10 @@ const (
 	AuditClarificationRequested AuditAction = "CLARIFICATION_REQUESTED"
 	AuditClarificationReceived  AuditAction = "CLARIFICATION_RECEIVED"
 	AuditCaseWithdrawn          AuditAction = "CASE_WITHDRAWN"
+	AuditCitizenConfirmed       AuditAction = "CITIZEN_CONFIRMED"
+	AuditCitizenObjected        AuditAction = "CITIZEN_OBJECTED"
+	AuditSecondReviewCompleted  AuditAction = "SECOND_REVIEW_COMPLETED"
+	AuditConformityExpired      AuditAction = "CONFORMITY_EXPIRED"
 )
 
 // PurgeReport summarizes a tenant purge (counts only, no identifiers).
@@ -272,6 +362,24 @@ type PqrCase struct {
 	NotifiedAt            *time.Time           `json:"notifiedAt,omitempty" dynamodbav:"notifiedAt,omitempty"`
 	Notices               []CaseNotice         `json:"notices" dynamodbav:"notices,omitempty"`
 	Clarifications        []ClarificationRound `json:"clarifications" dynamodbav:"clarifications,omitempty"`
+	// IsAnonymous: the petitioner withheld their identity (Ley 1755/2015 art. 15) or
+	// gave no email. No placeholder address is ever stored; the petitioner follows the
+	// case on the public lookup portal with RadicadoNumber + LookupPin.
+	IsAnonymous bool `json:"isAnonymous" dynamodbav:"isAnonymous,omitempty"`
+	// LookupPin is the 6-character public lookup PIN; LookupKey is the keyed hash of
+	// radicado+PIN that indexes the case for the public portal (LOOKUP#<key> marker).
+	LookupPin string `json:"lookupPin,omitempty" dynamodbav:"lookupPin,omitempty"`
+	LookupKey string `json:"lookupKey,omitempty" dynamodbav:"lookupKey,omitempty"`
+	// Conformity window (PROPOSED_RESOLUTION) and objection handling.
+	ProposedAt            *time.Time       `json:"proposedAt,omitempty" dynamodbav:"proposedAt,omitempty"`
+	ConformityDeadline    *time.Time       `json:"conformityDeadline,omitempty" dynamodbav:"conformityDeadline,omitempty"`
+	ReopenCount           int              `json:"reopenCount" dynamodbav:"reopenCount,omitempty"`
+	ObjectionReason       string           `json:"objectionReason,omitempty" dynamodbav:"objectionReason,omitempty"`
+	ObjectedAt            *time.Time       `json:"objectedAt,omitempty" dynamodbav:"objectedAt,omitempty"`
+	SecondReviewCompleted bool             `json:"secondReviewCompleted" dynamodbav:"secondReviewCompleted,omitempty"`
+	ObjectionReview       *ObjectionReview `json:"objectionReview,omitempty" dynamodbav:"objectionReview,omitempty"`
+	PriorResponses        []IssuedResponse `json:"priorResponses" dynamodbav:"priorResponses,omitempty"`
+	ClosureReason         string           `json:"closureReason,omitempty" dynamodbav:"closureReason,omitempty"`
 	// Version is bumped on every save; UpdatePqrCase only writes over the version it read
 	// (optimistic locking), so concurrent writers cannot silently drop each other's changes.
 	Version   int        `json:"-" dynamodbav:"version"`
@@ -339,6 +447,9 @@ type Attachment struct {
 
 // IngestRequest is the body of POST /v1/pqr/ingest.
 type IngestRequest struct {
+	// IsAnonymous withholds the petitioner's identity (Ley 1755/2015 art. 15): name
+	// and email are discarded even if sent. Only subject and body are required.
+	IsAnonymous   bool         `json:"isAnonymous"`
 	RemitterName  string       `json:"remitterName"`
 	RemitterEmail string       `json:"remitterEmail"`
 	CustomerRef   string       `json:"customerRef"`
@@ -368,6 +479,25 @@ func (c *PqrCase) LoadRoutingJSON() {
 	if c.SecurityFlags == nil {
 		c.SecurityFlags = []string{}
 	}
+}
+
+// ClosureAllowed reports whether a case may reach a final CLOSED_* state now,
+// and why not otherwise: only after the petitioner confirmed, the conformity
+// window expired, or a second-level review was completed after an objection.
+func (c *PqrCase) ClosureAllowed(now time.Time) (bool, string) {
+	switch c.Status {
+	case StatusProposedResolution:
+		if c.ConformityDeadline != nil && now.After(*c.ConformityDeadline) {
+			return true, ""
+		}
+		return false, "conformity_window_open"
+	case StatusObjected:
+		if c.SecondReviewCompleted {
+			return true, ""
+		}
+		return false, "second_review_required"
+	}
+	return false, "invalid_state"
 }
 
 // RoutedTo reports whether the case is routed (with any weight) to areaID.

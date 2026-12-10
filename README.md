@@ -168,6 +168,7 @@ X-API-Key: sk_test_…
 Content-Type: application/json
 
 {
+  "isAnonymous": false,
   "remitterName": "Ana María Gómez",
   "remitterEmail": "ana.gomez@example.co",
   "customerRef": "APT-1204",
@@ -179,11 +180,26 @@ Content-Type: application/json
 
 | Status | Meaning |
 |---|---|
-| `202` | Accepted: `{caseId, radicadoNumber, status:"RECEIVED", creditsRemaining}` |
+| `202` | Accepted: `{caseId, radicadoNumber, status:"RECEIVED", creditsRemaining, anonymous, lookupPin?, lookupUrl?}` |
 | `401` | Missing, unknown or revoked API key |
 | `402` | No credits left — top up to continue |
 | `413` | Body larger than 5 MB |
 | `422` | Attachment failed security inspection; case stored as `REJECTED_SECURITY` |
+
+Only `subject` and `body` are required. **Anonymous PQRs** (Ley 1755 de 2015, art. 15): send `"isAnonymous": true`
+(name and email are then discarded even if present) or simply omit `remitterEmail`. A malformed email is rejected
+with `400`; no placeholder address is ever stored, so SES never records bounces for it. The response carries a
+6-character `lookupPin` (no 0/O/1/I/L): show it with the `radicadoNumber` in your intake channel. The petitioner
+follows the case at `/consulta` on the console site. Documents without an email address are filed the same way;
+phrases such as "queja anónima", "de forma anónima" or "reservo mi identidad" (or a name field that says "Anónimo")
+mark a document as anonymous.
+
+Public petitioner endpoints (console API, no session, failed attempts throttled per IP):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /public/cases/lookup?radicado=…&pin=…` (or `&token=…`) | Status, legal dates and the approved response. No AI output, audit notes, routing, specialists or PII. |
+| `POST /public/cases/{radicado}/feedback` `{token, action:"CONFIRM"\|"OBJECT", reason}` | Confirm satisfaction or object during the conformity window. |
 
 Billing webhook: `POST /v1/billing/webhook/simulate` with `X-Signature: sha256=<HMAC-SHA256(body, BILLING_WEBHOOK_SECRET)>`;
 body `{event, gateway, reference, status:"APPROVED", tenantId, credits, amountUsd}`. The simulator accepts only configured credit/price bundles and replays of a reference are acknowledged as duplicates. A real gateway integration must additionally verify the provider's signature and reconcile the transaction against a server-created order before crediting a tenant.
@@ -228,6 +244,34 @@ credits. The NIT is compared without its DIAN check digit (`900.555.123-4` = `90
 `+tags` or Gmail dots. The markers hold no tenant id and cannot be turned back into the NIT or email; the deletion
 screen discloses them.
 
+## Case state machine: conformity and objection window
+
+```
+RECEIVED → ANALYZING → READY_FOR_REVIEW ──approve──▶ PROPOSED_RESOLUTION ──confirm──────────▶ CLOSED_CONFIRMED
+                          │      ▲                       │  └──5 business days, no answer──▶ CLOSED_EXPIRED
+                 clarification  info received            └──object──▶ OBJECTED ──second review──▶ CLOSED_CONFIRMED
+                          ▼      │                                                         (reason SECOND_REVIEW)
+                        AWAITING_INFO ──one month──▶ WITHDRAWN
+```
+
+- **Approve no longer closes the case.** It sends the response, stops the legal clock (the business days left are
+  frozen: the term was met) and opens a 5-business-day conformity window (`conformityDeadline`).
+- The response email is real HTML rendered from the approved Markdown (the plain-text part has no `**`), with two
+  links: *Confirmar conformidad y cerrar el caso* and *Presentar objeción / Solicitar aclaración*. They open
+  `/consulta`, which asks for a click before acting, so mail scanners that prefetch links cannot answer for the
+  petitioner. The links carry an HMAC-SHA256 token bound to the tenant, case id and radicado
+  (`FEEDBACK_TOKEN_SECRET`, an SSM secret only console-api and pqr-close-notifier receive).
+- **Objection:** the case becomes `OBJECTED`, `reopenCount` goes up, the reason is stored, the routed departments get
+  an SES alert, and the worker compares the objection with the disputed response (Bedrock behind the guardrail, or a
+  keyword heuristic) to list the unresolved points and seed a supplemental-response outline. Final closure is
+  blocked (`second_review_required`) until a person issues the motivated supplemental response
+  (`second_review_completed = true`), which is emailed and closes the case. The disputed response stays in
+  `priorResponses`.
+- An unanswered window closes as `CLOSED_EXPIRED` the next time the case is read (console or portal); late
+  objections are refused with `window_closed`. Cases closed before this change keep the legacy `CLOSED` status.
+- Anonymous cases skip the petitioner email without counting it as a failure (`notice=ANONYMOUS_SKIP_REMITTER_EMAIL`
+  in the close-notifier log); the departments still get their copy and the response is published on `/consulta`.
+
 ## Petitioner communication (receipt and clarification)
 
 - **Filing receipt (constancia de radicación):** after classification the worker asks `pqr-close-notifier`, the only
@@ -268,10 +312,14 @@ npx ampx sandbox secret set INTERNAL_SERVICE_SECRET
 ```
 
 ```bash
+npx ampx sandbox secret set FEEDBACK_TOKEN_SECRET
+```
+
+```bash
 npx ampx sandbox
 ```
 
-Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `SANDBOX_ENABLED` (default `false` in AWS; when on, anonymous visitors share one demo ADMIN tenant, so keep it off in production).
+Optional environment variables at deploy time: `BEDROCK_MODEL_ID`, `SES_FROM_EMAIL` (verified SES identity), `ALLOWED_ORIGINS` (your Amplify domain), `PUBLIC_SITE_URL` (where `/consulta` and the email links point; defaults to the first `https://` entry of `ALLOWED_ORIGINS`), `SANDBOX_ENABLED` (default `false` in AWS; when on, anonymous visitors share one demo ADMIN tenant, so keep it off in production).
 Point the frontend at the `consoleApiUrl` output with `NEXT_PUBLIC_API_BASE_URL` (`next build` fails, via `config/public-env.ts`, if any `NEXT_PUBLIC_*` value is a `REPLACE_WITH_` placeholder or the URL is not absolute; on Amplify Hosting Gen 2/Gen 3, CI, or with `NEXT_PUBLIC_AUTH_MODE=cognito`, it also requires an `https://` non-localhost URL, `cognito` auth mode and valid-looking Cognito ids), and set `NEXT_PUBLIC_AUTH_MODE=cognito` plus the user pool and client ids.
 Enable model access for the chosen Bedrock model in `us-east-1` first.
 
@@ -288,7 +336,7 @@ Amplify Gen 3 Hosting environment variables, and starts a website deployment whe
 | --- | --- | --- |
 | Variable | `AWS_ROLE_ARN` | IAM role for GitHub OIDC (preferred) |
 | Secrets (fallback) | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Only if you don't use `AWS_ROLE_ARN` |
-| Secrets | `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD`, `INTERNAL_SERVICE_SECRET` | Long random strings (`openssl rand -base64 48`) |
+| Secrets | `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD`, `INTERNAL_SERVICE_SECRET` | Long random strings (`openssl rand -base64 48`). `FEEDBACK_TOKEN_SECRET` is optional: the deploy generates it once in SSM and keeps it. |
 | Variables (optional) | `AMPLIFY_APP_ID`, `ALLOWED_ORIGINS`, `SES_FROM_EMAIL`, `GEN3_APP_NAME` (default `pqr-mpc-audit`), `GEN3_ENVIRONMENTS` (default `all`: every environment, preview included), `FRONTEND_DEPLOY` (`on-change`, `always`, `never`) | |
 
 Never change `API_KEY_HMAC_PEPPER` after the first deploy: every API key and email lookup is derived from it.

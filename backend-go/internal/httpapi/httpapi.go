@@ -191,7 +191,8 @@ func RegisterApprove(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			writeErr(w, e)
 			return
 		}
-		writeJSON(w, 200, res)
+		// The masked view only: never ciphertext or internal fields.
+		writeJSON(w, 200, map[string]any{"case": caseView(res.Case), "notification": res.Notification})
 	}))
 }
 

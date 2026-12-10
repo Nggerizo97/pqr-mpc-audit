@@ -105,8 +105,11 @@ func alreadySent(c domain.PqrCase, kind string) bool {
 			sent++
 		}
 	}
-	if kind == domain.NoticeClarification {
+	switch kind {
+	case domain.NoticeClarification:
 		return sent >= len(c.Clarifications)
+	case domain.NoticeObjectionAlert:
+		return sent >= c.ReopenCount
 	}
 	return sent > 0
 }
@@ -124,6 +127,9 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 		return nil
 	}
 	tenant, _ := d.Store.GetTenant(ctx, tenantID)
+	if kind == domain.NoticeObjectionAlert {
+		return d.sendObjectionAlert(ctx, c, tenant.CompanyName)
+	}
 	email, _ := d.PII.Open(ctx, c.RemitterEmailEnc, security.AAD(tenantID, "pqr.remitterEmail"))
 	name, _ := d.PII.Open(ctx, c.RemitterNameEnc, security.AAD(tenantID, "pqr.remitterName"))
 	msg, ok := noticeEmail(kind, c, tenant.CompanyName, name)
@@ -145,7 +151,14 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 	}
 	email, name, msg = "", "", notify.Email{} // plaintext goes out of scope; nothing decrypted is stored
 
-	// Record it without clobbering concurrent changes (staff may act meanwhile).
+	return d.recordNotice(ctx, c, notice, retry)
+}
+
+// recordNotice appends the outcome without clobbering concurrent changes
+// (staff may act meanwhile). A transient failure is returned so the async
+// invoke retries.
+func (d *Deps) recordNotice(ctx context.Context, c domain.PqrCase, notice domain.CaseNotice, retry bool) error {
+	tenantID, caseID, kind := c.TenantID, c.ID, notice.Kind
 	for i := 0; i < 3; i++ {
 		cur, err := d.Store.GetPqrCase(ctx, tenantID, caseID)
 		if err != nil {
@@ -174,14 +187,18 @@ func (d *Deps) ResendNotice(ctx context.Context, p auth.Principal, caseID, kind 
 		return c, e
 	}
 	switch kind {
-	case domain.NoticeReceipt, domain.NoticeClarification, domain.NoticeWithdrawn:
+	case domain.NoticeReceipt, domain.NoticeClarification, domain.NoticeWithdrawn, domain.NoticeObjectionAlert:
 	default:
 		return c, apiErr(400, "validation_error", "unknown notice")
 	}
 	if alreadySent(c, kind) {
 		return c, apiErr(409, "already_sent", "this email was already delivered")
 	}
-	if _, ok := noticeEmail(kind, c, "", ""); !ok {
+	if kind == domain.NoticeObjectionAlert {
+		if c.Status != domain.StatusObjected {
+			return c, apiErr(409, "invalid_state", "the objection alert applies only while the case is objected")
+		}
+	} else if _, ok := noticeEmail(kind, c, "", ""); !ok {
 		return c, apiErr(409, "invalid_state", "this email does not apply to the case in its current state")
 	}
 	if d.Notifier == nil {
@@ -203,12 +220,16 @@ func (d *Deps) ResendCloseNotifications(ctx context.Context, p auth.Principal, c
 	}
 	// Resendable: every email failed, or the result was never recorded (stuck
 	// "QUEUED" for over 2 minutes, e.g. lost before versioned saves existed).
-	stuck := c.NotificationStatus == "QUEUED" && c.NotifiedAt == nil && c.ClosedAt != nil && d.now().Sub(*c.ClosedAt) > 2*time.Minute
-	if c.Status != domain.StatusClosed || (c.NotificationStatus != "FAILED" && !stuck) {
-		return c, apiErr(409, "invalid_state", "only closed cases whose emails all failed (or never reported back) can be resent")
+	issued := c.ProposedAt
+	if c.ClosureReason == domain.ClosureSecondReview || issued == nil {
+		issued = c.ClosedAt
+	}
+	stuck := c.NotificationStatus == "QUEUED" && c.NotifiedAt == nil && issued != nil && d.now().Sub(*issued) > 2*time.Minute
+	if !c.Status.ResponseIssued() || (c.NotificationStatus != "FAILED" && !stuck) {
+		return c, apiErr(409, "invalid_state", "only responses whose emails all failed (or never reported back) can be resent")
 	}
 	c.NotifiedAt, c.NotificationStatus = nil, "QUEUED"
-	if e := d.saveCase(ctx, &c, domain.StatusClosed); e != nil {
+	if e := d.saveCase(ctx, &c, c.Status); e != nil {
 		return c, e
 	}
 	if d.Notifier != nil {
@@ -218,4 +239,46 @@ func (d *Deps) ResendCloseNotifications(ctx context.Context, p auth.Principal, c
 	}
 	c, _ = d.Store.GetPqrCase(ctx, c.TenantID, c.ID)
 	return c, nil
+}
+
+// sendObjectionAlert tells the routed department(s) that the petitioner objected
+// to the proposed resolution and that a second review is required before closure.
+func (d *Deps) sendObjectionAlert(ctx context.Context, c domain.PqrCase, company string) error {
+	notice := domain.CaseNotice{Kind: domain.NoticeObjectionAlert, At: d.now()}
+	if c.Status != domain.StatusObjected {
+		return nil
+	}
+	areas, _ := d.Store.ListAreas(ctx, c.TenantID)
+	var to []string
+	for _, a := range areas {
+		if !c.RoutedTo(a.ID) || a.SpecialistEmailEnc == "" {
+			continue
+		}
+		if e, err := d.PII.Open(ctx, a.SpecialistEmailEnc, security.AAD(c.TenantID, "area.specialistEmail")); err == nil && security.ValidEmail(e) {
+			to = append(to, e)
+		}
+	}
+	retry := false
+	if len(to) == 0 {
+		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "no department specialist email is configured for this case's routing"
+	} else {
+		objected := "—"
+		if c.ObjectedAt != nil {
+			objected = c.ObjectedAt.In(sla.Bogota).Format("02/01/2006 15:04")
+		}
+		text := fmt.Sprintf("El peticionario del radicado %s manifestó inconformidad con la respuesta propuesta (objeción n.º %d, recibida el %s).\n\n"+
+			"Motivo de la objeción:\n%s\n\nEl caso quedó en estado OBJECTED: no puede cerrarse hasta que una revisión de segundo nivel emita una respuesta complementaria motivada. "+
+			"El análisis automático de los puntos no resueltos aparecerá en la consola en unos minutos.\n\nRespuesta objetada:\n%s",
+			c.RadicadoNumber, c.ReopenCount, objected, c.ObjectionReason, notify.MarkdownToText(c.FinalResponse))
+		subject := fmt.Sprintf("[Objeción] PQR %s: el peticionario no está conforme — %s", c.RadicadoNumber, company)
+		_, err := d.Mailer.Send(ctx, notify.Email{Kind: "SPECIALIST_OBJECTION", To: to, Subject: subject, Text: text})
+		if err != nil {
+			notice.Status, notice.Detail = "FAILED", notify.Describe(err)
+			retry = notify.Retryable(err)
+		} else {
+			notice.Status = "SENT"
+		}
+	}
+	to = nil
+	return d.recordNotice(ctx, c, notice, retry)
 }

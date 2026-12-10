@@ -28,6 +28,10 @@ func (s syncDispatcher) Dispatch(ctx context.Context, t, c string) error {
 	return s.w.Process(ctx, t, c)
 }
 
+func (s syncDispatcher) DispatchObjectionAudit(ctx context.Context, t, c string) error {
+	return s.w.AuditObjection(ctx, t, c)
+}
+
 // captureMailer records what would reach SES (raw recipients) for assertions.
 type captureMailer struct {
 	mu   sync.Mutex
@@ -74,7 +78,8 @@ func newEnv(t *testing.T) *env {
 		Store: store, Analyzer: ai.MockAnalyzer{}, Mailer: mail, Blob: blob.Local{Root: t.TempDir()},
 		Hasher: hasher, PII: pii, ConfigCipher: cfgC, Identity: service.LocalIdentity{},
 		Config: service.Config{DefaultMcpURL: srv.URL + "/v1/mcp/demo", McpSharedToken: "tok", AllowLocalNetwork: true,
-			BillingWebhookSecret: "whsec", KeyEnv: "live", SandboxEnabled: true, SandboxPassword: "Sandbox-Pass-2026"},
+			BillingWebhookSecret: "whsec", KeyEnv: "live", SandboxEnabled: true, SandboxPassword: "Sandbox-Pass-2026",
+			PublicSiteURL: "https://portal.example.test", FeedbackTokenSecret: []byte("feedback-secret-0123456789abcdef0123")},
 	}
 	d.Dispatcher = syncDispatcher{&service.Worker{Deps: d}}
 	d.Notifier = service.InProcessNotifier{Deps: d}
@@ -85,6 +90,7 @@ func newEnv(t *testing.T) *env {
 	RegisterApprove(mux, d, tokens)
 	RegisterBilling(mux, d, tokens)
 	RegisterConsole(mux, d, tokens)
+	RegisterPublic(mux, d)
 	const internalSecret = "internal-secret-0123456789abcdef"
 	RegisterInternalIngest(mux, d, internalSecret)
 	objects := blob.Local{Root: t.TempDir()}
@@ -268,7 +274,7 @@ func TestRBACEncryptionAuditFlow(t *testing.T) {
 	// Specialist approves → dual email with decrypted recipients, masked receipts.
 	var closed service.CloseResult
 	e.call("POST", "/v1/pqr/"+ing.CaseID+"/approve", spec.Token, "", map[string]string{"finalResponse": ""}, 200, &closed)
-	if closed.Case.Status != "CLOSED" || closed.Notification.Status != "SENT" || len(closed.Notification.Emails) != 2 {
+	if closed.Case.Status != "PROPOSED_RESOLUTION" || closed.Notification.Status != "SENT" || len(closed.Notification.Emails) != 2 {
 		t.Fatalf("close: %+v", closed.Notification)
 	}
 	if b, _ := json.Marshal(closed); strings.Contains(string(b), "ana.gomez@example.co") || strings.Contains(string(b), "pedro@") {
@@ -285,7 +291,7 @@ func TestRBACEncryptionAuditFlow(t *testing.T) {
 	if remitter.To[0] != "ana.gomez@example.co" || !strings.Contains(remitter.Text, "Ana María Gómez") || strings.Contains(remitter.Text, ai.RemitterPlaceholder) {
 		t.Fatalf("remitter email not personalised at dispatch: %+v", remitter)
 	}
-	if !strings.Contains(audit.Subject, "cerrada por Especialista (ID: usr_") || strings.Contains(audit.Subject, "@") {
+	if !strings.Contains(audit.Subject, "respuesta propuesta") || !strings.Contains(audit.Subject, "Especialista (ID: usr_") || strings.Contains(audit.Subject, "@") {
 		t.Fatalf("audit subject must not contain an email: %q", audit.Subject)
 	}
 	e.call("POST", "/v1/pqr/"+ing.CaseID+"/approve", spec.Token, "", map[string]string{"finalResponse": ""}, 409, nil)

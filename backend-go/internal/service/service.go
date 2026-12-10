@@ -20,6 +20,9 @@ import (
 // Dispatcher hands a received case to the investigation worker.
 type Dispatcher interface {
 	Dispatch(ctx context.Context, tenantID, caseID string) error
+	// DispatchObjectionAudit asks the worker to compare a petitioner's objection
+	// with the response it disputes and flag unresolved points.
+	DispatchObjectionAudit(ctx context.Context, tenantID, caseID string) error
 }
 
 // Config holds environment-level settings.
@@ -41,6 +44,12 @@ type Config struct {
 	// PublicIngestURL is the full webhook endpoint customers POST PQRs to. In AWS it is
 	// the pqr-ingest-webhook Function URL, a different host from the console API.
 	PublicIngestURL string
+	// PublicSiteURL is the console web app (https://…, no trailing slash). The
+	// public lookup page /consulta and the email feedback links point to it.
+	PublicSiteURL string
+	// FeedbackTokenSecret signs the petitioner's follow-up tokens (HMAC-SHA256).
+	// Empty disables the email feedback links (lookup by PIN keeps working).
+	FeedbackTokenSecret []byte
 }
 
 // CloseNotifier delivers the close-out emails for an approved case. Locally it
@@ -128,6 +137,17 @@ func (g GoroutineDispatcher) Dispatch(_ context.Context, tenantID, caseID string
 		defer cancel()
 		if err := g.Worker.Process(ctx, tenantID, caseID); err != nil {
 			log.Printf("worker: case %s: %v", caseID, err)
+		}
+	}()
+	return nil
+}
+
+func (g GoroutineDispatcher) DispatchObjectionAudit(_ context.Context, tenantID, caseID string) error {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := g.Worker.AuditObjection(ctx, tenantID, caseID); err != nil {
+			log.Printf("worker: objection audit %s: %v", caseID, err)
 		}
 	}()
 	return nil

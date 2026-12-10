@@ -221,3 +221,57 @@ func (w *Worker) settleInbox(ctx context.Context, c domain.PqrCase, quarantineRe
 		log.Printf("worker: inbox object for case %s: %v", c.ID, err)
 	}
 }
+
+// AuditObjection compares the petitioner's objection with the response it
+// disputes and flags the unresolved points for the second-level reviewer. It
+// also seeds the draft editor with a supplemental-response outline. A human
+// still writes and approves the supplemental response.
+func (w *Worker) AuditObjection(ctx context.Context, tenantID, caseID string) error {
+	c, err := w.Store.GetPqrCase(ctx, tenantID, caseID)
+	if err != nil {
+		return err
+	}
+	if c.Status != domain.StatusObjected || c.SecondReviewCompleted ||
+		(c.ObjectionReview != nil && c.ObjectionReview.ForReopenCount == c.ReopenCount) {
+		return nil // idempotent: closed meanwhile, or this objection was already reviewed
+	}
+	in := ai.ObjectionInput{Radicado: c.RadicadoNumber, Subject: c.Subject, OriginalBody: c.RawBody,
+		PriorResponse: c.FinalResponse, Objection: c.ObjectionReason}
+	source := "heuristic"
+	var findings ai.ObjectionFindings
+	if r, ok := w.Analyzer.(ai.ObjectionReviewer); ok {
+		findings, err = r.ReviewObjection(ctx, in)
+		if errors.Is(err, ai.ErrGuardrailBlocked) {
+			c.SecurityFlags = append(c.SecurityFlags, security.FlagGuardrailBlocked+":OBJECTION")
+		}
+		if err == nil {
+			source = w.Analyzer.Name()
+		}
+	}
+	if source == "heuristic" {
+		findings = ai.ReviewObjectionHeuristic(in)
+	}
+	review := &domain.ObjectionReview{
+		UnresolvedPoints: findings.UnresolvedPoints, Summary: findings.Summary, Source: source,
+		GeneratedAt: w.now(), ForReopenCount: c.ReopenCount,
+	}
+	draft := ai.SupplementalDraft(c.RadicadoNumber, c.Subject, findings)
+	// The reviewer may already be editing: retry on a concurrent save, keep their draft.
+	for i := 0; i < 3; i++ {
+		c.ObjectionReview = review
+		if c.DraftResponse == "" || c.DraftResponse == c.FinalResponse {
+			c.DraftResponse = draft
+		}
+		err = w.Store.UpdatePqrCase(ctx, &c, domain.StatusObjected)
+		if !errors.Is(err, repository.ErrConflict) {
+			return err
+		}
+		if c, err = w.Store.GetPqrCase(ctx, tenantID, caseID); err != nil {
+			return err
+		}
+		if c.Status != domain.StatusObjected || c.SecondReviewCompleted {
+			return nil
+		}
+	}
+	return err
+}

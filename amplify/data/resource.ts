@@ -84,7 +84,7 @@ const schema = a
       .model({
         tenantId: a.id().required(),
         radicadoNumber: a.string().required(),
-        status: a.string().required(), // RECEIVED | ANALYZING | READY_FOR_REVIEW | AWAITING_INFO | CLOSED | WITHDRAWN | REJECTED_SECURITY | REJECTED_IRRELEVANT
+        status: a.string().required(), // RECEIVED | ANALYZING | READY_FOR_REVIEW | AWAITING_INFO | PROPOSED_RESOLUTION | OBJECTED | CLOSED_CONFIRMED | CLOSED_EXPIRED | CLOSED (legacy) | WITHDRAWN | REJECTED_SECURITY | REJECTED_IRRELEVANT
         legalType: a.string(),
         remitterName: a.string(), // ciphertext
         remitterNameMasked: a.string(),
@@ -112,6 +112,16 @@ const schema = a
         notificationStatus: a.string(),
         notifiedAt: a.datetime(),
         closedAt: a.datetime(),
+        // Anonymous petitions (Ley 1755/2015 art. 15) and the conformity/objection window. Written by Go;
+        // lookupPin/lookupKey, notices, clarifications and the objection review are stored too but not exposed here.
+        isAnonymous: a.boolean(),
+        proposedAt: a.datetime(),
+        conformityDeadline: a.datetime(),
+        reopenCount: a.integer(),
+        objectionReason: a.string(),
+        objectedAt: a.datetime(),
+        secondReviewCompleted: a.boolean(),
+        closureReason: a.string(), // CITIZEN_CONFIRMED | WINDOW_EXPIRED | SECOND_REVIEW
       })
       .secondaryIndexes((index) => [index("tenantId").name("byTenant")]),
 

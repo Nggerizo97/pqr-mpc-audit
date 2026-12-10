@@ -7,19 +7,26 @@ import { LegalBadge, RoutingPills, SecurityStatusBadge, SlaBadge, StatusBadge } 
 import { McpTimeline } from "@/components/McpTimeline";
 import { Alert } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
+import { FINAL_STATUSES, RESPONSE_ISSUED } from "@/lib/types";
 import type { CaseNotice, CaseStatus, McpTraceLog, Notification, PqrCase } from "@/lib/types";
 import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 
-const filters: { k: "ALL" | CaseStatus; l: string }[] = [
-  { k: "ALL", l: "All" },
-  { k: "READY_FOR_REVIEW", l: "To review" },
-  { k: "AWAITING_INFO", l: "Waiting for petitioner" },
-  { k: "ANALYZING", l: "Analyzing" },
-  { k: "CLOSED", l: "Closed" },
-  { k: "WITHDRAWN", l: "Withdrawn" },
-  { k: "REJECTED_SECURITY", l: "Security" },
-  { k: "REJECTED_IRRELEVANT", l: "Not a PQR" },
+const CLOSED_GROUP: CaseStatus[] = ["CLOSED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED"];
+const filters: { k: string; l: string; match: (s: CaseStatus) => boolean }[] = [
+  { k: "ALL", l: "All", match: () => true },
+  { k: "READY_FOR_REVIEW", l: "To review", match: (s) => s === "READY_FOR_REVIEW" },
+  { k: "OBJECTED", l: "Objected", match: (s) => s === "OBJECTED" },
+  { k: "PROPOSED_RESOLUTION", l: "Awaiting conformity", match: (s) => s === "PROPOSED_RESOLUTION" },
+  { k: "AWAITING_INFO", l: "Waiting for petitioner", match: (s) => s === "AWAITING_INFO" },
+  { k: "ANALYZING", l: "Analyzing", match: (s) => s === "ANALYZING" || s === "RECEIVED" },
+  { k: "CLOSED", l: "Closed", match: (s) => CLOSED_GROUP.includes(s) },
+  { k: "WITHDRAWN", l: "Withdrawn", match: (s) => s === "WITHDRAWN" },
+  { k: "REJECTED_SECURITY", l: "Security", match: (s) => s === "REJECTED_SECURITY" },
+  { k: "REJECTED_IRRELEVANT", l: "Not a PQR", match: (s) => s === "REJECTED_IRRELEVANT" },
 ];
+
+const isFinal = (s: CaseStatus) => FINAL_STATUSES.includes(s);
+const answered = (s: CaseStatus) => s === "PROPOSED_RESOLUTION" || s === "OBJECTED";
 
 export default function DashboardPage() {
   return (
@@ -34,7 +41,7 @@ function Inbox() {
   const [cases, setCases] = useState<PqrCase[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [filter, setFilter] = useState<(typeof filters)[number]["k"]>("ALL");
+  const [filter, setFilter] = useState("ALL");
 
   const load = useCallback(async () => {
     try {
@@ -52,10 +59,13 @@ function Inbox() {
     return () => clearInterval(t);
   }, [load]);
 
-  const visible = useMemo(() => cases.filter((c) => filter === "ALL" || c.status === filter), [cases, filter]);
+  const visible = useMemo(() => {
+    const f = filters.find((x) => x.k === filter) ?? filters[0];
+    return cases.filter((c) => f.match(c.status));
+  }, [cases, filter]);
   const counts = useMemo(() => {
-    const m: Record<string, number> = { ALL: cases.length };
-    cases.forEach((c) => (m[c.status] = (m[c.status] ?? 0) + 1));
+    const m: Record<string, number> = {};
+    filters.forEach((f) => (m[f.k] = cases.filter((c) => f.match(c.status)).length));
     return m;
   }, [cases]);
   const atRisk = cases.filter((c) => c.status === "READY_FOR_REVIEW" && c.businessDaysRemaining <= 3).length;
@@ -64,8 +74,8 @@ function Inbox() {
     <div className="space-y-4">
       <WelcomeBanner company={me?.tenant.companyName} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Open PQRs" value={cases.filter((c) => c.status !== "CLOSED" && c.status !== "WITHDRAWN" && !c.status.startsWith("REJECTED")).length} />
-        <Stat label="Ready for review" value={counts.READY_FOR_REVIEW ?? 0} tone="indigo" />
+        <Stat label="Open PQRs" value={cases.filter((c) => !isFinal(c.status)).length} />
+        <Stat label="Ready for review / objected" value={(counts.READY_FOR_REVIEW ?? 0) + (counts.OBJECTED ?? 0)} tone={counts.OBJECTED ? "amber" : "indigo"} />
         <Stat label="SLA at risk (≤3 business days)" value={atRisk} tone={atRisk ? "rose" : undefined} />
         <Stat label="Auto-rejected (security / not a PQR)" value={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0)}
           tone={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0) ? "amber" : undefined} />
@@ -106,7 +116,7 @@ function Inbox() {
                     ))}
                   </div>
                   {c.slaDeadline && !c.status.startsWith("REJECTED") && (
-                    <div className="mt-1.5"><SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED" || c.status === "WITHDRAWN"} paused={c.status === "AWAITING_INFO"} /></div>
+                    <div className="mt-1.5"><SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={isFinal(c.status)} paused={c.status === "AWAITING_INFO"} answered={answered(c.status)} /></div>
                   )}
                 </button>
               </li>
@@ -146,7 +156,9 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       api.getCase(id).then((r) => {
         setC(r.case);
         setTraces(r.traces);
-        setDraft((d) => (dirty ? d : r.case.finalResponse || r.case.draftResponse || ""));
+        // While editable (first response, or the second-review supplemental response) show the working draft.
+        const editing = r.case.status === "READY_FOR_REVIEW" || (r.case.status === "OBJECTED" && !r.case.secondReviewCompleted);
+        setDraft((d) => (dirty ? d : editing ? r.case.draftResponse || r.case.finalResponse || "" : r.case.finalResponse || r.case.draftResponse || ""));
       }),
     [id, dirty],
   );
@@ -159,8 +171,14 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       const t = setInterval(() => load().catch(() => {}), 1000);
       return () => clearInterval(t);
     }
+    // The objection review runs asynchronously: refresh until it arrives (it also seeds the supplemental draft).
+    if (c && c.status === "OBJECTED" && !c.objectionReview) {
+      const t = setInterval(() => load().catch(() => {}), 3000);
+      const stop = setTimeout(() => clearInterval(t), 120_000);
+      return () => { clearInterval(t); clearTimeout(stop); };
+    }
     // Emails are sent asynchronously after approval: refresh until the outcome is recorded.
-    if (c && c.status === "CLOSED" && c.notificationStatus === "QUEUED") {
+    if (c && RESPONSE_ISSUED.includes(c.status) && c.notificationStatus === "QUEUED") {
       const t = setInterval(() => load().catch(() => {}), 3000);
       const stop = setTimeout(() => clearInterval(t), 120_000);
       return () => { clearInterval(t); clearTimeout(stop); };
@@ -172,7 +190,8 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const routed = (c.areaRouting ?? []).map((r) => ({ r, area: areas.find((a) => a.id === r.areaId) }));
   const flags = c.securityFlags ?? [];
   const attachments = c.attachmentKeys ?? [];
-  const editable = c.status === "READY_FOR_REVIEW";
+  const secondReview = c.status === "OBJECTED" && !c.secondReviewCompleted;
+  const editable = c.status === "READY_FOR_REVIEW" || secondReview;
 
   async function saveDraft() {
     setBusy("save");
@@ -190,6 +209,15 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   async function approve() {
     setBusy("approve");
     try {
+      if (secondReview) {
+        const r = await api.secondReview(id, draft);
+        setC(r.case);
+        setDirty(false);
+        setConfirm(false);
+        setMsg({ ok: true, t: "Supplemental response issued and the case is closed. The emails are being sent." });
+        onChanged();
+        return;
+      }
       const r = await api.approve(id, draft);
       setC(r.case);
       setNotification(r.notification);
@@ -197,9 +225,10 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       setConfirm(false);
       const n = r.notification;
       const errs = n.errors ?? [];
+      const windowNote = "The petitioner has 5 business days to confirm or object.";
       setMsg({
         ok: n.status === "SENT" || n.status === "QUEUED",
-        t: n.status === "QUEUED" ? "Approved. The response emails are being sent." : errs.length ? `Closed with delivery warnings: ${errs.join("; ")}` : `Closed. ${(n.emails ?? []).length} emails sent.`,
+        t: n.status === "QUEUED" ? `Approved. The response emails are being sent. ${windowNote}` : errs.length ? `Sent with delivery warnings: ${errs.join("; ")}` : `Response sent (${(n.emails ?? []).length} emails). ${windowNote}`,
       });
       onChanged();
       if (isAdmin) refreshMe();
@@ -223,12 +252,25 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
             </div>
             <h1 className="mt-1 text-lg font-semibold text-slate-900">{c.subject}</h1>
             <p className="text-sm text-slate-500">
-              <span title="Personal data is encrypted and masked">🔒 {c.remitterNameMasked} &lt;{c.remitterEmailMasked}&gt;</span>{" "}
+              {c.isAnonymous ? (
+                <span title="Ley 1755/2015 art. 15: the petitioner follows the case on the public lookup page">
+                  🕶 {c.remitterNameMasked && c.remitterNameMasked !== "Anónimo" ? `${c.remitterNameMasked} · no email` : "Anonymous petition"}
+                </span>
+              ) : (
+                <span title="Personal data is encrypted and masked">🔒 {c.remitterNameMasked} &lt;{c.remitterEmailMasked}&gt;</span>
+              )}{" "}
               {c.customerRef && <>· customer <span className="font-mono">{c.customerRef}</span></>} · received {fmtDateTime(c.createdAt)}
             </p>
           </div>
-          {!c.status.startsWith("REJECTED") && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={c.status === "CLOSED" || c.status === "WITHDRAWN"} paused={c.status === "AWAITING_INFO"} />}
+          {!c.status.startsWith("REJECTED") && <SlaBadge deadline={c.slaDeadline} remaining={c.businessDaysRemaining} closed={isFinal(c.status)} paused={c.status === "AWAITING_INFO"} answered={answered(c.status)} />}
         </div>
+        {c.isAnonymous && c.lookupPin && (
+          <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+            <b>No email on file.</b> The petitioner follows this case on the public lookup page with tracking number{" "}
+            <span className="font-mono">{c.radicadoNumber}</span> and PIN <span className="font-mono font-semibold tracking-widest">{c.lookupPin}</span>.
+            {" "}Responses are published there instead of emailed.
+          </div>
+        )}
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Weighted department routing</p>
@@ -269,13 +311,24 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         </Card>
       )}
 
+      {(RESPONSE_ISSUED.includes(c.status) && c.status !== "CLOSED") && (
+        <ConformityPanel c={c} onCase={(nc) => { setC(nc); onChanged(); }} />
+      )}
+
       {!c.status.startsWith("REJECTED") && c.status !== "RECEIVED" && c.status !== "ANALYZING" && (
         <PetitionerPanel c={c} onCase={(nc) => { setC(nc); onChanged(); }} />
       )}
 
       {!c.status.startsWith("REJECTED") && c.status !== "WITHDRAWN" && (
-        <Card title={c.status === "CLOSED" ? "Final response sent" : c.status === "AWAITING_INFO" ? "Draft response (on hold while waiting for the petitioner)" : "Draft response (editable)"}
-          actions={c.closedAt && <span className="text-xs text-slate-500">Closed {fmtDateTime(c.closedAt)} by {c.closedByLabel}</span>}>
+        <Card title={secondReview ? "Supplemental response (second review · editable)"
+            : c.status === "AWAITING_INFO" ? "Draft response (on hold while waiting for the petitioner)"
+            : c.status === "READY_FOR_REVIEW" ? "Draft response (editable)"
+            : c.closureReason === "SECOND_REVIEW" ? "Supplemental response sent (final)" : "Response sent"}
+          actions={(c.proposedAt || c.closedAt) && c.closedByLabel && (
+            <span className="text-xs text-slate-500">
+              {c.closureReason === "SECOND_REVIEW" ? `Issued ${fmtDateTime(c.closedAt!)}` : `Approved ${fmtDateTime(c.proposedAt ?? c.closedAt!)}`} by {c.closedByLabel}
+            </span>
+          )}>
           <textarea value={draft} readOnly={!editable} onChange={(e) => { setDraft(e.target.value); setDirty(true); }}
             className={cx("h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[13px] leading-relaxed outline-none focus:border-indigo-500", !editable && "bg-slate-50")} />
           {editable && (
@@ -288,9 +341,9 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
               <button onClick={saveDraft} disabled={!!busy || !dirty} className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50">
                 {busy === "save" ? "Saving…" : "Save draft"}
               </button>
-              <button onClick={() => setConfirm(true)} disabled={!!busy || draft.trim().length < 20}
+              <button onClick={() => setConfirm(true)} disabled={!!busy || draft.trim().length < (secondReview ? 40 : 20)}
                 className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
-                ✓ Approve & Send Dual Email
+                {secondReview ? "✓ Issue supplemental response & close" : "✓ Approve & send response"}
               </button>
               <span className="text-xs text-slate-500">Only a person can approve and send — never the AI.</span>
             </div>
@@ -314,16 +367,27 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         </Card>
       )}
 
-      <Modal open={confirm} onClose={() => setConfirm(false)} title="Approve & close this PQR?">
-        <p className="text-sm text-slate-600">This closes <b>{c.radicadoNumber}</b> and sends the official response. It cannot be undone.</p>
+      <Modal open={confirm} onClose={() => setConfirm(false)} title={secondReview ? "Issue the supplemental response and close?" : "Approve & send this response?"}>
+        {secondReview ? (
+          <p className="text-sm text-slate-600">
+            This completes the second review of <b>{c.radicadoNumber}</b>: the motivated supplemental response is sent and the case closes
+            for good (the petitioner cannot object again here). It cannot be undone.
+          </p>
+        ) : (
+          <p className="text-sm text-slate-600">
+            This sends the official response for <b>{c.radicadoNumber}</b> and stops the legal clock. The case stays open for
+            {" "}<b>5 business days</b> so the petitioner can confirm or object; it closes when they confirm or when the window ends without
+            an objection. An objection reopens it for a second review.
+          </p>
+        )}
         <ul className="mt-3 space-y-1 text-sm">
-          <li>📨 Customer: <b>{c.remitterEmailMasked}</b></li>
+          <li>📨 Petitioner: {c.isAnonymous ? <b>not emailed — published on the lookup page (radicado + PIN)</b> : <b>{c.remitterEmailMasked}</b>}</li>
           {routed.map(({ r, area }) => <li key={r.areaId}>🗂 {r.area}{area ? <>: <b>{area.specialistEmailMasked}</b></> : " (department contact)"}</li>)}
         </ul>
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={() => setConfirm(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Cancel</button>
           <button onClick={approve} disabled={busy === "approve"} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-            {busy === "approve" ? "Sending…" : "Approve & send"}
+            {busy === "approve" ? "Sending…" : secondReview ? "Issue & close" : "Approve & send"}
           </button>
         </div>
       </Modal>
@@ -335,12 +399,14 @@ const noticeLabel: Record<CaseNotice["kind"], string> = {
   RECEIPT: "Filing receipt (constancia de radicación)",
   CLARIFICATION: "Request to complete the petition",
   WITHDRAWN: "Closure for desistimiento tácito",
+  OBJECTION_ALERT: "Objection alert to the department",
 };
 
 /** One line per email kind: its latest outcome, how many attempts, and Resend after a failure. */
 function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: number; onResend?: () => void; busy?: boolean }) {
   const tone = n.status === "SENT" ? "text-emerald-700" : n.status === "FAILED" ? "text-rose-700" : "text-amber-700";
-  const label = n.status === "SENT" ? "Emailed" : n.status === "FAILED" ? "Failed" : "Not sent (no valid petitioner email)";
+  const label = n.status === "SENT" ? "Emailed" : n.status === "FAILED" ? "Failed"
+    : n.kind === "OBJECTION_ALERT" ? "Not sent (no department email configured)" : "Not sent (no petitioner email · see the lookup page)";
   return (
     <li className="text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -374,6 +440,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
   const [now] = useState(() => Date.now()); // captured when the case is opened
   const respondByPassed = !!open && new Date(open.respondBy).getTime() < now;
   const windowOpen = !!c.clarificationOpenUntil && new Date(c.clarificationOpenUntil).getTime() >= now;
+  const issuedAt = c.closureReason === "SECOND_REVIEW" ? c.closedAt : c.proposedAt ?? c.closedAt;
 
   async function act(kind: string, fn: () => Promise<{ case: PqrCase }>) {
     setBusy(kind);
@@ -393,7 +460,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
 
   return (
     <Card title="Petitioner communication">
-      {kinds.length > 0 || c.status === "CLOSED" ? (
+      {kinds.length > 0 || RESPONSE_ISSUED.includes(c.status) ? (
         <ul className="space-y-2">
           {kinds.map((k) => {
             const all = notices.filter((n) => n.kind === k);
@@ -402,13 +469,13 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
             return <NoticeLine key={k} n={delivered ? all.filter((n) => n.status === "SENT").pop()! : last} attempts={all.length}
               busy={busy === "resend-" + k} onResend={!delivered && last.status === "FAILED" ? () => act("resend-" + k, () => api.resendNotice(c.id, k)) : undefined} />;
           })}
-          {c.status === "CLOSED" && c.notificationStatus && (
+          {RESPONSE_ISSUED.includes(c.status) && c.notificationStatus && (
             <li className="text-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="text-slate-700">Final response and department copies</span>
+                <span className="text-slate-700">{c.isAnonymous ? "Department copies (response published on the lookup page)" : "Response and department copies"}</span>
                 <span className={cx("text-xs", c.notificationStatus === "SENT" ? "text-emerald-700" : c.notificationStatus === "FAILED" ? "text-rose-700" : "text-amber-700")}>
                   {c.notificationStatus === "SENT" ? "Emailed" : c.notificationStatus === "FAILED" ? "Failed" : c.notificationStatus === "PARTIAL" ? "Partly delivered" : "Sending…"}
-                  {(c.notificationStatus === "FAILED" || (c.notificationStatus === "QUEUED" && !!c.closedAt && now - new Date(c.closedAt).getTime() > 120_000)) && (
+                  {(c.notificationStatus === "FAILED" || (c.notificationStatus === "QUEUED" && !!issuedAt && now - new Date(issuedAt).getTime() > 120_000)) && (
                     <button onClick={() => act("resend-close", () => api.resendCloseEmails(c.id))} disabled={busy === "resend-close"}
                       className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">{busy === "resend-close" ? "Sending…" : "Resend"}</button>
                   )}
@@ -512,6 +579,94 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
           </button>
         </div>
       </Modal>
+    </Card>
+  );
+}
+
+const closureText: Record<string, string> = {
+  CITIZEN_CONFIRMED: "The petitioner confirmed they are satisfied.",
+  WINDOW_EXPIRED: "The 5-business-day conformity window ended without an objection.",
+  SECOND_REVIEW: "Closed by the second review's motivated supplemental response.",
+};
+
+/** Conformity window, objection and second review (state machine after the response is sent). */
+function ConformityPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [now] = useState(() => Date.now());
+  const expired = !!c.conformityDeadline && new Date(c.conformityDeadline).getTime() < now;
+  const review = c.objectionReview;
+  const points = review?.unresolvedPoints ?? [];
+  const prior = c.priorResponses ?? [];
+
+  async function finalize() {
+    setBusy(true);
+    setErr(null);
+    try {
+      onCase((await api.finalize(c.id)).case);
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Petitioner conformity">
+      {c.status === "PROPOSED_RESOLUTION" && (
+        <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+          <p className="font-semibold">Waiting for the petitioner to confirm or object · legal clock stopped</p>
+          <p className="mt-1">
+            {c.isAnonymous ? "They can answer from the public lookup page" : "The response email has two links: confirm and close, or object"} until{" "}
+            <b>{c.conformityDeadline ? fmtDateTime(c.conformityDeadline) : "—"}</b>. With no answer, the case closes on its own as “no objection”.
+          </p>
+          {expired && (
+            <button onClick={finalize} disabled={busy} className="mt-2 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+              {busy ? "Closing…" : "Close now (window ended)"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {(c.status === "OBJECTED" || c.reopenCount > 0) && c.objectionReason && (
+        <div className={cx("rounded-lg border p-3 text-sm", c.status === "OBJECTED" ? "border-orange-200 bg-orange-50 text-orange-950" : "mt-3 border-slate-200 bg-slate-50 text-slate-800")}>
+          <p className="font-semibold">
+            {c.status === "OBJECTED" ? "The petitioner objected — final closure is blocked until a second review" : "Objection (resolved by the second review)"}
+          </p>
+          <p className="mt-1 text-xs opacity-80">Received {c.objectedAt ? fmtDateTime(c.objectedAt) : "—"} · objection #{c.reopenCount}</p>
+          <p className="mt-2 whitespace-pre-wrap">“{c.objectionReason}”</p>
+          {c.status === "OBJECTED" && !review && <p className="mt-2 animate-pulse text-xs">Comparing the objection with the response that was sent…</p>}
+          {review && (
+            <div className="mt-3 rounded-md bg-white/70 p-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wide opacity-70">Points not resolved by the previous response</p>
+              {points.length ? (
+                <ol className="mt-1 list-decimal space-y-1 pl-5">{points.map((p, i) => <li key={i}>{p}</li>)}</ol>
+              ) : (
+                <p className="mt-1 text-xs">No new points detected.</p>
+              )}
+              <p className="mt-2 text-xs opacity-80">{review.summary} <span className="font-mono">({review.source})</span></p>
+            </div>
+          )}
+          {c.status === "OBJECTED" && (
+            <p className="mt-2 text-xs">Answer each point in the supplemental response below. Issuing it completes the second review and closes the case.</p>
+          )}
+        </div>
+      )}
+
+      {c.closureReason && <p className="mt-3 text-sm text-emerald-800">✓ {closureText[c.closureReason]} {c.closedAt && <span className="text-xs text-slate-500">({fmtDateTime(c.closedAt)})</span>}</p>}
+
+      {prior.length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs font-medium text-slate-500">Previous response ({prior.length})</summary>
+          {prior.map((r, i) => (
+            <div key={i} className="mt-2">
+              <p className="text-xs text-slate-500">Sent {fmtDateTime(r.issuedAt)} by {r.issuedBy}</p>
+              <p className="mt-1 whitespace-pre-wrap rounded-lg border border-dashed border-slate-300 p-3 font-mono text-[12px] text-slate-700">{r.text}</p>
+            </div>
+          ))}
+        </details>
+      )}
+      {err && <div className="mt-3"><Alert>{err}</Alert></div>}
     </Card>
   );
 }

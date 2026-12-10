@@ -4,7 +4,7 @@
 import type {
   PurgeReport,
   UploadStatus,
-  ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, Role, UserView,
+  ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, PublicCase, Role, UserView,
 } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
@@ -188,6 +188,10 @@ export const api = {
   resendCloseEmails: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/notify/resend`, {}),
   approve: (id: string, finalResponse: string) =>
     call<{ case: PqrCase; notification: Notification }>("POST", `/v1/pqr/${id}/approve`, { finalResponse }),
+  /** Second-level review of an objection: issues the motivated supplemental response and closes the case. */
+  secondReview: (id: string, response: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/second-review`, { response }),
+  /** Closes only where the state machine allows it (expired conformity window). */
+  finalize: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/finalize`, {}),
 
   ledger: () => call<{ items: BillingEntry[] }>("GET", "/v1/console/ledger"),
   packs: () => call<{ packs: CreditPack[] }>("GET", "/v1/billing/packs", undefined, false),
@@ -236,6 +240,18 @@ export const api = {
       throw e;
     }
   },
+};
+
+/** Unauthenticated petitioner portal (/consulta). */
+export const publicApi = {
+  lookup: (radicado: string, cred: { pin?: string; token?: string }) => {
+    const q = new URLSearchParams({ radicado: radicado.trim() });
+    if (cred.token) q.set("token", cred.token);
+    else if (cred.pin) q.set("pin", cred.pin.trim());
+    return call<{ case: PublicCase }>("GET", `/public/cases/lookup?${q}`, undefined, false);
+  },
+  feedback: (radicado: string, token: string, action: "CONFIRM" | "OBJECT", reason?: string) =>
+    call<{ case: PublicCase }>("POST", `/public/cases/${encodeURIComponent(radicado.trim())}/feedback`, { token, action, reason: reason ?? "" }, false),
 };
 
 /** PUT the raw file straight to the (presigned) S3 inbox URL with the signed headers. */

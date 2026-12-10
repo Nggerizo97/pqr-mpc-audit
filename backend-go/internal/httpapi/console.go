@@ -78,6 +78,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			if !service.CanAccessCase(p, c) {
 				continue
 			}
+			d.SettleConformity(r.Context(), &c) // close expired conformity windows
 			liveRemaining(&c)
 			out = append(out, caseView(c))
 		}
@@ -89,6 +90,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		if !ok {
 			return
 		}
+		d.SettleConformity(r.Context(), &c)
 		liveRemaining(&c)
 		traces, _ := d.Store.ListMcpTraces(r.Context(), p.TenantID, c.ID)
 		if traces == nil {
@@ -109,12 +111,13 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		if !ok {
 			return
 		}
-		if c.Status != domain.StatusReadyForReview {
-			writeErr(w, bad(409, "invalid_state", "draft can only be edited while READY_FOR_REVIEW"))
+		// READY_FOR_REVIEW: the first response; OBJECTED: the second-review supplemental response.
+		if c.Status != domain.StatusReadyForReview && c.Status != domain.StatusObjected {
+			writeErr(w, bad(409, "invalid_state", "draft can only be edited while READY_FOR_REVIEW or OBJECTED"))
 			return
 		}
 		c.DraftResponse = security.CleanText(in.DraftResponse, 10000)
-		if err := d.Store.UpdatePqrCase(r.Context(), &c, domain.StatusReadyForReview); err != nil {
+		if err := d.Store.UpdatePqrCase(r.Context(), &c, c.Status); err != nil {
 			storeErr(w, err)
 			return
 		}
@@ -167,6 +170,31 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 	})
 	any_("POST /v1/console/pqr/{id}/notify/resend", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		c, e := d.ResendCloseNotifications(r.Context(), p, r.PathValue("id"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+	// Objection handling: the second-level review issues the motivated supplemental
+	// response (the only way an OBJECTED case closes); finalize closes an expired window.
+	any_("POST /v1/console/pqr/{id}/second-review", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var in struct {
+			Response string `json:"response"`
+		}
+		if e := decodeJSON(w, r, 64<<10, &in); e != nil {
+			writeErr(w, e)
+			return
+		}
+		c, e := d.CompleteSecondReview(r.Context(), p, r.PathValue("id"), in.Response, clientSource(r, "console"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+	any_("POST /v1/console/pqr/{id}/finalize", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		c, e := d.FinalizeCase(r.Context(), p, r.PathValue("id"), clientSource(r, "console"))
 		if e != nil {
 			writeErr(w, e)
 			return

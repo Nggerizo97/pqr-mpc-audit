@@ -13,6 +13,10 @@ var (
 	// "Label: value" or "Label<TAB>value" (Excel rows), Spanish and English labels.
 	labelRe = regexp.MustCompile(`(?im)^\s*(nombre(?: completo)?(?: del remitente)?|remitente|solicitante|propietario|name|correo(?: electr[oó]nico)?|e-?mail|email|cliente|c[oó]digo(?: de cliente)?|unidad|apartamento|apto|inmueble|referencia|customer ?ref|ref|asunto|subject|motivo|descripci[oó]n|detalle|mensaje|body)\s*[:\t]\s*(.+?)\s*$`)
 	refRe   = regexp.MustCompile(`(?i)\b(APT|APTO|CASA|LOCAL|TORRE)[- ]?\d{1,5}\b`)
+	// Explicit anonymity (Ley 1755/2015 art. 15): "petición anónima", "de forma
+	// anónima", "reservo mi identidad", or a name field that just says "Anónimo".
+	anonPhraseRe = regexp.MustCompile(`(?i)\b(?:(?:petici[oó]n|queja|reclamo|denuncia|solicitud|pqrs?)\s+an[oó]nim[oa]s?|(?:de\s+(?:forma|manera)|en\s+forma)\s+an[oó]nima|reservo\s+mi\s+identidad|reserva\s+de\s+(?:mi\s+)?identidad)\b`)
+	anonNameRe   = regexp.MustCompile(`(?i)^\s*(?:an[oó]nim[oa]|n/?a|no\s+aplica|reservado|sin\s+nombre)\s*\.?\s*$`)
 )
 
 const maxBodyRunes = 20000
@@ -76,10 +80,15 @@ func ParseFields(text string) (domain.IngestRequest, []string) {
 	if len(bodyParts) > 0 && len(req.Body) < 10 {
 		req.Body = strings.Join(bodyParts, "\n")
 	}
+	if anonPhraseRe.MatchString(text) || (req.RemitterName != "" && anonNameRe.MatchString(req.RemitterName)) {
+		req.IsAnonymous = true
+	}
 	return Normalize(req)
 }
 
-// Normalize cleans every field and reports missing required ones.
+// Normalize cleans every field and reports missing required ones. Only the
+// subject and the body are required: a document without an email address is
+// filed as an anonymous PQR (followed with radicado + PIN on the public portal).
 func Normalize(req domain.IngestRequest) (domain.IngestRequest, []string) {
 	req.RemitterName = security.CleanText(req.RemitterName, 120)
 	req.RemitterEmail = strings.ToLower(strings.TrimSpace(req.RemitterEmail))
@@ -89,13 +98,19 @@ func Normalize(req domain.IngestRequest) (domain.IngestRequest, []string) {
 	}
 	req.Subject = security.CleanText(req.Subject, 200)
 	req.Body = security.CleanText(req.Body, maxBodyRunes)
+	if anonNameRe.MatchString(req.RemitterName) {
+		req.RemitterName, req.IsAnonymous = "", true
+	}
+	if !security.ValidEmail(req.RemitterEmail) {
+		req.RemitterEmail = "" // never forward a malformed address (it would be rejected or bounce)
+	}
+	if req.IsAnonymous {
+		req.RemitterName, req.RemitterEmail = "", ""
+	}
 	if req.RemitterName == "" && req.RemitterEmail != "" {
 		req.RemitterName = "Remitente " + strings.SplitN(req.RemitterEmail, "@", 2)[0]
 	}
 	var missing []string
-	if !security.ValidEmail(req.RemitterEmail) {
-		missing = append(missing, "remitterEmail")
-	}
 	if req.Subject == "" {
 		missing = append(missing, "subject")
 	}

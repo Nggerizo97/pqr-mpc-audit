@@ -69,6 +69,7 @@ func main() {
 	httpapi.RegisterApprove(mux, d, x.Auth)
 	httpapi.RegisterBilling(mux, d, x.Auth)
 	httpapi.RegisterConsole(mux, d, x.Auth)
+	httpapi.RegisterPublic(mux, d)
 	httpapi.RegisterLifecycle(mux, d, x.Auth)
 
 	// Document inbox: the same pqr-doc-extractor pipeline the S3 event runs in

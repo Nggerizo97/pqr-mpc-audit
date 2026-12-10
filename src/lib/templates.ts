@@ -70,6 +70,19 @@ export const templates: Template[] = [
     }),
   },
   {
+    id: "anonymous",
+    title: "Queja anónima (sin correo)",
+    hint: "isAnonymous · no email · returns a radicado + PIN for the public lookup page",
+    tone: "normal",
+    build: () => ({
+      isAnonymous: true,
+      subject: "Ruido excesivo en el salón comunal los fines de semana",
+      body:
+        "Presento esta queja de forma anónima. Todos los sábados hay fiestas en el salón comunal hasta las 3 de la mañana y la administración " +
+        "no aplica el manual de convivencia. Solicito que se haga cumplir el horario y se informe qué medidas se tomarán.",
+    }),
+  },
+  {
     id: "spam",
     title: "🧪 Spam / unrelated message",
     hint: "Classifier sets is_valid_pqr=false → REJECTED_IRRELEVANT, credit retained",

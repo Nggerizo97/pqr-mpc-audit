@@ -27,6 +27,11 @@ const backend = defineBackend({
 const BEDROCK_MODEL_ID = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0";
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS ?? "http://localhost:3000";
 const SES_FROM_EMAIL = process.env.SES_FROM_EMAIL ?? ""; // empty => emails are logged (masked) instead of sent
+// The console web app: the public lookup page (/consulta) and the petitioner's email follow-up links
+// point here. Defaults to the first https origin allowed for CORS.
+const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL?.trim()
+  || ALLOWED_ORIGINS.split(",").map((o) => o.trim()).find((o) => o.startsWith("https://"))
+  || ALLOWED_ORIGINS.split(",")[0].trim()).replace(/\/+$/, "");
 
 const fn = (f: { resources: { lambda: IFunction } }) => f.resources.lambda as LambdaFunction;
 const ingest = fn(backend.pqrIngestWebhook);
@@ -53,6 +58,10 @@ backend.pqrMcpAgentWorker.addEnvironment("MCP_SHARED_TOKEN", secret("MCP_SHARED_
 // pqr-doc-extractor → pqr-ingest-webhook internal calls are HMAC-signed with this secret.
 backend.pqrIngestWebhook.addEnvironment("INTERNAL_SERVICE_SECRET", secret("INTERNAL_SERVICE_SECRET"));
 backend.pqrDocExtractor.addEnvironment("INTERNAL_SERVICE_SECRET", secret("INTERNAL_SERVICE_SECRET"));
+// Signs the petitioner's follow-up links (HMAC-SHA256 over case id + radicado). console-api verifies them;
+// pqr-close-notifier puts them in the response email. CI generates it once if it does not exist.
+backend.consoleApi.addEnvironment("FEEDBACK_TOKEN_SECRET", secret("FEEDBACK_TOKEN_SECRET"));
+backend.pqrCloseNotifier.addEnvironment("FEEDBACK_TOKEN_SECRET", secret("FEEDBACK_TOKEN_SECRET"));
 
 // ---- KMS envelope encryption ------------------------------------------------------
 // Writers get kms:GenerateDataKey only. kms:Decrypt on the PII key is granted to
@@ -95,6 +104,7 @@ addDynamoPolicy(ingest, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("
 addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("ApiKey", "byKeyHash")]);
 addDynamoPolicy(ingest, ["dynamodb:UpdateItem"], [tableArn("ApiKey")]);
 addDynamoPolicy(ingest, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("BillingLedger")]);
+addDynamoPolicy(ingest, ["dynamodb:PutItem"], [tableArn("Tenant")]); // LOOKUP#<hash> marker of an anonymous PQR's PIN
 addDynamoPolicy(ingest, ["dynamodb:Query"], [indexArn("PqrCase", "byTenant")]); // one case per document upload (idempotency)
 
 addTableEnv(worker, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog", "BillingLedger");
@@ -106,6 +116,7 @@ addTableEnv(closer, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
 addDynamoPolicy(closer, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
 addDynamoPolicy(closer, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant"), indexArn("McpTraceLog", "byPqrCase")]);
 addDynamoPolicy(closer, ["dynamodb:PutItem"], [tableArn("PqrCase")]);
+closer.addEnvironment("PUBLIC_SITE_URL", PUBLIC_SITE_URL);
 
 addTableEnv(billing, "Tenant", "BillingLedger", "SecurityAuditLog");
 addDynamoPolicy(billing, ["dynamodb:GetItem", "dynamodb:UpdateItem"], [tableArn("Tenant")]);
@@ -294,6 +305,9 @@ const consoleUrl = consoleFn.addFunctionUrl({
 consoleFn.addEnvironment("ALLOWED_ORIGINS", ALLOWED_ORIGINS);
 // Shown in the console's "Connect your own system" snippet: ingest has its own Function URL.
 consoleFn.addEnvironment("PUBLIC_INGEST_URL", `${ingestUrl.url}v1/pqr/ingest`);
+// Public lookup portal (/consulta) and the unauthenticated /public/cases/* routes on this Function URL.
+consoleFn.addEnvironment("PUBLIC_SITE_URL", PUBLIC_SITE_URL);
+ingest.addEnvironment("PUBLIC_SITE_URL", PUBLIC_SITE_URL);
 const billingUrl = billing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE }); // HMAC-signed gateway events
 
 // ---- SES -----------------------------------------------------------------------------------------

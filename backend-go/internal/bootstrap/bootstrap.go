@@ -81,6 +81,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		KeyEnv:            Env("API_KEY_ENV", "test"),
 		SandboxEnabled:    Bool("SANDBOX_ENABLED", o.Local),
 		PublicIngestURL:   os.Getenv("PUBLIC_INGEST_URL"),
+		PublicSiteURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_SITE_URL")), "/"),
 	}}
 	x := &Extras{}
 
@@ -109,6 +110,10 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		d.Inbox = x.Objects
 		d.Storage = blob.Local{Root: filepath.Join(o.DataDir, "blobs")}
 		x.InternalSecret = LocalSecret(o.DataDir, "INTERNAL_SERVICE_SECRET", func() string { return security.RandomHex(32) })
+		d.Config.FeedbackTokenSecret = []byte(LocalSecret(o.DataDir, "FEEDBACK_TOKEN_SECRET", func() string { return security.RandomHex(32) }))
+		if d.Config.PublicSiteURL == "" {
+			d.Config.PublicSiteURL = "http://localhost:3000"
+		}
 		log.Printf("bootstrap: USE_LOCAL_MOCKS=true (memory store, deterministic AI, outbox mail, AES-256-GCM PII) data=%s", o.DataDir)
 		return d, x, nil
 	}
@@ -123,6 +128,11 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	d.Config.McpSharedToken = os.Getenv("MCP_SHARED_TOKEN")
 	d.Config.BillingWebhookSecret = os.Getenv("BILLING_WEBHOOK_SECRET")
 	d.Config.SandboxPassword = os.Getenv("SANDBOX_PASSWORD")
+	// Signs the petitioner follow-up links. Only console-api and pqr-close-notifier get it;
+	// without it the email links are omitted and lookup by PIN still works.
+	if v := os.Getenv("FEEDBACK_TOKEN_SECRET"); len(v) >= 32 {
+		d.Config.FeedbackTokenSecret = []byte(v)
+	}
 	d.Config.SandboxEnabled = d.Config.SandboxEnabled && d.Config.SandboxPassword != ""
 
 	var kmsClient *kms.Client
@@ -225,9 +235,13 @@ type WorkerEvent struct {
 	TenantID string `json:"tenantId"`
 	CaseID   string `json:"caseId"`
 	// Kind selects a petitioner notice for pqr-close-notifier (domain.Notice*);
-	// empty means the close-out emails of an approved case.
+	// empty means the response emails of an approved case. For the worker,
+	// WorkerObjectionAudit asks for the objection review instead of classification.
 	Kind string `json:"kind,omitempty"`
 }
+
+// WorkerObjectionAudit is the WorkerEvent.Kind for the objection review.
+const WorkerObjectionAudit = "OBJECTION_AUDIT"
 
 // LambdaDispatcher invokes the worker Lambda asynchronously (InvocationType=Event).
 type LambdaDispatcher struct {
@@ -237,6 +251,10 @@ type LambdaDispatcher struct {
 
 func (l LambdaDispatcher) Dispatch(ctx context.Context, tenantID, caseID string) error {
 	return invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID})
+}
+
+func (l LambdaDispatcher) DispatchObjectionAudit(ctx context.Context, tenantID, caseID string) error {
+	return invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID, Kind: WorkerObjectionAudit})
 }
 
 // LambdaCloseNotifier asynchronously invokes pqr-close-notifier, which alone

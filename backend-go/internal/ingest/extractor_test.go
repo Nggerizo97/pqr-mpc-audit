@@ -86,9 +86,33 @@ func TestTextStrategy(t *testing.T) {
 	}
 	_, err = e.Extract(context.Background(), []byte("Se\xf1or administrador: cobro duplicado")) // Latin-1 "ñ"
 	mustReject(t, err, ReasonInvalidUTF8)
-	_, missing = ParseFields("Una queja sin correo electrónico del remitente.")
-	if len(missing) == 0 || missing[0] != "remitterEmail" {
-		t.Fatalf("missing email not reported: %v", missing)
+	// No email is no longer a rejection: the PQR is filed without one (anonymous, PIN lookup).
+	req, missing = ParseFields("Una queja sin correo electrónico del remitente.\nNombre: Pedro Ruiz")
+	if len(missing) > 0 || req.RemitterEmail != "" || req.IsAnonymous || req.RemitterName != "Pedro Ruiz" {
+		t.Fatalf("no-email document: %+v %v", req, missing)
+	}
+	_, missing = ParseFields("hola\nqueja\ncobro\ndoble")
+	if len(missing) == 0 || missing[0] != "subject" {
+		t.Fatalf("missing subject not reported: %v", missing)
+	}
+}
+
+func TestAnonymousDocuments(t *testing.T) {
+	for _, doc := range []string{
+		"Queja anónima sobre el manejo de los parqueaderos del conjunto.\nCorreo: vecino@example.co\nNombre: Luis Mora",
+		"Asunto: Ruido en el salón comunal\nNombre: Anónimo\nDescripción: fiestas hasta la madrugada todos los sábados.",
+		"Presento esta petición de forma anónima: solicito copia del presupuesto anual del conjunto.",
+		"Reservo mi identidad. Denuncio cobros irregulares en la cuota extraordinaria de noviembre.",
+	} {
+		req, missing := ParseFields(doc)
+		if len(missing) > 0 || !req.IsAnonymous || req.RemitterEmail != "" || req.RemitterName != "" {
+			t.Errorf("not filed anonymously: %q -> %+v %v", doc, req, missing)
+		}
+	}
+	// Mentioning an anonymous third party does not make the petitioner anonymous.
+	req, _ := ParseFields("Recibí una llamada anónima amenazante en la portería.\nNombre: Sara Gil\nCorreo: sara@example.co")
+	if req.IsAnonymous || req.RemitterEmail != "sara@example.co" {
+		t.Fatalf("false positive: %+v", req)
 	}
 }
 

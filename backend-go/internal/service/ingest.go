@@ -21,6 +21,12 @@ type IngestResult struct {
 	Status           domain.CaseStatus `json:"status"`
 	CreditsRemaining int               `json:"creditsRemaining"`
 	SecurityFlags    []string          `json:"securityFlags"`
+	// Anonymous petitions (or no email): the petitioner follows the case on the
+	// public portal with RadicadoNumber + LookupPin. The PIN is returned here so
+	// the intake channel can show it; staff also see it on the case.
+	Anonymous bool   `json:"anonymous"`
+	LookupPin string `json:"lookupPin,omitempty"`
+	LookupURL string `json:"lookupUrl,omitempty"`
 }
 
 // Authenticate resolves a raw X-API-Key to its tenant (by SHA-256 hash).
@@ -51,11 +57,14 @@ func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) 
 	req.Subject = security.CleanText(req.Subject, 200)
 	// Habeas Data: addresses typed inside the free text are masked before storage.
 	req.Body = security.RedactEmails(security.CleanText(req.Body, 20000))
+	if req.IsAnonymous { // Ley 1755/2015 art. 15: identity withheld; nothing identifying is kept
+		req.RemitterName, req.RemitterEmail = "", ""
+	}
+	// Only subject and body are required. The email is optional, but if one is
+	// given it must be real: no placeholder addresses (they would hard-bounce in SES).
 	switch {
-	case req.RemitterName == "":
-		return nil, apiErr(400, "validation_error", "remitterName is required")
-	case !security.ValidEmail(req.RemitterEmail):
-		return nil, apiErr(400, "validation_error", "remitterEmail must be a valid email address")
+	case req.RemitterEmail != "" && !security.ValidEmail(req.RemitterEmail):
+		return nil, apiErr(400, "validation_error", "remitterEmail must be a valid email address (or leave it empty for an anonymous PQR)")
 	case req.Subject == "":
 		return nil, apiErr(400, "validation_error", "subject is required")
 	case len(req.Body) < 10:
@@ -120,7 +129,8 @@ func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID str
 	}
 	// Idempotency for at-least-once document events: one case per upload.
 	if c, ok := d.FindCaseByUpload(ctx, tenant.ID, opts.SourceUploadID); ok {
-		return IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: -1, SecurityFlags: c.SecurityFlags}, nil
+		return IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: -1, SecurityFlags: c.SecurityFlags,
+			Anonymous: c.IsAnonymous, LookupPin: c.LookupPin}, nil
 	}
 	atts, aerr := validateIngest(&req)
 	if aerr != nil {
@@ -136,23 +146,47 @@ func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID str
 	}
 
 	now := d.now()
+	anonymous := req.IsAnonymous || req.RemitterEmail == ""
 	c := domain.PqrCase{
 		ID: repository.NewID(), TenantID: tenant.ID,
-		RadicadoNumber:     fmt.Sprintf("PQR-%d-%05d", now.Year(), seq),
-		Status:             domain.StatusReceived,
-		RemitterNameMasked: security.MaskName(req.RemitterName), RemitterEmailMasked: security.MaskEmail(req.RemitterEmail),
-		CustomerRef:   req.CustomerRef,
-		SourceChannel: opts.Channel, SourceUploadID: opts.SourceUploadID, SourceFormat: opts.SourceFormat,
+		RadicadoNumber: fmt.Sprintf("PQR-%d-%05d", now.Year(), seq),
+		Status:         domain.StatusReceived,
+		IsAnonymous:    anonymous,
+		CustomerRef:    req.CustomerRef,
+		SourceChannel:  opts.Channel, SourceUploadID: opts.SourceUploadID, SourceFormat: opts.SourceFormat,
 		Subject: req.Subject, RawBody: req.Body,
 		AttachmentKeys: []string{}, SecurityFlags: []string{}, CreatedAt: now,
 	}
+	switch {
+	case req.RemitterName != "":
+		c.RemitterNameMasked = security.MaskName(req.RemitterName)
+	case req.IsAnonymous:
+		c.RemitterNameMasked = "Anónimo"
+	default:
+		c.RemitterNameMasked = "Sin nombre"
+	}
+	if req.RemitterEmail != "" {
+		c.RemitterEmailMasked = security.MaskEmail(req.RemitterEmail)
+	}
 	// Habeas Data: remitter identity is encrypted before it touches storage.
+	// Empty fields stay empty (never a placeholder value).
 	var err1, err2 error
-	c.RemitterEmailEnc, err1 = d.PII.Seal(ctx, req.RemitterEmail, security.AAD(tenant.ID, "pqr.remitterEmail"))
-	c.RemitterNameEnc, err2 = d.PII.Seal(ctx, req.RemitterName, security.AAD(tenant.ID, "pqr.remitterName"))
+	if req.RemitterEmail != "" {
+		c.RemitterEmailEnc, err1 = d.PII.Seal(ctx, req.RemitterEmail, security.AAD(tenant.ID, "pqr.remitterEmail"))
+	}
+	if req.RemitterName != "" {
+		c.RemitterNameEnc, err2 = d.PII.Seal(ctx, req.RemitterName, security.AAD(tenant.ID, "pqr.remitterName"))
+	}
 	if err1 != nil || err2 != nil {
 		log.Printf("ingest: PII encryption failed: %v %v", err1, err2)
 		return IngestResult{}, apiErr(500, "internal", "could not protect personal data")
+	}
+	// No email to answer to: the petitioner follows the case with radicado + PIN.
+	if anonymous {
+		if err := d.assignLookupPin(ctx, &c); err != nil {
+			log.Printf("ingest: lookup PIN for %s: %v", c.ID, err)
+			return IngestResult{}, apiErr(500, "internal", "could not create the public lookup PIN")
+		}
 	}
 	if err := d.Store.AppendLedger(ctx, domain.BillingEntry{
 		ID: repository.NewID(), TenantID: tenant.ID, PqrCaseID: c.ID, TransactionType: domain.TxPqrConsumption,
@@ -191,7 +225,11 @@ func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID str
 			log.Printf("ingest: dispatch failed for %s: %v", c.ID, err)
 		}
 	}
-	res := IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: balance, SecurityFlags: c.SecurityFlags}
+	res := IngestResult{CaseID: c.ID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, CreditsRemaining: balance, SecurityFlags: c.SecurityFlags,
+		Anonymous: c.IsAnonymous, LookupPin: c.LookupPin}
+	if c.LookupPin != "" {
+		res.LookupURL = d.LookupURL(c.RadicadoNumber)
+	}
 	if c.Status == domain.StatusRejectedSecurity {
 		return res, apiErr(http.StatusUnprocessableEntity, "rejected_security", "attachment failed security inspection; case "+c.RadicadoNumber+" was flagged REJECTED_SECURITY")
 	}

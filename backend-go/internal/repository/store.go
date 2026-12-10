@@ -84,6 +84,12 @@ type Store interface {
 	GetPqrCase(ctx context.Context, tenantID, caseID string) (domain.PqrCase, error)
 	ListPqrCases(ctx context.Context, tenantID string) ([]domain.PqrCase, error)
 
+	// PutLookupMarker reserves the public lookup key (keyed hash of radicado+PIN)
+	// for a case; ErrConflict if the key is taken. GetLookupMarker resolves it.
+	// PurgeTenant removes the markers of the tenant's cases.
+	PutLookupMarker(ctx context.Context, key, tenantID, caseID string) error
+	GetLookupMarker(ctx context.Context, key string) (tenantID, caseID string, err error)
+
 	AppendMcpTrace(ctx context.Context, t domain.McpTraceLog) error
 	ListMcpTraces(ctx context.Context, tenantID, caseID string) ([]domain.McpTraceLog, error)
 }

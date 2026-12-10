@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -560,6 +561,42 @@ func (s *DynamoStore) ListMcpTraces(ctx context.Context, tenantID, caseID string
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StepOrder < out[j].StepOrder })
 	return out, nil
+}
+
+// Lookup markers live in the Tenant table as LOOKUP#<key> items with no tenantId
+// attribute (so tenant queries never see them); PurgeTenant deletes them per case.
+func (s *DynamoStore) PutLookupMarker(ctx context.Context, key, tenantID, caseID string) error {
+	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: &s.t.Tenant, Item: marker("LOOKUP#"+key, tenantID+"/"+caseID), ConditionExpression: notExists,
+	})
+	if isCondFail(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+func (s *DynamoStore) GetLookupMarker(ctx context.Context, key string) (string, string, error) {
+	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: &s.t.Tenant, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: "LOOKUP#" + key}},
+		ConsistentRead: aws.Bool(true),
+	})
+	if err != nil {
+		return "", "", err
+	}
+	var m struct {
+		Ref string `dynamodbav:"ref"`
+	}
+	if len(out.Item) == 0 {
+		return "", "", ErrNotFound
+	}
+	if err := attributevalue.UnmarshalMap(out.Item, &m); err != nil {
+		return "", "", err
+	}
+	t, c, ok := strings.Cut(m.Ref, "/")
+	if !ok {
+		return "", "", ErrNotFound
+	}
+	return t, c, nil
 }
 
 var _ Store = (*DynamoStore)(nil)

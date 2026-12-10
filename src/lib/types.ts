@@ -1,12 +1,37 @@
 // Mirrors the masked view models of backend-go/internal/httpapi/views.go.
 // The console API never returns raw emails, names, API keys or ciphertext.
 export type CaseStatus =
-  | "RECEIVED" | "ANALYZING" | "READY_FOR_REVIEW" | "AWAITING_INFO" | "CLOSED" | "WITHDRAWN"
+  | "RECEIVED" | "ANALYZING" | "READY_FOR_REVIEW" | "AWAITING_INFO"
+  | "PROPOSED_RESOLUTION" | "OBJECTED" | "CLOSED_CONFIRMED" | "CLOSED_EXPIRED"
+  | "CLOSED" | "WITHDRAWN"
   | "REJECTED_SECURITY" | "REJECTED_IRRELEVANT";
 
-/** An email to the petitioner other than the final response. */
+/** Terminal states (no more actions on the case). CLOSED is the pre-conformity-window legacy state. */
+export const FINAL_STATUSES: CaseStatus[] = ["CLOSED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN", "REJECTED_SECURITY", "REJECTED_IRRELEVANT"];
+/** A response was issued: the legal clock stopped. */
+export const RESPONSE_ISSUED: CaseStatus[] = ["PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "CLOSED"];
+
+export type ClosureReason = "CITIZEN_CONFIRMED" | "WINDOW_EXPIRED" | "SECOND_REVIEW";
+
+/** Automated comparison of an objection with the disputed response. */
+export interface ObjectionReview {
+  unresolvedPoints: string[] | null;
+  summary: string;
+  source: string;
+  generatedAt: string;
+  forReopenCount: number;
+}
+
+export interface IssuedResponse {
+  kind: "PROPOSED" | "SUPPLEMENTAL";
+  text: string;
+  issuedAt: string;
+  issuedBy: string;
+}
+
+/** An email to the petitioner other than the final response (OBJECTION_ALERT goes to the department). */
 export interface CaseNotice {
-  kind: "RECEIPT" | "CLARIFICATION" | "WITHDRAWN";
+  kind: "RECEIPT" | "CLARIFICATION" | "WITHDRAWN" | "OBJECTION_ALERT";
   status: "SENT" | "FAILED" | "SKIPPED_NO_EMAIL";
   at: string;
   detail?: string;
@@ -113,6 +138,41 @@ export interface PqrCase {
   clarifications: ClarificationRound[];
   /** Last day a clarification may still be requested (only while ready for review). */
   clarificationOpenUntil?: string;
+  /** Anonymous petition or no email (Ley 1755 art. 15): followed on the public portal with radicado + PIN. */
+  isAnonymous: boolean;
+  lookupPin?: string;
+  proposedAt?: string;
+  conformityDeadline?: string;
+  reopenCount: number;
+  objectionReason?: string;
+  objectedAt?: string;
+  secondReviewCompleted: boolean;
+  objectionReview?: ObjectionReview;
+  priorResponses: IssuedResponse[];
+  closureReason?: ClosureReason;
+}
+
+/** What the public lookup portal shows (no internal notes, PII or AI output). */
+export interface PublicCase {
+  radicadoNumber: string;
+  status: "IN_REVIEW" | "AWAITING_INFO" | "PROPOSED_RESOLUTION" | "OBJECTED" | "CLOSED_CONFIRMED" | "CLOSED_EXPIRED" | "CLOSED" | "WITHDRAWN" | "NOT_PROCESSED";
+  legalType?: string;
+  subject: string;
+  company: string;
+  filedAt: string;
+  slaDeadline?: string;
+  slaBusinessDays?: number;
+  businessDaysRemaining?: number;
+  clarificationRequest?: { message: string; respondBy: string };
+  response?: string;
+  responseIssuedAt?: string;
+  previousResponse?: string;
+  conformityDeadline?: string;
+  objectedAt?: string;
+  closedAt?: string;
+  closureReason?: ClosureReason;
+  canGiveFeedback: boolean;
+  feedbackToken?: string;
 }
 
 export interface McpTraceLog {
@@ -174,7 +234,8 @@ export type AuditAction =
   | "USER_LOGIN" | "WORKSPACE_CREATED" | "USER_INVITED" | "USER_DEACTIVATED" | "API_KEY_MINTED"
   | "API_KEY_REVOKED" | "MCP_URL_UPDATED" | "AREA_CHANGED" | "PQR_APPROVED" | "CREDITS_TOPPED_UP"
   | "SERVICE_CANCELED" | "ACCOUNT_DELETED" | "PASSWORD_RESET"
-  | "CLARIFICATION_REQUESTED" | "CLARIFICATION_RECEIVED" | "CASE_WITHDRAWN";
+  | "CLARIFICATION_REQUESTED" | "CLARIFICATION_RECEIVED" | "CASE_WITHDRAWN"
+  | "CITIZEN_CONFIRMED" | "CITIZEN_OBJECTED" | "SECOND_REVIEW_COMPLETED" | "CONFORMITY_EXPIRED";
 
 export interface AuditEntry {
   id: string;

@@ -76,7 +76,7 @@ func TestStuckQueuedCloseEmailsCanBeResent(t *testing.T) {
 	tenant := mustTenant(t, e, admin)
 	c, _ := e.store.GetPqrCase(ctx, tenant, ing.CaseID)
 	c.NotifiedAt, c.NotificationStatus = nil, "QUEUED" // what the lost update left behind
-	if err := e.store.UpdatePqrCase(ctx, &c, domain.StatusClosed); err != nil {
+	if err := e.store.UpdatePqrCase(ctx, &c, domain.StatusProposedResolution); err != nil {
 		t.Fatal(err)
 	}
 	e.call("POST", "/v1/console/pqr/"+ing.CaseID+"/notify/resend", admin, "", nil, 409, nil) // too early: may still be sending

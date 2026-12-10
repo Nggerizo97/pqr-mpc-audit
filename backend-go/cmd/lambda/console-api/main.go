@@ -27,6 +27,7 @@ func main() {
 	issuer := httpapi.CognitoIssuer{Identity: *x.Cognito, SandboxPassword: d.Config.SandboxPassword}
 	httpapi.RegisterAuth(mux, d, x.Auth, issuer)
 	httpapi.RegisterConsole(mux, d, x.Auth)
+	httpapi.RegisterPublic(mux, d)
 	httpapi.RegisterLifecycle(mux, d, x.Auth)
 	httpapi.RegisterApprove(mux, d, x.Auth)
 	httpapi.RegisterBilling(mux, d, x.Auth)

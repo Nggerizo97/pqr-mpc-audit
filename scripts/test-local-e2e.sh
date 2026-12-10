@@ -159,13 +159,15 @@ APIKEY_HDR=""
 echo "▶ 10. specialist approves -> dual email (PII decrypted only at dispatch)"
 TOKEN=$SPEC_TOKEN
 req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
-check "approve & close" "$STATUS" "200"
-check "case closed" "$(jq -r .case.status <<<"$BODY")" "CLOSED"
+check "approve & send" "$STATUS" "200"
+check "case awaits the petitioner's conformity" "$(jq -r .case.status <<<"$BODY")" "PROPOSED_RESOLUTION"
+[[ -n "$(jq -r '.case.conformityDeadline // empty' <<<"$BODY")" ]] && ok "5-business-day conformity window opened" || fail "no conformity deadline"
+RADICADO=$(jq -r .case.radicadoNumber <<<"$BODY")
 check "notification sent" "$(jq -r .notification.status <<<"$BODY")" "SENT"
 check "dual email sent" "$(jq '.notification.emails | length' <<<"$BODY")" "2"
 check "remitter recipient masked in response" "$(jq -r '.notification.emails[] | select(.kind=="REMITTER_RESPONSE") | .toMasked[0]' <<<"$BODY")" "a***z@e******.co"
 SUBJECT=$(jq -r '.notification.emails[] | select(.kind=="SPECIALIST_AUDIT") | .subject' <<<"$BODY")
-[[ "$SUBJECT" == *"cerrada por Especialista (ID: usr_"* && "$SUBJECT" != *"@"* ]] && ok "audit subject has no email ($SUBJECT)" || fail "audit subject: $SUBJECT"
+[[ "$SUBJECT" == *"respuesta propuesta"*"Especialista (ID: usr_"* && "$SUBJECT" != *"@"* ]] && ok "audit subject has no email ($SUBJECT)" || fail "audit subject: $SUBJECT"
 grep -q "ana.gomez@example.co\|pedro@altosdelrio.co" "$DATA_DIR/outbox.jsonl" && fail "raw email in outbox" || ok "outbox log holds masked recipients only"
 AUDIT_KEY=$(jq -r .case.auditReportKey <<<"$BODY")
 [[ -f "$DATA_DIR/blobs/$AUDIT_KEY" ]] && ok "audit report archived" || fail "audit report missing"
@@ -173,6 +175,54 @@ req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
 check "double approval blocked" "$STATUS" "409"
 TOKEN=""; req POST "/v1/pqr/$CASE_ID/approve" '{"finalResponse":""}'
 check "approval without session rejected" "$STATUS" "401"
+
+echo "▶ 10b. conformity window: objection -> second review -> closure (public endpoints, no session)"
+RESP_MAIL=$(grep '"kind":"REMITTER_RESPONSE"' "$DATA_DIR/outbox.jsonl" | tail -1)
+FB_TOKEN=$(jq -r .text <<<"$RESP_MAIL" | grep -o 'token=[^&[:space:]]*' | head -1 | cut -d= -f2- | python3 -c 'import sys,urllib.parse;print(urllib.parse.unquote(sys.stdin.read().strip()))')
+[[ -n "$FB_TOKEN" ]] && ok "response email carries a signed follow-up link" || fail "no follow-up token in the response email"
+[[ "$(jq -r .html <<<"$RESP_MAIL")" == *"<html"* ]] && ok "response email has an HTML part" || fail "no HTML part"
+jq -r .text <<<"$RESP_MAIL" | grep -q '\*\*' && fail "raw ** in the plain-text email" || ok "plain-text email has no raw Markdown"
+TOKEN=""
+req GET "/public/cases/lookup?radicado=$RADICADO&token=$FB_TOKEN"
+check "public lookup by email link" "$STATUS" "200"
+check "public view status" "$(jq -r .case.status <<<"$BODY")" "PROPOSED_RESOLUTION"
+[[ "$(jq -r '.case.aiSummary, .case.draftResponse, .case.areaRouting // empty' <<<"$BODY" | tr -d 'null\n')" == "" ]] && ok "public view hides internal fields" || fail "public view leaked internal fields"
+req POST "/public/cases/PQR-1999-00001/feedback" "$(jq -cn --arg t "$FB_TOKEN" '{token:$t,action:"CONFIRM"}')"
+check "token bound to its radicado" "$STATUS" "401"
+req POST "/public/cases/$RADICADO/feedback" "$(jq -cn --arg t "$FB_TOKEN" '{token:$t,action:"OBJECT",reason:"El reembolso no ha llegado y el parqueadero sigue inundado cuando llueve."}')"
+check "petitioner objects within the window" "$(jq -r .case.status <<<"$BODY")" "OBJECTED"
+TOKEN=$SPEC_TOKEN
+req POST "/v1/console/pqr/$CASE_ID/finalize" '{}'
+check "closure blocked until the second review" "$(jq -r .error.code <<<"$BODY")" "second_review_required"
+for _ in $(seq 1 30); do req GET "/v1/console/pqr/$CASE_ID"; [[ "$(jq -r '.case.objectionReview // empty' <<<"$BODY")" != "" ]] && break; sleep 0.1; done
+check "objection reviewed against the prior response" "$(jq -r '.case.objectionReview.unresolvedPoints | length > 0' <<<"$BODY")" "true"
+check "reopen count" "$(jq -r .case.reopenCount <<<"$BODY")" "1"
+grep -q '"kind":"SPECIALIST_OBJECTION"' "$DATA_DIR/outbox.jsonl" && ok "department alerted of the objection" || fail "no objection alert"
+req POST "/v1/console/pqr/$CASE_ID/second-review" '{"response":"Respetado(a) [[REMITENTE]]: **Segunda revisión.** El reembolso se giró el 5 de diciembre y el parqueadero se impermeabilizará la próxima semana."}'
+check "second review closes the case" "$(jq -r .case.status <<<"$BODY")" "CLOSED_CONFIRMED"
+check "closure reason" "$(jq -r .case.closureReason <<<"$BODY")" "SECOND_REVIEW"
+
+echo "▶ 10c. anonymous PQR (no email): radicado + PIN, no petitioner email, public lookup"
+TOKEN=""; APIKEY_HDR="$API_KEY"
+req POST /v1/pqr/ingest '{"isAnonymous":true,"subject":"Ruido en el salón comunal","body":"Fiestas todos los sábados hasta la madrugada; solicito que se aplique el manual de convivencia."}'
+check "anonymous PQR accepted" "$STATUS" "202"
+ANON_RAD=$(jq -r .radicadoNumber <<<"$BODY"); ANON_PIN=$(jq -r .lookupPin <<<"$BODY"); ANON_ID=$(jq -r .caseId <<<"$BODY")
+[[ "$ANON_PIN" =~ ^[A-Z2-9]{6}$ ]] && ok "6-character lookup PIN issued" || fail "bad PIN: $ANON_PIN"
+APIKEY_HDR=""
+req GET "/public/cases/lookup?radicado=$ANON_RAD&pin=$(tr 'A-Z' 'a-z' <<<"$ANON_PIN")"
+check "lookup by radicado + PIN" "$STATUS" "200"
+req GET "/public/cases/lookup?radicado=$ANON_RAD&pin=ZZZZZZ"
+check "wrong PIN refused" "$STATUS" "404"
+TOKEN=$ADMIN_TOKEN
+for _ in $(seq 1 30); do req GET "/v1/console/pqr/$ANON_ID"; [[ "$(jq -r .case.status <<<"$BODY")" == "READY_FOR_REVIEW" ]] && break; sleep 0.1; done
+req POST "/v1/pqr/$ANON_ID/approve" '{"finalResponse":"Respetado(a) peticionario(a): se aplicará el manual de convivencia y se restringe el horario del salón comunal."}'
+check "anonymous approval does not fail delivery" "$(jq -r .notification.status <<<"$BODY")" "SENT"
+check "no petitioner email attempted" "$(jq '[.notification.emails[] | select(.kind=="REMITTER_RESPONSE")] | length' <<<"$BODY")" "0"
+grep -q "ANONYMOUS_SKIP_REMITTER_EMAIL" "$DATA_DIR/server.log" && ok "notice=ANONYMOUS_SKIP_REMITTER_EMAIL logged" || fail "skip not logged"
+TOKEN=""
+req GET "/public/cases/lookup?radicado=$ANON_RAD&pin=$ANON_PIN"
+[[ "$(jq -r .case.response <<<"$BODY")" == *"manual de convivencia"* ]] && ok "response published on the lookup page" || fail "response not on the lookup page"
+TOKEN=$ADMIN_TOKEN
 
 echo "▶ 11. document inbox: .docx via presigned PUT and .xlsx via direct upload"
 python3 - "$DATA_DIR" <<'PY'
@@ -279,7 +329,7 @@ TOKEN=$ADMIN_TOKEN
 echo "▶ 13. ledger and security audit log"
 TOKEN=$ADMIN_TOKEN
 req GET /v1/console/ledger
-check "ledger entries (1 trial + 9 consumption + 1 top-up + 1 retained note)" "$(jq '.items | length' <<<"$BODY")" "12"
+check "ledger entries (1 trial + 10 consumption + 1 top-up + 1 retained note)" "$(jq '.items | length' <<<"$BODY")" "13"
 req GET /v1/console/audit
 for action in WORKSPACE_CREATED USER_LOGIN API_KEY_MINTED USER_INVITED CREDITS_TOPPED_UP PQR_APPROVED; do
   check "audit log has $action" "$(jq --arg a "$action" '[.items[] | select(.action==$a)] | length > 0' <<<"$BODY")" "true"

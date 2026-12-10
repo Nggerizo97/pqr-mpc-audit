@@ -339,6 +339,8 @@ const actionLabel: Record<AuditAction, string> = {
   AREA_CHANGED: "Department changed", PQR_APPROVED: "PQR approved & sent", CREDITS_TOPPED_UP: "Credits purchased",
   SERVICE_CANCELED: "Service canceled", ACCOUNT_DELETED: "Account deleted", PASSWORD_RESET: "Password reset",
   CLARIFICATION_REQUESTED: "Clarification requested", CLARIFICATION_RECEIVED: "Clarification received", CASE_WITHDRAWN: "Closed as withdrawn",
+  CITIZEN_CONFIRMED: "Petitioner confirmed (case closed)", CITIZEN_OBJECTED: "Petitioner objected",
+  SECOND_REVIEW_COMPLETED: "Second review issued (case closed)", CONFORMITY_EXPIRED: "Closed: no objection in 5 business days",
 };
 
 function AuditLog({ tick }: { tick: number }) {

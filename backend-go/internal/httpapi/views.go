@@ -115,6 +115,19 @@ type CaseView struct {
 	Clarifications []domain.ClarificationRound `json:"clarifications"`
 	// ClarificationOpenUntil: last day a clarification may still be requested.
 	ClarificationOpenUntil *time.Time `json:"clarificationOpenUntil,omitempty"`
+	// Anonymous petitions: the petitioner follows the case on the public portal.
+	IsAnonymous bool   `json:"isAnonymous"`
+	LookupPin   string `json:"lookupPin,omitempty"`
+	// Conformity window, objection and second review.
+	ProposedAt            *time.Time              `json:"proposedAt,omitempty"`
+	ConformityDeadline    *time.Time              `json:"conformityDeadline,omitempty"`
+	ReopenCount           int                     `json:"reopenCount"`
+	ObjectionReason       string                  `json:"objectionReason,omitempty"`
+	ObjectedAt            *time.Time              `json:"objectedAt,omitempty"`
+	SecondReviewCompleted bool                    `json:"secondReviewCompleted"`
+	ObjectionReview       *domain.ObjectionReview `json:"objectionReview,omitempty"`
+	PriorResponses        []domain.IssuedResponse `json:"priorResponses"`
+	ClosureReason         string                  `json:"closureReason,omitempty"`
 }
 
 func caseView(c domain.PqrCase) CaseView {
@@ -127,7 +140,9 @@ func caseView(c domain.PqrCase) CaseView {
 		c.SourceChannel, c.SourceFormat,
 		c.Subject, c.RawBody, c.AttachmentKeys, c.PrimaryAreaID, routing, c.SlaDeadline, c.SlaBusinessDays, c.BusinessDaysRemaining,
 		c.AiSummary, c.DraftResponse, c.FinalResponse, c.SecurityFlags, c.ClosedByLabel, c.AuditReportKey, c.NotificationStatus,
-		c.CreatedAt, c.ClosedAt, nonNil(c.Notices), nonNil(c.Clarifications), clarificationOpenUntil(c)}
+		c.CreatedAt, c.ClosedAt, nonNil(c.Notices), nonNil(c.Clarifications), clarificationOpenUntil(c),
+		c.IsAnonymous, c.LookupPin, c.ProposedAt, c.ConformityDeadline, c.ReopenCount, c.ObjectionReason, c.ObjectedAt,
+		c.SecondReviewCompleted, c.ObjectionReview, nonNil(c.PriorResponses), c.ClosureReason}
 }
 
 func nonNil[T any](s []T) []T {
@@ -146,11 +161,13 @@ func clarificationOpenUntil(c domain.PqrCase) *time.Time {
 }
 
 // liveRemaining refreshes BusinessDaysRemaining for display: counting down while
-// the case is open, frozen while the term is paused, untouched once closed.
+// the case is open, frozen while the term is paused, untouched once a response
+// was issued (PROPOSED_RESOLUTION, OBJECTED: the legal term was met) or closed.
 func liveRemaining(c *domain.PqrCase) {
-	switch c.Status {
-	case domain.StatusClosed, domain.StatusWithdrawn:
+	if c.Status.IsFinal() || c.Status.ResponseIssued() {
 		return
+	}
+	switch c.Status {
 	case domain.StatusAwaitingInfo:
 		if n := len(c.Clarifications); n > 0 {
 			c.BusinessDaysRemaining = c.Clarifications[n-1].PausedDaysLeft

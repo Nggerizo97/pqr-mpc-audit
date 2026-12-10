@@ -46,7 +46,10 @@ func CanAccessCase(p auth.Principal, c domain.PqrCase) bool {
 	return p.Role == domain.RoleSpecialist && p.AreaID != "" && c.RoutedTo(p.AreaID)
 }
 
-// ApproveAndClose is the only path that closes a case and triggers email. It
+// ApproveAndClose approves the response a human reviewed and sends it. It no
+// longer closes the case: the case moves to PROPOSED_RESOLUTION, the legal SLA
+// clock stops (the response was issued) and the petitioner gets a conformity
+// window of domain.ConformityWindowBusinessDays to confirm or object. It
 // requires an authenticated human with access to the case; the conditional
 // status transition makes double-clicks and retries safe.
 func (d *Deps) ApproveAndClose(ctx context.Context, p auth.Principal, caseID, finalResponse, source string) (CloseResult, *APIError) {
@@ -68,18 +71,20 @@ func (d *Deps) ApproveAndClose(ctx context.Context, p auth.Principal, caseID, fi
 		return CloseResult{}, apiErr(400, "validation_error", "final response is too short")
 	}
 	now := d.now()
-	c.FinalResponse, c.Status, c.ClosedAt = final, domain.StatusClosed, &now
-	c.ClosedByUserID, c.ClosedByLabel = p.UserID, ActorLabel(p.Role, p.UserID)
+	deadline := sla.AddBusinessDays(now, domain.ConformityWindowBusinessDays)
+	c.FinalResponse, c.DraftResponse = final, final
+	c.ProposedAt, c.ConformityDeadline = &now, &deadline
+	c.ClosedByUserID, c.ClosedByLabel = p.UserID, ActorLabel(p.Role, p.UserID) // the approver
 	c.AuditReportKey = fmt.Sprintf("tenants/%s/audit/%s.json", p.TenantID, c.ID)
-	c.NotificationStatus = "QUEUED"
-	if c.SlaDeadline != nil {
+	c.NotifiedAt, c.NotificationStatus = nil, "QUEUED"
+	if c.SlaDeadline != nil { // frozen from here on: the response was issued within this many days
 		c.BusinessDaysRemaining = sla.BusinessDaysBetween(now, *c.SlaDeadline)
 	}
-	if err := d.Store.UpdatePqrCase(ctx, &c, domain.StatusReadyForReview); err != nil {
-		if errors.Is(err, repository.ErrConflict) {
-			return CloseResult{}, apiErr(http.StatusConflict, "invalid_state", "case was already closed")
+	if e := d.transition(ctx, &c, domain.StatusProposedResolution); e != nil {
+		if e.Code == "conflict" {
+			return CloseResult{}, apiErr(http.StatusConflict, "invalid_state", "case was already approved")
 		}
-		return CloseResult{}, apiErr(500, "internal", "could not close case")
+		return CloseResult{}, e
 	}
 	d.AuditAs(ctx, p, domain.AuditPqrApproved, c.ID, source)
 
@@ -106,8 +111,8 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	if err != nil {
 		return res, err
 	}
-	if c.Status != domain.StatusClosed {
-		return res, fmt.Errorf("case %s is not closed", caseID)
+	if !c.Status.ResponseIssued() || c.FinalResponse == "" {
+		return res, fmt.Errorf("case %s has no issued response (status %s)", caseID, c.Status)
 	}
 	if c.NotifiedAt != nil {
 		res.Status = c.NotificationStatus
@@ -120,10 +125,22 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 		byID[a.ID] = a
 	}
 
-	remitterEmail, err1 := d.PII.Open(ctx, c.RemitterEmailEnc, security.AAD(tenantID, "pqr.remitterEmail"))
-	remitterName, err2 := d.PII.Open(ctx, c.RemitterNameEnc, security.AAD(tenantID, "pqr.remitterName"))
-	if err1 != nil || err2 != nil {
-		res.Errors = append(res.Errors, "REMITTER_DECRYPT_FAILED")
+	// Anonymous petitions (or no email given) have no address: the response is
+	// published on the lookup portal instead, and that is not a delivery failure.
+	anonymous := c.IsAnonymous || c.RemitterEmailEnc == ""
+	var remitterEmail, remitterName string
+	if !anonymous {
+		var err1, err2 error
+		remitterEmail, err1 = d.PII.Open(ctx, c.RemitterEmailEnc, security.AAD(tenantID, "pqr.remitterEmail"))
+		if c.RemitterNameEnc != "" {
+			remitterName, err2 = d.PII.Open(ctx, c.RemitterNameEnc, security.AAD(tenantID, "pqr.remitterName"))
+		}
+		if err1 != nil || err2 != nil {
+			res.Errors = append(res.Errors, "REMITTER_DECRYPT_FAILED")
+		}
+	}
+	if strings.TrimSpace(remitterName) == "" {
+		remitterName = "Peticionario(a)"
 	}
 	var specialists, routed []string
 	for _, r := range c.AreaRouting {
@@ -139,30 +156,43 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	}
 
 	company := tenant.CompanyName
-	letter := strings.ReplaceAll(c.FinalResponse, ai.RemitterPlaceholder, remitterName)
 	deadline := "n/a"
 	if c.SlaDeadline != nil {
 		deadline = c.SlaDeadline.In(sla.Bogota).Format("2006-01-02 15:04 MST")
 	}
-	closedAt := d.now()
-	if c.ClosedAt != nil {
-		closedAt = *c.ClosedAt
+	issuedAt := d.now()
+	if c.ProposedAt != nil {
+		issuedAt = *c.ProposedAt
+	}
+	if c.ClosureReason == domain.ClosureSecondReview && c.ClosedAt != nil {
+		issuedAt = *c.ClosedAt
 	}
 	mails := []notify.Email{}
-	if remitterEmail != "" {
-		mails = append(mails, notify.Email{
-			Kind: "REMITTER_RESPONSE", To: []string{remitterEmail},
-			Subject: fmt.Sprintf("Respuesta a su PQR %s — %s", c.RadicadoNumber, company),
-			Text:    letter + "\n\n---\nRadicado: " + c.RadicadoNumber + "\nEsta respuesta fue revisada y aprobada por un especialista de " + company + ".",
-		})
+	if anonymous {
+		log.Printf("close-notifier: case=%s notice=ANONYMOUS_SKIP_REMITTER_EMAIL", c.ID)
+	} else if remitterEmail != "" {
+		m := d.responseEmail(c, company, remitterName)
+		m.To = []string{remitterEmail}
+		mails = append(mails, m)
 	}
 	if len(specialists) > 0 {
+		what := "respuesta propuesta (ventana de conformidad abierta)"
+		if c.ClosureReason == domain.ClosureSecondReview {
+			what = "respuesta complementaria de segunda revisión (caso cerrado)"
+		} else if c.Status == domain.StatusClosed {
+			what = "caso cerrado"
+		}
+		petitioner := c.RemitterNameMasked + " <" + c.RemitterEmailMasked + ">"
+		if anonymous {
+			petitioner = "anónimo / sin correo (respuesta publicada en el portal de consulta)"
+		}
 		mails = append(mails, notify.Email{
 			Kind: "SPECIALIST_AUDIT", To: specialists,
-			Subject: fmt.Sprintf("[Auditoría] PQR %s cerrada por %s", c.RadicadoNumber, c.ClosedByLabel),
-			Text: fmt.Sprintf("Caso %s (%s) cerrado el %s por %s.\nRemitente: %s <%s>\nEnrutamiento: %s\nVencimiento legal: %s (días hábiles restantes al cierre: %d)\nReporte de auditoría: %s\n\nRespuesta enviada (nombre del remitente omitido):\n%s",
-				c.RadicadoNumber, c.LegalType, closedAt.In(sla.Bogota).Format("2006-01-02 15:04"), c.ClosedByLabel,
-				c.RemitterNameMasked, c.RemitterEmailMasked, strings.Join(routed, ", "), deadline, c.BusinessDaysRemaining, c.AuditReportKey, c.FinalResponse),
+			Subject: fmt.Sprintf("[Auditoría] PQR %s: %s — %s", c.RadicadoNumber, what, c.ClosedByLabel),
+			Text: fmt.Sprintf("Caso %s (%s): %s, emitida el %s por %s.\nRemitente: %s\nEnrutamiento: %s\nVencimiento legal: %s (días hábiles restantes al emitir la respuesta: %d)\nVentana de conformidad hasta: %s\nObjeciones del peticionario: %d\nReporte de auditoría: %s\n\nRespuesta enviada (nombre del remitente omitido):\n%s",
+				c.RadicadoNumber, c.LegalType, what, issuedAt.In(sla.Bogota).Format("2006-01-02 15:04"), c.ClosedByLabel,
+				petitioner, strings.Join(routed, ", "), deadline, c.BusinessDaysRemaining, fmtDeadline(c.ConformityDeadline), c.ReopenCount,
+				c.AuditReportKey, notify.MarkdownToText(c.FinalResponse)),
 		})
 	}
 	for _, e := range mails {
@@ -174,7 +204,7 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 		res.Emails = append(res.Emails, sent)
 	}
 	// Plaintext copies go out of scope here; nothing decrypted is persisted.
-	remitterEmail, remitterName, letter, specialists = "", "", "", nil
+	remitterEmail, remitterName, specialists = "", "", nil
 
 	switch {
 	case len(res.Emails) == len(mails) && len(res.Errors) == 0:
@@ -198,7 +228,7 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	// meanwhile, re-read it and apply only our fields so neither change is lost.
 	for i := 0; i < 5; i++ {
 		c.NotifiedAt, c.NotificationStatus = &now, res.Status
-		err := d.Store.UpdatePqrCase(ctx, &c, domain.StatusClosed)
+		err := d.Store.UpdatePqrCase(ctx, &c, c.Status)
 		if !errors.Is(err, repository.ErrConflict) {
 			if err != nil {
 				log.Printf("close: could not record notification status for %s: %v", c.ID, err)
@@ -221,5 +251,42 @@ func auditCaseView(c domain.PqrCase) map[string]any {
 		"subject": c.Subject, "areaRouting": c.AreaRouting, "slaDeadline": c.SlaDeadline, "slaBusinessDays": c.SlaBusinessDays,
 		"aiSummary": c.AiSummary, "finalResponse": c.FinalResponse, "securityFlags": c.SecurityFlags,
 		"closedByUserId": c.ClosedByUserID, "closedByLabel": c.ClosedByLabel, "createdAt": c.CreatedAt, "closedAt": c.ClosedAt,
+		"isAnonymous": c.IsAnonymous, "proposedAt": c.ProposedAt, "conformityDeadline": c.ConformityDeadline,
+		"reopenCount": c.ReopenCount, "objectionReason": c.ObjectionReason, "objectedAt": c.ObjectedAt,
+		"secondReviewCompleted": c.SecondReviewCompleted, "priorResponses": c.PriorResponses, "closureReason": c.ClosureReason,
+	}
+}
+
+// responseEmail builds the petitioner's response email: the approved Markdown
+// rendered as clean HTML plus a plain-text part without markup and, while the
+// conformity window is open, the two follow-up links.
+func (d *Deps) responseEmail(c domain.PqrCase, company, remitterName string) notify.Email {
+	letter := strings.ReplaceAll(c.FinalResponse, ai.RemitterPlaceholder, remitterName)
+	subject := fmt.Sprintf("Respuesta a su PQR %s — %s", c.RadicadoNumber, company)
+	footer := "Radicado: " + c.RadicadoNumber + "\nEsta respuesta fue revisada y aprobada por un especialista de " + company + "."
+	var actions []notify.Action
+	switch {
+	case c.ClosureReason == domain.ClosureSecondReview:
+		subject = fmt.Sprintf("Respuesta complementaria a su PQR %s — %s", c.RadicadoNumber, company)
+		footer += "\nEsta respuesta complementaria atiende la inconformidad que usted manifestó y cierra el trámite de su solicitud."
+	case c.Status == domain.StatusProposedResolution:
+		confirm, object := d.FeedbackURLs(c)
+		if confirm != "" {
+			actions = []notify.Action{
+				{Label: "Confirmar conformidad y cerrar el caso", URL: confirm, Color: "#059669"},
+				{Label: "Presentar objeción / Solicitar aclaración", URL: object, Color: "#b45309"},
+			}
+			footer += fmt.Sprintf("\nTiene hasta el %s para confirmar su conformidad o presentar una objeción. Si no recibimos respuesta en ese plazo, el caso se cerrará.",
+				fmtDeadline(c.ConformityDeadline))
+		}
+	}
+	text := notify.MarkdownToText(letter)
+	for _, a := range actions {
+		text += "\n\n" + a.Label + ":\n" + a.URL
+	}
+	text += "\n\n---\n" + footer
+	return notify.Email{
+		Kind: "REMITTER_RESPONSE", Subject: subject, Text: text,
+		HTML: notify.Layout(subject, notify.MarkdownToHTML(letter), actions, footer),
 	}
 }

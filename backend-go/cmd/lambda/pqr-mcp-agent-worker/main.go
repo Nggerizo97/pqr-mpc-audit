@@ -18,6 +18,11 @@ func main() {
 	}
 	w := &service.Worker{Deps: d}
 	lambda.Start(func(ctx context.Context, ev bootstrap.WorkerEvent) error {
+		if ev.Kind == bootstrap.WorkerObjectionAudit {
+			err := w.AuditObjection(ctx, ev.TenantID, ev.CaseID)
+			log.Printf("worker: case=%s objection-audit err=%v", ev.CaseID, err)
+			return err
+		}
 		return w.Process(ctx, ev.TenantID, ev.CaseID)
 	})
 }

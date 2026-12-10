@@ -6,6 +6,10 @@ const statusStyles: Record<CaseStatus, string> = {
   ANALYZING: "bg-amber-50 text-amber-800 ring-amber-300 animate-pulse",
   READY_FOR_REVIEW: "bg-indigo-50 text-indigo-700 ring-indigo-300",
   AWAITING_INFO: "bg-amber-50 text-amber-800 ring-amber-300",
+  PROPOSED_RESOLUTION: "bg-sky-50 text-sky-800 ring-sky-300",
+  OBJECTED: "bg-orange-50 text-orange-800 ring-orange-300",
+  CLOSED_CONFIRMED: "bg-emerald-50 text-emerald-700 ring-emerald-300",
+  CLOSED_EXPIRED: "bg-emerald-50 text-emerald-700 ring-emerald-300",
   WITHDRAWN: "bg-zinc-100 text-zinc-600 ring-zinc-300",
   CLOSED: "bg-emerald-50 text-emerald-700 ring-emerald-300",
   REJECTED_SECURITY: "bg-rose-50 text-rose-700 ring-rose-300",
@@ -17,6 +21,10 @@ const statusLabel: Record<CaseStatus, string> = {
   ANALYZING: "MCP analyzing…",
   READY_FOR_REVIEW: "Ready for review",
   AWAITING_INFO: "Waiting for petitioner",
+  PROPOSED_RESOLUTION: "Response sent · awaiting conformity",
+  OBJECTED: "Objected · second review",
+  CLOSED_CONFIRMED: "Closed · confirmed",
+  CLOSED_EXPIRED: "Closed · no objection",
   WITHDRAWN: "Closed · withdrawn",
   CLOSED: "Closed",
   REJECTED_SECURITY: "Rejected · security",
@@ -44,8 +52,16 @@ export function LegalBadge({ type }: { type?: LegalType }) {
 }
 
 /** Business-day countdown to the legal deadline (Ley 1755/2015). */
-export function SlaBadge({ deadline, remaining, closed, paused }: { deadline?: string; remaining: number; closed?: boolean; paused?: boolean }) {
+export function SlaBadge({ deadline, remaining, closed, paused, answered }: { deadline?: string; remaining: number; closed?: boolean; paused?: boolean; answered?: boolean }) {
   if (!deadline) return <span className="text-xs text-slate-400">SLA pending</span>;
+  if (answered && !closed) {
+    return (
+      <span title="The response was issued; the legal deadline no longer runs" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+        <span aria-hidden>✓</span>
+        Answered {remaining >= 0 ? `with ${remaining} business days to spare` : `${-remaining} business days late`} · due {fmtDate(deadline)}
+      </span>
+    );
+  }
   if (paused && !closed) {
     return (
       <span title="Legal term suspended while the petitioner completes the request (Ley 1755 art. 17)" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">

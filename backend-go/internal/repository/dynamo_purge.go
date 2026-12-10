@@ -112,8 +112,22 @@ func (s *DynamoStore) PurgeTenant(ctx context.Context, tenantID, anonRef string)
 	}
 	r.ApiKeys = len(keys)
 
-	cases, err := s.idsByTenant(ctx, s.t.PqrCase, tenantID)
-	if err != nil {
+	var caseRows []struct {
+		ID        string `dynamodbav:"id"`
+		LookupKey string `dynamodbav:"lookupKey"`
+	}
+	if err := s.query(ctx, s.t.PqrCase, IndexByTenant, "tenantId", tenantID, &caseRows); err != nil {
+		return r, err
+	}
+	cases, lookups := make([]string, 0, len(caseRows)), []string{}
+	for _, c := range caseRows {
+		cases = append(cases, c.ID)
+		if c.LookupKey != "" {
+			lookups = append(lookups, "LOOKUP#"+c.LookupKey)
+		}
+	}
+	// Public lookup markers first: once a case is gone its PIN must resolve to nothing.
+	if err := s.batchDelete(ctx, s.t.Tenant, lookups); err != nil {
 		return r, err
 	}
 	for _, c := range cases {

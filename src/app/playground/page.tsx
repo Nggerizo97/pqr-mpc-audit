@@ -128,6 +128,10 @@ function Playground() {
           </dl>
           <pre className="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-3 text-[11px] leading-relaxed text-slate-200">{curl}</pre>
           <p className="mt-2 text-xs text-slate-500">
+            Only <code>subject</code> and <code>body</code> are required. Send <code>&quot;isAnonymous&quot;: true</code> (or no <code>remitterEmail</code>) for an
+            anonymous PQR: the response includes a <code>lookupPin</code> to show the petitioner, who follows the case at <code>/consulta</code>.
+          </p>
+          <p className="mt-2 text-xs text-slate-500">
             Responses: <b>202</b> accepted · <b>401</b> invalid key · <b>402</b> no credits · <b>413</b> over 5 MB · <b>422</b> unsafe attachment.
             Keys are shown only once and are never displayed again.
           </p>
@@ -149,7 +153,7 @@ function Playground() {
           {history.length === 0 && <p className="text-sm text-slate-500">No requests yet.</p>}
           <ul className="space-y-2">
             {history.map((h, i) => {
-              const b = h.body as { caseId?: string; result?: { caseId?: string } };
+              const b = h.body as { caseId?: string; radicadoNumber?: string; lookupPin?: string; lookupUrl?: string; result?: { caseId?: string } };
               const caseId = b?.caseId ?? b?.result?.caseId;
               return (
                 <li key={i} className="rounded-lg border border-slate-200 p-3">
@@ -162,6 +166,14 @@ function Playground() {
                     {caseId && <Link href="/dashboard" className="ml-auto text-indigo-600 hover:underline">Open in inbox →</Link>}
                     {h.status === 402 && <Link href="/billing" className="ml-auto font-medium text-amber-700 hover:underline">Buy credits →</Link>}
                   </div>
+                  {b?.lookupPin && (
+                    <p className="mb-2 rounded-md bg-violet-50 px-2 py-1.5 text-xs text-violet-900">
+                      Anonymous PQR: the petitioner follows it with <span className="font-mono">{b.radicadoNumber}</span> + PIN{" "}
+                      <span className="font-mono font-semibold tracking-widest">{b.lookupPin}</span> on{" "}
+                      <Link href={`/consulta?radicado=${encodeURIComponent(b.radicadoNumber ?? "")}`} className="underline">the lookup page</Link>.
+                      Show both to the petitioner in your intake channel.
+                    </p>
+                  )}
                   <pre className="max-h-48 overflow-auto rounded bg-slate-50 p-2 text-[11px]">{JSON.stringify(h.body, null, 2)}</pre>
                 </li>
               );
@@ -197,7 +209,7 @@ const reasonText: Record<string, string> = {
   IRRELEVANT_DOCUMENT: "This is not a PQR (wrong file, meme, selfie or spam). It was kept out of the specialists' queues and quarantined; the credit was retained as anti-spam protection.",
   SECURITY_BLOCKED: "The content was blocked by the AI security guardrail.",
   SCANNED_PDF_OCR_UNAVAILABLE: "Scanned PDFs need OCR, which is only available in the AWS deployment.",
-  MISSING_REQUIRED_FIELDS: "The document must include the sender's email, a subject and a description.",
+  MISSING_REQUIRED_FIELDS: "The document must include a subject and a description. (The sender's email is optional: without one the PQR is filed as anonymous with a lookup PIN.)",
   NO_CREDITS: "No credits left. Buy credits to keep processing documents.",
   FILE_TOO_LARGE: "Files are limited to 5 MB.",
   MALFORMED_DOCUMENT: "The document is damaged or not a valid Office file.",

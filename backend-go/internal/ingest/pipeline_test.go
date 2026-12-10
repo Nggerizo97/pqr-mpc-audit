@@ -88,7 +88,7 @@ func TestPipelineRejectsAndQuarantines(t *testing.T) {
 	cases := map[string][]byte{
 		ReasonExecutable:    []byte("MZ\x90\x00 fake docx"),
 		ReasonMacros:        zipOf(t, map[string]string{"word/document.xml": "<w:document/>", "word/vbaProject.bin": "x"}),
-		ReasonMissingFields: []byte("Una queja sin correo del remitente, por favor revisar."),
+		ReasonMissingFields: []byte("hola\nqueja\ncobro\ndoble\nmalo\nya pago"), // no line long enough for a subject
 		ReasonPdfActive:     []byte("%PDF-1.7\n<< /OpenAction << /S /JavaScript /JS (x) >> >>"),
 	}
 	n := 10
