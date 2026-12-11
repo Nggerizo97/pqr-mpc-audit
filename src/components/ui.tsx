@@ -1,4 +1,7 @@
+"use client";
+
 import { cx } from "@/lib/format";
+import { useI18n } from "./LanguageProvider";
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -12,6 +15,7 @@ export function Spinner({ className }: { className?: string }) {
 export function Alert({ tone = "error", title, children, onClose }: {
   tone?: "error" | "success" | "info" | "warning"; title?: string; children: React.ReactNode; onClose?: () => void;
 }) {
+  const { t } = useI18n();
   const styles = {
     error: "border-rose-200 bg-rose-50 text-rose-800",
     success: "border-emerald-200 bg-emerald-50 text-emerald-800",
@@ -27,7 +31,7 @@ export function Alert({ tone = "error", title, children, onClose }: {
         <div className={cx(title && "mt-0.5")}>{children}</div>
       </div>
       {onClose && (
-        <button onClick={onClose} aria-label="Cerrar" className="shrink-0 opacity-60 hover:opacity-100">✕</button>
+        <button onClick={onClose} aria-label={t.common.close} className="shrink-0 opacity-60 hover:opacity-100">✕</button>
       )}
     </div>
   );

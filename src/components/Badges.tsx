@@ -1,5 +1,9 @@
+"use client";
+
 import type { AreaWeight, CaseStatus, LegalType } from "@/lib/types";
 import { cx, fmtDate } from "@/lib/format";
+import { useI18n } from "./LanguageProvider";
+import { legalTypeLabel, statusLabel } from "@/lib/i18n";
 
 const statusStyles: Record<CaseStatus, string> = {
   RECEIVED: "bg-slate-100 text-slate-700 ring-slate-300",
@@ -16,28 +20,10 @@ const statusStyles: Record<CaseStatus, string> = {
   REJECTED_IRRELEVANT: "bg-zinc-100 text-zinc-600 ring-zinc-300",
 };
 
-const statusLabel: Record<CaseStatus, string> = {
-  RECEIVED: "Radicada",
-  ANALYZING: "En análisis IA",
-  READY_FOR_REVIEW: "Lista para revisión",
-  AWAITING_INFO: "Requiere aclaración",
-  PROPOSED_RESOLUTION: "En ventana de conformidad",
-  OBJECTED: "Objetada (2.ª revisión)",
-  CLOSED_CONFIRMED: "Cerrada (conforme)",
-  CLOSED_EXPIRED: "Cerrada (término vencido)",
-  WITHDRAWN: "Cerrada (desistimiento)",
-  CLOSED: "Cerrada (conforme)",
-  REJECTED_SECURITY: "Rechazada (seguridad)",
-  REJECTED_IRRELEVANT: "Descartada (no es PQR)",
-};
-
-const statusExtraLabels: Record<string, string> = {
-  NEEDS_CLARIFICATION: "Requiere aclaración",
-};
-
 export function StatusBadge({ status }: { status: CaseStatus }) {
+  const { t } = useI18n();
   const style = statusStyles[status] ?? "bg-amber-50 text-amber-800 ring-amber-300";
-  const label = statusLabel[status] ?? statusExtraLabels[status] ?? status;
+  const label = statusLabel(t, status);
   return (
     <span className={cx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", style)}>
       {label}
@@ -54,40 +40,33 @@ const legalStyles: Record<LegalType, string> = {
   RECURSO: "bg-fuchsia-100 text-fuchsia-800",
 };
 
-const legalLabel: Record<LegalType, string> = {
-  PETICION: "PETICIÓN",
-  PETICION_DOCUMENTOS: "DOCUMENTOS (10 d)",
-  CONSULTA: "CONSULTA (30 d)",
-  QUEJA: "QUEJA",
-  RECLAMO: "RECLAMO",
-  RECURSO: "RECURSO",
-};
-
 export function LegalBadge({ type }: { type?: LegalType }) {
+  const { t } = useI18n();
   if (!type) return null;
   return (
     <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold tracking-wide", legalStyles[type] ?? "bg-slate-100 text-slate-800")}>
-      {legalLabel[type] ?? type}
+      {legalTypeLabel(t, type)}
     </span>
   );
 }
 
 /** Conteo de días hábiles en Colombia hasta el vencimiento legal (Ley 1755/2015). */
 export function SlaBadge({ deadline, remaining, closed, paused, answered }: { deadline?: string; remaining: number; closed?: boolean; paused?: boolean; answered?: boolean }) {
-  if (!deadline) return <span className="text-xs text-slate-400">SLA pendiente</span>;
+  const { t } = useI18n();
+  if (!deadline) return <span className="text-xs text-slate-400">{t.sla.pending}</span>;
   if (answered && !closed) {
     return (
-      <span title="La respuesta ya fue emitida; el término legal se detuvo" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+      <span title={t.sla.answeredTitle} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
         <span aria-hidden>✓</span>
-        Respondida {remaining >= 0 ? `con ${remaining} días hábiles de margen` : `con ${-remaining} días hábiles de retraso`} · vencía {fmtDate(deadline)}
+        {t.sla.answered(remaining, fmtDate(deadline))}
       </span>
     );
   }
   if (paused && !closed) {
     return (
-      <span title="Término legal suspendido mientras el peticionario completa la solicitud (Ley 1755, art. 17)" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+      <span title={t.sla.pausedTitle} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
         <span aria-hidden>⏸</span>
-        En pausa · {remaining} días hábiles restantes al reanudar
+        {t.sla.paused(remaining)}
       </span>
     );
   }
@@ -101,12 +80,12 @@ export function SlaBadge({ deadline, remaining, closed, paused, answered }: { de
           ? "bg-amber-100 text-amber-800"
           : "bg-emerald-100 text-emerald-800";
   const label = closed
-    ? `Cerrada · vencimiento ${fmtDate(deadline)}`
+    ? t.sla.closed(fmtDate(deadline))
     : remaining < 0
-      ? `Vencida (${-remaining} días hábiles)`
-      : `Días hábiles restantes: ${remaining} · vence ${fmtDate(deadline)}`;
+      ? t.sla.overdue(-remaining)
+      : t.sla.left(remaining, fmtDate(deadline));
   return (
-    <span title="Días hábiles en Colombia (excluye fines de semana y festivos nacionales)" className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", tone)}>
+    <span title={t.sla.title} className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", tone)}>
       <span aria-hidden>⏱</span>
       {label}
     </span>
@@ -117,7 +96,8 @@ const pillColors = ["bg-indigo-500", "bg-teal-500", "bg-amber-500", "bg-rose-500
 
 /** Pastillas ponderadas de enrutamiento multiárea y barra apilada. */
 export function RoutingPills({ routing }: { routing: AreaWeight[] | null }) {
-  if (!routing?.length) return <span className="text-xs text-slate-400">Sin enrutar aún</span>;
+  const { t } = useI18n();
+  if (!routing?.length) return <span className="text-xs text-slate-400">{t.badges.notRouted}</span>;
   return (
     <div className="space-y-1.5">
       <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -138,8 +118,9 @@ export function RoutingPills({ routing }: { routing: AreaWeight[] | null }) {
 }
 
 export function SecurityStatusBadge({ flags }: { flags: string[] }) {
+  const { t } = useI18n();
   if (!flags?.length)
-    return <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">🛡 Controles de seguridad aprobados</span>;
+    return <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">{t.badges.securityOk}</span>;
   return (
     <div className="flex flex-wrap gap-1">
       {flags.map((f) => (

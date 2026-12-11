@@ -7,6 +7,8 @@ import { api, authApi, errorText, session, type Session } from "@/lib/api";
 import type { DepartmentArea, Me } from "@/lib/types";
 import { cx } from "@/lib/format";
 import { Alert, Logo } from "./ui";
+import { LanguageToggle, useI18n } from "./LanguageProvider";
+import { roleLabel } from "@/lib/i18n";
 
 interface ShellCtx {
   me: Me | null;
@@ -33,11 +35,11 @@ export function useSession() {
 }
 
 const nav = [
-  { href: "/dashboard", label: "Bandeja PQR", admin: false },
-  { href: "/playground", label: "Consola de pruebas", admin: true },
-  { href: "/billing", label: "Facturación", admin: true },
-  { href: "/settings", label: "Configuración", admin: true },
-];
+  { href: "/dashboard", key: "dashboard", admin: false },
+  { href: "/playground", key: "playground", admin: true },
+  { href: "/billing", key: "billing", admin: true },
+  { href: "/settings", key: "settings", admin: true },
+] as const;
 
 export function AppShell({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
   const s = useSession();
@@ -46,6 +48,7 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
   const mounted = useSyncExternalStore(noop, () => true, () => false);
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { t } = useI18n();
 
   const refreshMe = useCallback(
     () => api.me().then((m) => { setMe(m); setError(null); }, (e: unknown) => setError(errorText(e))),
@@ -63,7 +66,7 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
     return () => window.removeEventListener("pqr-credits", onCredits);
   }, [s, router, refreshMe]);
 
-  if (!mounted || !s) return <div className="grid min-h-screen place-items-center text-sm text-slate-500">Cargando…</div>;
+  if (!mounted || !s) return <div className="grid min-h-screen place-items-center text-sm text-slate-500">{t.common.loading}</div>;
 
   const isAdmin = s.role === "ADMIN";
   const credits = me?.tenant.creditsBalance ?? 0;
@@ -77,42 +80,42 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
               {nav.filter((n) => isAdmin || !n.admin).map((n) => (
                 <Link key={n.href} href={n.href}
                   className={cx("whitespace-nowrap rounded-md px-3 py-1.5 text-sm", path === n.href ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-100")}>
-                  {n.label}
+                  {t.shell.nav[n.key]}
                 </Link>
               ))}
             </nav>
             <div className="ml-auto flex items-center gap-3">
+              <LanguageToggle />
               {isAdmin && (
-                <Link href="/billing" title="Créditos PQR disponibles"
+                <Link href="/billing" title={t.shell.creditsTitle}
                   className={cx("rounded-full px-3 py-1 text-xs font-semibold", credits === 0 ? "bg-rose-100 text-rose-700" : credits <= 2 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800")}>
-                  {credits} {credits === 1 ? "crédito" : "créditos"}
+                  {t.shell.credits(credits)}
                 </Link>
               )}
               <div className="hidden text-right text-xs leading-tight lg:block">
                 <div className="font-medium text-slate-800">{me?.tenant.companyName ?? s.companyName}</div>
                 <div className="text-slate-500">
                   {s.emailMasked} · <span className={cx("font-semibold", isAdmin ? "text-indigo-600" : "text-teal-600")}>
-                    {isAdmin ? "Administrador" : `Especialista de área${me?.user.areaName ? ` · ${me.user.areaName}` : ""}`}
+                    {roleLabel(t, isAdmin ? "ADMIN" : "SPECIALIST", me?.user.areaName)}
                   </span>
                 </div>
               </div>
               <button onClick={async () => { await authApi.signOut(); router.replace("/"); }}
                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100">
-                Cerrar sesión
+                {t.shell.signOut}
               </button>
             </div>
           </div>
         </header>
         {error && (
           <div className="mx-auto mt-4 max-w-7xl px-4">
-            <Alert title="Problema de conexión">{error}</Alert>
+            <Alert title={t.shell.connectionProblem}>{error}</Alert>
           </div>
         )}
         {me?.tenant.accountStatus === "CANCELED" && (
           <div className="mx-auto mt-4 max-w-7xl px-4">
-            <Alert tone="warning" title="Servicio cancelado · solo lectura">
-              Ya no se reciben nuevas PQR y todas las API Keys fueron revocadas. Tu historial de casos, el libro contable y la bitácora
-              de auditoría permanecen disponibles para cumplimiento legal.{isAdmin && " Puedes eliminar la cuenta permanentemente en Configuración → Zona de peligro."}
+            <Alert tone="warning" title={t.shell.canceledTitle}>
+              {t.shell.canceledBody}{isAdmin && t.shell.canceledAdmin}
             </Alert>
           </div>
         )}
@@ -125,12 +128,13 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
 }
 
 function Restricted() {
+  const { t } = useI18n();
   return (
     <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
       <p className="text-3xl">🔒</p>
-      <h1 className="mt-2 text-lg font-semibold">Solo para administradores</h1>
-      <p className="mt-1 text-sm text-slate-600">Tu cuenta de especialista de área te permite revisar y aprobar las PQR enrutadas a tu departamento.</p>
-      <Link href="/dashboard" className="mt-4 inline-block rounded-md bg-slate-900 px-4 py-2 text-sm text-white">Ir a la Bandeja PQR</Link>
+      <h1 className="mt-2 text-lg font-semibold">{t.shell.restrictedTitle}</h1>
+      <p className="mt-1 text-sm text-slate-600">{t.shell.restrictedBody}</p>
+      <Link href="/dashboard" className="mt-4 inline-block rounded-md bg-slate-900 px-4 py-2 text-sm text-white">{t.shell.goInbox}</Link>
     </div>
   );
 }
@@ -152,13 +156,14 @@ export function Card({ title, actions, children, className }: { title?: React.Re
 export function Modal({ open, onClose, title, children, dismissible = true }: {
   open: boolean; onClose: () => void; title: string; children: React.ReactNode; dismissible?: boolean;
 }) {
+  const { t } = useI18n();
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/50 p-4" onClick={dismissible ? onClose : undefined}>
       <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
           <h3 className="font-semibold text-slate-900">{title}</h3>
-          {dismissible && <button onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600">✕</button>}
+          {dismissible && <button onClick={onClose} aria-label={t.common.close} className="text-slate-400 hover:text-slate-600">✕</button>}
         </div>
         <div className="p-5">{children}</div>
       </div>

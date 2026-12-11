@@ -7,41 +7,40 @@ import { Alert, Field, inputCls, Logo, Spinner } from "@/components/ui";
 import { ApiError, errorText, publicApi } from "@/lib/api";
 import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 import type { PublicCase } from "@/lib/types";
+import { LanguageToggle, useI18n } from "@/components/LanguageProvider";
 
 // Public lookup portal for petitioners (no sign-in). Anonymous petitioners use
 // their tracking number (radicado) + PIN; the response email links carry a
 // signed token instead. Opening a link never confirms or objects by itself:
 // the petitioner must press a button (mail scanners prefetch links).
 
-const statusES: Record<PublicCase["status"], { label: string; tone: string }> = {
-  IN_REVIEW: { label: "En trámite", tone: "bg-indigo-50 text-indigo-800 ring-indigo-200" },
-  AWAITING_INFO: { label: "Requiere aclaración", tone: "bg-amber-50 text-amber-900 ring-amber-200" },
-  PROPOSED_RESOLUTION: { label: "En ventana de conformidad", tone: "bg-sky-50 text-sky-900 ring-sky-200" },
-  OBJECTED: { label: "Objetada (2.ª revisión)", tone: "bg-orange-50 text-orange-900 ring-orange-200" },
-  CLOSED_CONFIRMED: { label: "Cerrada (conforme)", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
-  CLOSED_EXPIRED: { label: "Cerrada (término vencido)", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
-  CLOSED: { label: "Cerrada (conforme)", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
-  WITHDRAWN: { label: "Cerrada (desistimiento)", tone: "bg-zinc-100 text-zinc-700 ring-zinc-200" },
-  NOT_PROCESSED: { label: "No tramitada", tone: "bg-zinc-100 text-zinc-700 ring-zinc-200" },
-};
-
-const closureES: Record<string, string> = {
-  CITIZEN_CONFIRMED: "Usted confirmó su conformidad con la respuesta.",
-  WINDOW_EXPIRED: "El plazo para manifestar inconformidad terminó sin objeciones.",
-  SECOND_REVIEW: "Se emitió una respuesta complementaria tras la segunda revisión de su objeción.",
+const statusTone: Record<PublicCase["status"], string> = {
+  IN_REVIEW: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  AWAITING_INFO: "bg-amber-50 text-amber-900 ring-amber-200",
+  PROPOSED_RESOLUTION: "bg-sky-50 text-sky-900 ring-sky-200",
+  OBJECTED: "bg-orange-50 text-orange-900 ring-orange-200",
+  CLOSED_CONFIRMED: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  CLOSED_EXPIRED: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  CLOSED: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  WITHDRAWN: "bg-zinc-100 text-zinc-700 ring-zinc-200",
+  NOT_PROCESSED: "bg-zinc-100 text-zinc-700 ring-zinc-200",
 };
 
 export default function ConsultaPage() {
+  const { t } = useI18n();
   return (
     <main className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
           <Logo />
-          <span className="text-xs text-slate-500">Consulta pública de PQR</span>
+          <span className="flex items-center gap-3">
+            <span className="hidden text-xs text-slate-500 sm:inline">{t.consulta.headerTag}</span>
+            <LanguageToggle />
+          </span>
         </div>
       </header>
       <div className="mx-auto max-w-3xl px-4 py-8">
-        <Suspense fallback={<p className="text-sm text-slate-500">Cargando…</p>}>
+        <Suspense fallback={<p className="text-sm text-slate-500">{t.common.loading}</p>}>
           <Consulta />
         </Suspense>
       </div>
@@ -51,6 +50,8 @@ export default function ConsultaPage() {
 
 function Consulta() {
   const params = useSearchParams();
+  const { t } = useI18n();
+  const C = t.consulta;
   const [initialToken] = useState(() => params.get("token") ?? "");
   const [initialRadicado] = useState(() => params.get("radicado") ?? "");
   const [initialMode] = useState<"confirm" | "object" | null>(() => {
@@ -74,9 +75,7 @@ function Consulta() {
       if (r.case.feedbackToken) setToken(r.case.feedbackToken);
     } catch (e) {
       setData(null);
-      setErr(e instanceof ApiError && e.status === 404
-        ? "No encontramos una solicitud con ese número de radicado y PIN. Revise ambos datos."
-        : e instanceof ApiError && e.status === 401 ? "El enlace no es válido o expiró para ese número de radicado. Puede consultar con su PIN." : errorText(e));
+      setErr(e instanceof ApiError && e.status === 404 ? "notFound" : e instanceof ApiError && e.status === 401 ? "badLink" : errorText(e));
     } finally {
       setBusy(null);
     }
@@ -103,9 +102,7 @@ function Consulta() {
     try {
       const r = await publicApi.feedback(data.radicadoNumber, token, action, reason);
       setData(r.case);
-      setDone(action === "CONFIRM"
-        ? "Gracias. Registramos su conformidad y el caso quedó cerrado."
-        : "Recibimos su objeción. Un segundo nivel de revisión analizará los puntos que plantea y le enviaremos una respuesta complementaria.");
+      setDone(action === "CONFIRM" ? "confirmed" : "objected");
     } catch (e) {
       const body = e instanceof ApiError ? (e.body as { case?: PublicCase } | undefined) : undefined;
       if (body?.case) setData(body.case);
@@ -118,41 +115,37 @@ function Consulta() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-semibold text-slate-900">Consulte su PQR</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Vea el estado de su petición, queja o reclamo y la respuesta oficial. Si la presentó de forma anónima o sin correo
-          electrónico, use el número de radicado y el PIN que recibió al radicarla.
-        </p>
+        <h1 className="text-2xl font-semibold text-slate-900">{C.title}</h1>
+        <p className="mt-1 text-sm text-slate-600">{C.intro}</p>
       </div>
 
       {(!initialToken || (!!err && !data)) && (
         <form onSubmit={(e) => { e.preventDefault(); void lookup({ pin }, radicado); }}
           className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[1fr_180px_auto] sm:items-end">
-          <Field label="Número de radicado">
+          <Field label={C.radicado}>
             <input required className={inputCls} placeholder="PQR-2026-00012" value={radicado} autoComplete="off"
               onChange={(e) => setRadicado(e.target.value)} />
           </Field>
-          <Field label="PIN">
+          <Field label={C.pin}>
             <input required className={cx(inputCls, "font-mono uppercase tracking-widest")} placeholder="AB3K9Z" maxLength={8}
               autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value)} />
           </Field>
           <button type="submit" disabled={!!busy}
             className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
-            {busy === "lookup" && <Spinner />} Consultar
+            {busy === "lookup" && <Spinner />} {C.lookup}
           </button>
         </form>
       )}
 
-      {busy === "lookup" && initialToken && <p className="flex items-center gap-2 text-sm text-slate-500"><Spinner /> Consultando su caso…</p>}
-      {err && <Alert>{err}</Alert>}
-      {done && <Alert tone="success">{done}</Alert>}
+      {busy === "lookup" && initialToken && <p className="flex items-center gap-2 text-sm text-slate-500"><Spinner /> {C.looking}</p>}
+      {/* Known outcomes are stored as keys so they follow a language switch. */}
+      {err && <Alert>{err === "notFound" ? C.notFound : err === "badLink" ? C.badLink : err}</Alert>}
+      {done && <Alert tone="success">{done === "confirmed" ? C.confirmed : C.objected}</Alert>}
 
       {data && <CaseCard c={data} initialMode={initialMode}
         busy={busy} canAct={!!token} onFeedback={feedback} />}
 
-      <p className="text-xs text-slate-500">
-        No comparta su PIN ni los enlaces de su correo: permiten consultar su caso y responder por usted.
-      </p>
+      <p className="text-xs text-slate-500">{C.warning}</p>
     </div>
   );
 }
@@ -163,7 +156,10 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
 }) {
   const [mode, setMode] = useState<"confirm" | "object" | null>(initialMode);
   const [reason, setReason] = useState("");
-  const st = statusES[c.status] ?? statusES.IN_REVIEW;
+  const { t } = useI18n();
+  const C = t.consulta;
+  const tone = statusTone[c.status] ?? statusTone.IN_REVIEW;
+  const label = C.statuses[c.status] ?? c.status;
   return (
     <article className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -171,28 +167,27 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
           <p className="font-mono text-sm text-slate-500">{c.radicadoNumber}</p>
           {c.subject && <h2 className="mt-0.5 text-lg font-semibold text-slate-900">{c.subject}</h2>}
           <p className="text-sm text-slate-500">
-            {c.company}{c.legalType ? ` · ${c.legalType}` : ""} · radicada el {fmtDate(c.filedAt)}
+            {c.company}{c.legalType ? ` · ${C.legalNouns[c.legalType] ?? c.legalType}` : ""} · {C.filedOn(fmtDate(c.filedAt))}
           </p>
         </div>
-        <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset", st.tone)}>{st.label}</span>
+        <span className={cx("rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset", tone)}>{label}</span>
       </div>
 
       {c.status === "IN_REVIEW" && c.slaDeadline && (
         <p className="text-sm text-slate-700">
-          Fecha máxima de respuesta: <b>{fmtDate(c.slaDeadline)}</b>
-          {typeof c.businessDaysRemaining === "number" && c.businessDaysRemaining >= 0 && ` (${c.businessDaysRemaining} días hábiles)`}.
+          {C.dueA}<b>{fmtDate(c.slaDeadline)}</b>
+          {typeof c.businessDaysRemaining === "number" && c.businessDaysRemaining >= 0 && C.dueDays(c.businessDaysRemaining)}.
         </p>
       )}
       {c.status === "NOT_PROCESSED" && (
-        <p className="text-sm text-slate-700">El documento recibido no contenía una solicitud que se pudiera tramitar. Puede presentarla nuevamente.</p>
+        <p className="text-sm text-slate-700">{C.notProcessed}</p>
       )}
       {c.clarificationRequest && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-          <p className="font-semibold">Necesitamos que complete su solicitud</p>
+          <p className="font-semibold">{C.completeTitle}</p>
           <p className="mt-1 whitespace-pre-wrap">{c.clarificationRequest.message}</p>
           <p className="mt-2 text-xs">
-            Envíe la información por el mismo canal en que radicó, indicando el número de radicado, a más tardar el{" "}
-            <b>{fmtDate(c.clarificationRequest.respondBy)}</b>. Mientras tanto el plazo de respuesta está suspendido (Ley 1755 de 2015, art. 17).
+            {C.completeA}<b>{fmtDate(c.clarificationRequest.respondBy)}</b>{C.completeB}
           </p>
         </div>
       )}
@@ -200,13 +195,13 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
       {c.response && (
         <section>
           <h3 className="text-sm font-semibold text-slate-900">
-            {c.closureReason === "SECOND_REVIEW" ? "Respuesta complementaria (segunda revisión)" : "Respuesta oficial"}
+            {c.closureReason === "SECOND_REVIEW" ? C.supplemental : C.official}
             {c.responseIssuedAt && <span className="ml-2 font-normal text-slate-500">· {fmtDateTime(c.responseIssuedAt)}</span>}
           </h3>
           <Markdown text={c.response} className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800" />
           {c.previousResponse && (
             <details className="mt-2">
-              <summary className="cursor-pointer text-xs font-medium text-slate-500">Ver la respuesta anterior</summary>
+              <summary className="cursor-pointer text-xs font-medium text-slate-500">{C.previous}</summary>
               <Markdown text={c.previousResponse} className="mt-2 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-600" />
             </details>
           )}
@@ -215,51 +210,49 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
 
       {c.status === "OBJECTED" && (
         <p className="text-sm text-orange-900">
-          Recibimos su objeción{c.objectedAt ? ` (${fmtDateTime(c.objectedAt)})` : ""}. El caso no se cerrará hasta que un segundo nivel de
-          revisión emita una respuesta complementaria motivada.
+          {C.objectedA}{c.objectedAt ? ` (${fmtDateTime(c.objectedAt)})` : ""}{C.objectedB}
         </p>
       )}
-      {c.closureReason && <p className="text-sm text-emerald-800">✓ {closureES[c.closureReason]}</p>}
+      {c.closureReason && <p className="text-sm text-emerald-800">✓ {C.closure[c.closureReason]}</p>}
 
       {c.canGiveFeedback && (
         <section className="rounded-lg border border-sky-200 bg-sky-50 p-4">
           <p className="text-sm text-sky-950">
-            ¿Esta respuesta resuelve su solicitud? Tiene hasta el <b>{c.conformityDeadline ? fmtDateTime(c.conformityDeadline) : "—"}</b>{" "}
-            para confirmar o presentar una objeción. Si no responde, el caso se cerrará.
+            {C.feedbackA}<b>{c.conformityDeadline ? fmtDateTime(c.conformityDeadline) : "—"}</b>{C.feedbackB}
           </p>
           {!canAct ? (
-            <p className="mt-2 text-xs text-sky-900">Consulte con su número de radicado y PIN para responder.</p>
+            <p className="mt-2 text-xs text-sky-900">{C.usePin}</p>
           ) : mode === null ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <button onClick={() => setMode("confirm")} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
-                Confirmar conformidad y cerrar el caso
+                {C.confirmBtn}
               </button>
               <button onClick={() => setMode("object")} className="rounded-md border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50">
-                Presentar objeción / Solicitar aclaración
+                {C.objectBtn}
               </button>
             </div>
           ) : mode === "confirm" ? (
             <div className="mt-3 rounded-md bg-white p-3">
-              <p className="text-sm text-slate-700">Al confirmar, su caso quedará cerrado. ¿Está conforme con la respuesta?</p>
+              <p className="text-sm text-slate-700">{C.confirmQ}</p>
               <div className="mt-2 flex gap-2">
                 <button onClick={() => onFeedback("CONFIRM")} disabled={!!busy}
                   className="flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-                  {busy === "CONFIRM" && <Spinner />} Sí, estoy conforme
+                  {busy === "CONFIRM" && <Spinner />} {C.yes}
                 </button>
-                <button onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Volver</button>
+                <button onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.back}</button>
               </div>
             </div>
           ) : (
             <div className="mt-3 rounded-md bg-white p-3">
-              <Field label="¿Con qué no está de acuerdo o qué quedó sin resolver?" hint="Sea concreto: cada punto será revisado por un segundo nivel.">
+              <Field label={C.objectLabel} hint={C.objectHint}>
                 <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={5} maxLength={4000} className={inputCls} />
               </Field>
               <div className="mt-2 flex gap-2">
                 <button onClick={() => onFeedback("OBJECT", reason)} disabled={!!busy || reason.trim().length < 15}
                   className="flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-                  {busy === "OBJECT" && <Spinner />} Enviar objeción
+                  {busy === "OBJECT" && <Spinner />} {C.sendObjection}
                 </button>
-                <button onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Volver</button>
+                <button onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.back}</button>
               </div>
             </div>
           )}

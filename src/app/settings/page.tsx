@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
 import { Alert, Field, inputCls, Spinner } from "@/components/ui";
 import { api, authApi, errorText, session } from "@/lib/api";
-import type { ApiKey, AuditAction, AuditEntry, DepartmentArea, Role, UserView } from "@/lib/types";
+import type { ApiKey, AreaKind, AuditEntry, DepartmentArea, Role, UserView } from "@/lib/types";
 import { cx, fmtDateTime, maskKey } from "@/lib/format";
+import { useI18n } from "@/components/LanguageProvider";
+import { areaKindLabel, roleLabel } from "@/lib/i18n";
 
 export default function SettingsPage() {
   return (
@@ -19,6 +21,7 @@ export default function SettingsPage() {
 type Report = (ok: boolean, t: string) => void;
 
 function Settings() {
+  const { t } = useI18n();
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [auditTick, setAuditTick] = useState(0);
   const report: Report = (ok, t) => {
@@ -28,8 +31,8 @@ function Settings() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">Configuración del espacio de trabajo</h1>
-        <p className="text-sm text-slate-500">Solo visible para administradores. Cada cambio queda registrado en la bitácora de auditoría.</p>
+        <h1 className="text-xl font-semibold text-slate-900">{t.settings.title}</h1>
+        <p className="text-sm text-slate-500">{t.settings.sub}</p>
       </div>
       {msg && <Alert tone={msg.ok ? "success" : "error"} onClose={() => setMsg(null)}>{msg.t}</Alert>}
       <ApiKeys report={report} />
@@ -43,6 +46,8 @@ function Settings() {
 }
 
 function ApiKeys({ report }: { report: Report }) {
+  const { t } = useI18n();
+  const K = t.settings.keys;
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,7 +62,7 @@ function ApiKeys({ report }: { report: Report }) {
   async function mint() {
     setBusy(true);
     try {
-      const r = await api.mintKey(label || "Integración");
+      const r = await api.mintKey(label || K.defaultLabel);
       setRevealed({ raw: r.rawApiKey, prefix: r.apiKey.keyPrefix });
       setCopied(false);
       setLabel("");
@@ -71,36 +76,36 @@ function ApiKeys({ report }: { report: Report }) {
 
   function closeReveal() {
     setRevealed(null); // la clave completa sale de memoria; en adelante solo se muestra su prefijo
-    report(true, "API Key creada. A partir de ahora solo se mostrará su prefijo.");
+    report(true, K.created);
   }
 
   return (
-    <Card title="Seguridad / API Keys" actions={<span className="text-xs text-slate-500">Usadas por tus sistemas para radicar PQR vía webhook</span>}>
+    <Card title={K.title} actions={<span className="text-xs text-slate-500">{K.hint}</span>}>
       <div className="mb-3 flex gap-2">
-        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nombre de la clave (ej. Formulario web, CRM, Zendesk)" className={inputCls} />
+        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={K.labelPh} className={inputCls} />
         <button onClick={mint} disabled={busy} className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-60">
-          {busy && <Spinner />} Crear clave
+          {busy && <Spinner />} {K.create}
         </button>
       </div>
       <div className="-mx-4 -mb-4 overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th className="px-4 py-2">Clave</th><th className="px-4 py-2">Nombre</th><th className="px-4 py-2">Último uso</th><th className="px-4 py-2">Estado</th><th /></tr>
+            <tr><th className="px-4 py-2">{K.cols.key}</th><th className="px-4 py-2">{K.cols.name}</th><th className="px-4 py-2">{K.cols.lastUsed}</th><th className="px-4 py-2">{K.cols.status}</th><th /></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {keys.length === 0 && <tr><td colSpan={5} className="px-4 py-4 text-sm text-slate-500">Aún no hay claves creadas. Genera una para conectar tus canales de radicación.</td></tr>}
+            {keys.length === 0 && <tr><td colSpan={5} className="px-4 py-4 text-sm text-slate-500">{K.empty}</td></tr>}
             {keys.map((k) => (
               <tr key={k.id}>
                 <td className="px-4 py-2 font-mono text-xs">{maskKey(k.keyPrefix)}</td>
                 <td className="px-4 py-2">{k.label}</td>
-                <td className="px-4 py-2 text-slate-500">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : "Nunca"}</td>
-                <td className="px-4 py-2">{k.isActive ? <span className="text-emerald-700">Activa</span> : <span className="text-slate-400">Revocada</span>}</td>
+                <td className="px-4 py-2 text-slate-500">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : t.common.never}</td>
+                <td className="px-4 py-2">{k.isActive ? <span className="text-emerald-700">{K.active}</span> : <span className="text-slate-400">{K.revoked}</span>}</td>
                 <td className="px-4 py-2 text-right">
                   {k.isActive && (
                     <button onClick={async () => {
-                      if (!window.confirm(`¿Revocar "${k.label}"? Los sistemas que la usen dejarán de radicar de inmediato.`)) return;
-                      try { await api.revokeKey(k.id); await load(); report(true, "API Key revocada."); } catch (e) { report(false, errorText(e)); }
-                    }} className="text-xs text-rose-600 hover:underline">Revocar</button>
+                      if (!window.confirm(K.confirmRevoke(k.label))) return;
+                      try { await api.revokeKey(k.id); await load(); report(true, K.revokedMsg); } catch (e) { report(false, errorText(e)); }
+                    }} className="text-xs text-rose-600 hover:underline">{K.revoke}</button>
                   )}
                 </td>
               </tr>
@@ -109,16 +114,16 @@ function ApiKeys({ report }: { report: Report }) {
         </table>
       </div>
 
-      <Modal open={!!revealed} onClose={closeReveal} dismissible={false} title="Guarda tu nueva API Key">
+      <Modal open={!!revealed} onClose={closeReveal} dismissible={false} title={K.saveTitle}>
         {revealed && (
           <div className="space-y-3">
-            <Alert tone="warning">Esta es la única vez que se muestra la clave completa. Guárdala ahora en tu gestor de secretos.</Alert>
+            <Alert tone="warning">{K.onlyOnce}</Alert>
             <div className="flex gap-2">
               <code className="flex-1 select-all overflow-x-auto whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs">{revealed.raw}</code>
               <button onClick={async () => { await navigator.clipboard.writeText(revealed.raw); setCopied(true); }}
-                className="rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white">{copied ? "Copiada" : "Copiar"}</button>
+                className="rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white">{copied ? K.copied : K.copy}</button>
             </div>
-            <button onClick={closeReveal} className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white">Ya la guardé en un lugar seguro</button>
+            <button onClick={closeReveal} className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white">{K.stored}</button>
           </div>
         )}
       </Modal>
@@ -128,6 +133,8 @@ function ApiKeys({ report }: { report: Report }) {
 
 function Team({ report }: { report: Report }) {
   const { areas, me } = useMe();
+  const { t } = useI18n();
+  const T = t.settings.team;
   const [users, setUsers] = useState<UserView[]>([]);
   const [busy, setBusy] = useState(false);
   const blank = { fullName: "", email: "", role: "SPECIALIST" as Role, areaId: "", temporaryPassword: "" };
@@ -144,7 +151,7 @@ function Team({ report }: { report: Report }) {
       await api.invite({ ...form, areaId: form.role === "SPECIALIST" ? form.areaId || areas[0]?.id || "" : "" });
       setForm(blank);
       await load();
-      report(true, "Integrante agregado. Comparte la contraseña temporal por un canal seguro; definirá su contraseña permanente en su primer inicio de sesión.");
+      report(true, T.added);
     } catch (err) {
       report(false, errorText(err));
     } finally {
@@ -153,23 +160,26 @@ function Team({ report }: { report: Report }) {
   }
 
   return (
-    <Card title="Equipo y permisos" actions={<span className="text-xs text-slate-500">Cuentas de acceso individual al portal</span>}>
+    <Card title={T.title} actions={<span className="text-xs text-slate-500">{T.hint}</span>}>
       <div className="mb-4">
-        <Alert tone="info" title="¿Cómo funciona el acceso del equipo?">
-          <p>
-            Al agregar a un integrante, se aprovisiona directamente su cuenta de inicio de sesión en el portal (no necesita registrarse por separado;
-            definirá su contraseña permanente al ingresar por primera vez).
-          </p>
-          <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
-            <li><b>Administrador:</b> acceso total a todos los casos, configuración de áreas, equipo, API Keys, integraciones y facturación.</li>
-            <li><b>Especialista de área:</b> solo ve, revisa y responde las PQR asignadas a su departamento.</li>
-          </ul>
+        <Alert tone="info" title={T.calloutTitle}>
+          <p>{T.calloutBody}</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="rounded-md border border-indigo-200 bg-white/70 p-2">
+              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">{roleLabel(t, "ADMIN")}</span>
+              <p className="mt-1 text-xs">{T.adminAccess}</p>
+            </div>
+            <div className="rounded-md border border-teal-200 bg-white/70 p-2">
+              <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[11px] font-semibold text-teal-700">{roleLabel(t, "SPECIALIST")}</span>
+              <p className="mt-1 text-xs">{T.specialistAccess}</p>
+            </div>
+          </div>
         </Alert>
       </div>
       <div className="-mx-4 overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th className="px-4 py-2">Nombre</th><th className="px-4 py-2">Correo</th><th className="px-4 py-2">Rol</th><th className="px-4 py-2">Último ingreso</th><th /></tr>
+            <tr><th className="px-4 py-2">{T.cols.name}</th><th className="px-4 py-2">{T.cols.email}</th><th className="px-4 py-2">{T.cols.role}</th><th className="px-4 py-2">{T.cols.lastLogin}</th><th /></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {users.map((u) => (
@@ -178,17 +188,17 @@ function Team({ report }: { report: Report }) {
                 <td className="px-4 py-2 font-mono text-xs">{u.emailMasked}</td>
                 <td className="px-4 py-2">
                   <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold", u.role === "ADMIN" ? "bg-indigo-100 text-indigo-700" : "bg-teal-100 text-teal-700")}>
-                    {u.role === "ADMIN" ? "Administrador" : `Especialista de área · ${u.areaName ?? "—"}`}
+                    {roleLabel(t, u.role, u.role === "SPECIALIST" ? u.areaName ?? "—" : undefined)}
                   </span>
                 </td>
-                <td className="px-4 py-2 text-slate-500">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : "Nunca"}</td>
+                <td className="px-4 py-2 text-slate-500">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : t.common.never}</td>
                 <td className="px-4 py-2 text-right">
                   {u.isActive && u.id !== me?.user.id ? (
                     <button onClick={async () => {
-                      if (!window.confirm("¿Desactivar este usuario? Perderá el acceso al portal de inmediato.")) return;
-                      try { await api.deactivate(u.id); await load(); report(true, "Usuario desactivado."); } catch (e) { report(false, errorText(e)); }
-                    }} className="text-xs text-rose-600 hover:underline">Desactivar</button>
-                  ) : !u.isActive ? <span className="text-xs text-slate-400">Desactivado</span> : <span className="text-xs text-slate-400">Tú</span>}
+                      if (!window.confirm(T.confirmDeactivate)) return;
+                      try { await api.deactivate(u.id); await load(); report(true, T.deactivated); } catch (e) { report(false, errorText(e)); }
+                    }} className="text-xs text-rose-600 hover:underline">{T.deactivate}</button>
+                  ) : !u.isActive ? <span className="text-xs text-slate-400">{T.deactivatedTag}</span> : <span className="text-xs text-slate-400">{T.you}</span>}
                 </td>
               </tr>
             ))}
@@ -196,28 +206,28 @@ function Team({ report }: { report: Report }) {
         </table>
       </div>
       <form onSubmit={invite} className="mt-4 grid gap-3 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 md:grid-cols-6">
-        <div className="md:col-span-2"><Field label="Nombre completo"><input required placeholder="Ej. Camilo Torres" className={inputCls} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field></div>
-        <div className="md:col-span-2"><Field label="Correo corporativo"><input required type="email" placeholder="camilo@empresa.co" className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field></div>
-        <div className="md:col-span-2"><Field label="Rol">
+        <div className="md:col-span-2"><Field label={T.fullName}><input required placeholder={T.fullNamePh} className={inputCls} value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></Field></div>
+        <div className="md:col-span-2"><Field label={T.email}><input required type="email" placeholder={T.emailPh} className={inputCls} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field></div>
+        <div className="md:col-span-2"><Field label={T.role}>
           <select className={inputCls} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-            <option value="SPECIALIST">Especialista de área (solo su departamento)</option>
-            <option value="ADMIN">Administrador (acceso total)</option>
+            <option value="SPECIALIST">{T.roleSpecialistOpt}</option>
+            <option value="ADMIN">{T.roleAdminOpt}</option>
           </select></Field></div>
         {form.role === "SPECIALIST" && (
-          <div className="md:col-span-3"><Field label="Área asignada">
+          <div className="md:col-span-3"><Field label={T.area}>
             <select className={inputCls} value={form.areaId || areas[0]?.id || ""} onChange={(e) => setForm({ ...form, areaId: e.target.value })}>
               {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select></Field></div>
         )}
         <div className={form.role === "SPECIALIST" ? "md:col-span-3" : "md:col-span-6"}>
-          <Field label="Contraseña temporal" hint="Mínimo 10 caracteres. El portal le pedirá cambiarla al iniciar sesión por primera vez.">
+          <Field label={T.tempPassword} hint={T.tempPasswordHint}>
             <input required type="password" minLength={10} autoComplete="new-password" className={inputCls} value={form.temporaryPassword}
               onChange={(e) => setForm({ ...form, temporaryPassword: e.target.value })} />
           </Field>
         </div>
         <div className="md:col-span-6">
           <button disabled={busy} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-            {busy && <Spinner />} Agregar integrante
+            {busy && <Spinner />} {T.addMember}
           </button>
         </div>
       </form>
@@ -225,38 +235,29 @@ function Team({ report }: { report: Report }) {
   );
 }
 
-const DEPT_GRID = "grid gap-2 md:grid-cols-[1.35fr_1.15fr_1.1fr_1.6fr_0.75fr_6.5rem] md:items-center";
+const DEPT_GRID = "grid gap-2 md:grid-cols-[1.3fr_1.35fr_1.1fr_1.5fr_0.75fr_6.5rem] md:items-center";
 
 function Departments({ report }: { report: Report }) {
   const { areas, refreshMe } = useMe();
+  const { t } = useI18n();
+  const Dp = t.settings.depts;
+  const cols = [
+    [Dp.cols.name, Dp.cols.nameHint], [Dp.cols.kind, Dp.cols.kindHint], [Dp.cols.lead, Dp.cols.leadHint],
+    [Dp.cols.inbox, Dp.cols.inboxHint], [Dp.cols.sla, Dp.cols.slaHint],
+  ];
   return (
-    <Card title="Áreas de enrutamiento y SLA interno" actions={<span className="text-xs text-slate-500">Destinos de clasificación IA y plazos objetivo</span>}>
+    <Card title={Dp.title} actions={<span className="text-xs text-slate-500">{Dp.hint}</span>}>
       <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-        <b>Nota sobre correos:</b> el <b>Correo de alertas del área</b> es el buzón corporativo que recibe automáticamente copias de auditoría y alertas de objeciones por correo (SES).
-        Las cuentas individuales para iniciar sesión en este portal se administran arriba en <b>Equipo y permisos</b>.
+        <b>{Dp.noteTitle}</b> {Dp.note}
       </div>
-      <div className={cx("hidden px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 md:grid", DEPT_GRID)}>
-        <div>
-          Nombre del área
-          <span className="block font-normal normal-case tracking-normal text-slate-400">ej. Cumplimiento, Ventas</span>
-        </div>
-        <div>
-          Categoría de clasificación IA
-          <span className="block font-normal normal-case tracking-normal text-slate-400">cómo el agente enruta cada PQR</span>
-        </div>
-        <div>
-          Responsable del área
-          <span className="block font-normal normal-case tracking-normal text-slate-400">nombre de contacto</span>
-        </div>
-        <div>
-          Correo de alertas del área
-          <span className="block font-normal normal-case tracking-normal text-slate-400">buzón SES (auditoría y objeciones; blanco = conservar)</span>
-        </div>
-        <div>
-          SLA interno (días hábiles)
-          <span className="block font-normal normal-case tracking-normal text-slate-400">plazo objetivo Ley 1755</span>
-        </div>
-        <div className="text-right">Acciones</div>
+      <div aria-hidden="true" className={cx("hidden px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 md:grid", DEPT_GRID)}>
+        {cols.map(([label, hint]) => (
+          <div key={label}>
+            {label}
+            <span className="block font-normal normal-case tracking-normal text-slate-400">{hint}</span>
+          </div>
+        ))}
+        <div className="text-right">{Dp.cols.actions}</div>
       </div>
       <div className="space-y-2">
         {areas.map((a) => <AreaRow key={a.id} area={a} onSaved={refreshMe} report={report} />)}
@@ -266,7 +267,11 @@ function Departments({ report }: { report: Report }) {
   );
 }
 
+const AREA_KINDS: AreaKind[] = ["BILLING", "MAINTENANCE", "LEGAL", "GENERAL"];
+
 function AreaRow({ area, onSaved, report }: { area?: DepartmentArea; onSaved: () => Promise<void>; report: Report }) {
+  const { t } = useI18n();
+  const Dp = t.settings.depts;
   const blank = { name: "", kind: "GENERAL", specialistName: "", specialistEmail: "", slaBusinessDays: 15 };
   const init = area ? { name: area.name, kind: area.kind, specialistName: area.specialistName, specialistEmail: "", slaBusinessDays: area.slaBusinessDays } : blank;
   const [a, setA] = useState(init);
@@ -279,49 +284,47 @@ function AreaRow({ area, onSaved, report }: { area?: DepartmentArea; onSaved: ()
       setDirty(false);
       setA(area ? { ...a, specialistEmail: "" } : blank);
       await onSaved();
-      report(true, area ? "Área actualizada." : "Área agregada.");
+      report(true, area ? Dp.updated : Dp.added);
     } catch (e) {
       report(false, errorText(e));
     }
   }
 
+  const label = (text: string) => <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">{text}</span>;
   return (
     <div className={cx("rounded-lg border p-3", DEPT_GRID, area ? "border-slate-200" : "border-dashed border-slate-300 bg-slate-50")}>
       <div>
-        <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">Nombre del área</span>
-        <input className={inputCls} placeholder="Ej. Cumplimiento, Ventas" aria-label="Nombre del área" value={a.name} onChange={(e) => set({ name: e.target.value })} />
+        {label(Dp.cols.name)}
+        <input className={inputCls} placeholder={Dp.namePh} aria-label={Dp.cols.name} value={a.name} onChange={(e) => set({ name: e.target.value })} />
       </div>
       <div>
-        <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">Categoría de clasificación IA</span>
-        <select className={inputCls} aria-label="Categoría de clasificación IA" value={a.kind} onChange={(e) => set({ kind: e.target.value })}>
-          <option value="BILLING">Facturación / Ventas</option>
-          <option value="MAINTENANCE">Mantenimiento / Operaciones</option>
-          <option value="LEGAL">Jurídica / Cumplimiento</option>
-          <option value="GENERAL">General</option>
+        {label(Dp.cols.kind)}
+        <select className={inputCls} aria-label={Dp.cols.kind} value={a.kind} onChange={(e) => set({ kind: e.target.value })}>
+          {AREA_KINDS.map((k) => <option key={k} value={k}>{areaKindLabel(t, k)}</option>)}
         </select>
       </div>
       <div>
-        <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">Responsable del área</span>
-        <input className={inputCls} placeholder="Nombre de contacto" aria-label="Responsable del área" value={a.specialistName} onChange={(e) => set({ specialistName: e.target.value })} />
+        {label(Dp.cols.lead)}
+        <input className={inputCls} placeholder={Dp.leadPh} aria-label={Dp.cols.lead} value={a.specialistName} onChange={(e) => set({ specialistName: e.target.value })} />
       </div>
       <div>
-        <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">Correo de alertas del área</span>
-        <input className={inputCls} type="email" aria-label="Correo de alertas del área"
-          placeholder={area ? `${area.specialistEmailMasked} (dejar en blanco para conservar)` : "alertas-area@empresa.co"}
+        {label(Dp.cols.inbox)}
+        <input className={inputCls} type="email" aria-label={Dp.cols.inbox}
+          placeholder={area ? Dp.keepInbox(area.specialistEmailMasked) : Dp.inboxPh}
           value={a.specialistEmail} onChange={(e) => set({ specialistEmail: e.target.value })} />
       </div>
       <div>
-        <span className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">SLA interno (días hábiles)</span>
-        <input className={inputCls} type="number" min={1} max={30} title="SLA interno (días hábiles, plazo objetivo bajo Ley 1755)" aria-label="SLA interno en días hábiles"
+        {label(Dp.cols.sla)}
+        <input className={inputCls} type="number" min={1} max={30} title={`${Dp.cols.sla} · ${Dp.cols.slaHint}`} aria-label={Dp.cols.sla}
           value={a.slaBusinessDays} onChange={(e) => set({ slaBusinessDays: Number(e.target.value) })} />
       </div>
       <div className="flex justify-end gap-1">
-        <button disabled={!dirty} onClick={save} className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{area ? "Guardar" : "Agregar"}</button>
+        <button disabled={!dirty} onClick={save} className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{area ? t.common.save : t.common.add}</button>
         {area && (
           <button onClick={async () => {
-            if (!window.confirm(`¿Eliminar el área "${area.name}"?`)) return;
-            try { await api.deleteArea(area.id); await onSaved(); report(true, "Área eliminada."); } catch (e) { report(false, errorText(e)); }
-          }} className="rounded-md px-2 text-sm text-rose-600 hover:bg-rose-50" aria-label="Eliminar área">✕</button>
+            if (!window.confirm(Dp.confirmDelete(area.name))) return;
+            try { await api.deleteArea(area.id); await onSaved(); report(true, Dp.deleted); } catch (e) { report(false, errorText(e)); }
+          }} className="rounded-md px-2 text-sm text-rose-600 hover:bg-rose-50" aria-label={Dp.deleteLabel}>✕</button>
         )}
       </div>
     </div>
@@ -330,6 +333,8 @@ function AreaRow({ area, onSaved, report }: { area?: DepartmentArea; onSaved: ()
 
 function McpIntegration({ report }: { report: Report }) {
   const { me, refreshMe } = useMe();
+  const { t: tr } = useI18n();
+  const M = tr.settings.mcp;
   const t = me?.tenant;
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -349,79 +354,69 @@ function McpIntegration({ report }: { report: Report }) {
   }
   if (!t) return null;
   return (
-    <Card title="Integración con sistemas internos (MCP)">
-      <p className="text-sm text-slate-600">
-        Conecta tus sistemas de facturación, garantías o ERP para que cada PQR se investigue automáticamente antes de que la abra un especialista.
-      </p>
+    <Card title={M.title}>
+      <p className="text-sm text-slate-600">{M.intro}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-slate-500">Conexión actual:</span>
+        <span className="text-slate-500">{M.current}</span>
         {t.mcpConfigured
           ? <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-xs text-emerald-800">🔒 {t.mcpEndpointMasked}</span>
-          : <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">Datos de demostración integrados (sin servidor externo)</span>}
+          : <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{M.demo}</span>}
         {t.mcpConfigured && (
-          <button disabled={busy} onClick={() => save({ mcpEndpointUrl: "", autoTopUpEnabled: t.autoTopUpEnabled }, "Servidor desconectado. Usando datos de demostración integrados.")}
-            className="text-xs text-rose-600 hover:underline">Desconectar</button>
+          <button disabled={busy} onClick={() => save({ mcpEndpointUrl: "", autoTopUpEnabled: t.autoTopUpEnabled }, M.disconnected)}
+            className="text-xs text-rose-600 hover:underline">{M.disconnect}</button>
         )}
       </div>
       <div className="mt-3 flex gap-2">
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://integraciones.tu-empresa.co/mcp" className={inputCls} aria-label="URL del servidor MCP" />
-        <button disabled={busy || !url.trim()} onClick={() => save({ mcpEndpointUrl: url.trim(), autoTopUpEnabled: t.autoTopUpEnabled }, "URL de integración guardada y cifrada.")}
+        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://integraciones.tu-empresa.co/mcp" className={inputCls} aria-label={M.urlLabel} />
+        <button disabled={busy || !url.trim()} onClick={() => save({ mcpEndpointUrl: url.trim(), autoTopUpEnabled: t.autoTopUpEnabled }, M.saved)}
           className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50">
-          {busy && <Spinner />} {t.mcpConfigured ? "Reemplazar" : "Conectar"}
+          {busy && <Spinner />} {t.mcpConfigured ? M.replace : M.connect}
         </button>
       </div>
-      <p className="mt-1 text-xs text-slate-500">La URL se cifra en reposo con KMS y solo se muestra enmascarada. Requiere HTTPS.</p>
+      <p className="mt-1 text-xs text-slate-500">{M.urlNote}</p>
       <label className="mt-4 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={t.autoTopUpEnabled} disabled={busy}
-          onChange={(e) => save({ autoTopUpEnabled: e.target.checked }, "Preferencia guardada.")} />
-        Notificarme para recargar créditos automáticamente cuando el saldo esté bajo
+          onChange={(e) => save({ autoTopUpEnabled: e.target.checked }, M.prefSaved)} />
+        {M.autoTopUp}
       </label>
       <details className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
-        <summary className="cursor-pointer font-medium text-slate-700">Referencia técnica avanzada</summary>
+        <summary className="cursor-pointer font-medium text-slate-700">{M.advanced}</summary>
         <div className="mt-3 space-y-2 text-xs text-slate-600">
-          <p>Tu servidor debe implementar el Model Context Protocol (JSON-RPC 2.0 sobre HTTPS) y exponer estas herramientas de solo lectura:</p>
+          <p>{M.advancedIntro}</p>
           <ul className="list-disc pl-5 font-mono">
             <li>consultar_estado_cartera(customerId)</li>
             <li>verificar_garantia_inmueble(customerId, componente)</li>
             <li>calcular_ajuste_tarifa(customerId, periodo, montoCOP, motivo)</li>
             <li>calcular_dias_habiles_co(fechaRadicacion, diasHabiles, tipoPeticion)</li>
           </ul>
-          <p>Cada llamado identifica tu espacio de trabajo mediante un encabezado de enlace firmado por nuestros servidores (nunca por la IA). Las direcciones privadas o de red interna están bloqueadas.</p>
+          <p>{M.advancedNote}</p>
         </div>
       </details>
     </Card>
   );
 }
 
-const actionLabel: Record<AuditAction, string> = {
-  USER_LOGIN: "Inicio de sesión", WORKSPACE_CREATED: "Espacio de trabajo creado", USER_INVITED: "Integrante agregado", USER_DEACTIVATED: "Integrante desactivado",
-  API_KEY_MINTED: "API Key creada", API_KEY_REVOKED: "API Key revocada", MCP_URL_UPDATED: "URL de integración actualizada",
-  AREA_CHANGED: "Área modificada", PQR_APPROVED: "PQR aprobada y enviada", CREDITS_TOPPED_UP: "Recarga de créditos",
-  SERVICE_CANCELED: "Servicio cancelado", ACCOUNT_DELETED: "Cuenta eliminada", PASSWORD_RESET: "Contraseña restablecida",
-  CLARIFICATION_REQUESTED: "Aclaración solicitada", CLARIFICATION_RECEIVED: "Aclaración recibida", CASE_WITHDRAWN: "Cerrada por desistimiento",
-  CITIZEN_CONFIRMED: "Peticionario confirmó (caso cerrado)", CITIZEN_OBJECTED: "Peticionario presentó objeción",
-  SECOND_REVIEW_COMPLETED: "2.ª revisión emitida (caso cerrado)", CONFORMITY_EXPIRED: "Cerrada por término vencido (5 días hábiles)",
-};
-
 function AuditLog({ tick }: { tick: number }) {
+  const { t } = useI18n();
+  const Au = t.settings.audit;
   const [items, setItems] = useState<AuditEntry[]>([]);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     api.audit().then((r) => { setItems(r.items); setErr(null); }, (e) => setErr(errorText(e)));
   }, [tick]);
   return (
-    <Card title="Bitácora de actividad y auditoría" actions={<span className="text-xs text-slate-500">Solo anexado (inmutable) · últimos 200 eventos</span>}>
+    <Card title={Au.title} actions={<span className="text-xs text-slate-500">{Au.hint}</span>}>
       {err && <Alert>{err}</Alert>}
       <div className="-mx-4 -mb-4 overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th className="px-4 py-2">Fecha y hora</th><th className="px-4 py-2">Acción</th><th className="px-4 py-2">Usuario</th><th className="px-4 py-2">Recurso</th><th className="px-4 py-2">Origen</th></tr>
+            <tr><th className="px-4 py-2">{Au.cols.date}</th><th className="px-4 py-2">{Au.cols.action}</th><th className="px-4 py-2">{Au.cols.user}</th><th className="px-4 py-2">{Au.cols.resource}</th><th className="px-4 py-2">{Au.cols.source}</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {items.map((a) => (
               <tr key={a.id}>
                 <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmtDateTime(a.timestamp)}</td>
-                <td className="px-4 py-2 font-medium text-slate-800">{actionLabel[a.action] ?? a.action}</td>
+                <td className="px-4 py-2 font-medium text-slate-800">{Au.actions[a.action] ?? a.action}</td>
                 <td className="px-4 py-2 font-mono text-xs">{a.actorMaskedEmail || a.actorUserId}</td>
                 <td className="max-w-[14rem] truncate px-4 py-2 font-mono text-[11px] text-slate-500" title={a.targetResourceId}>{a.targetResourceId}</td>
                 <td className="px-4 py-2 text-xs text-slate-500">{a.ipOrSource}</td>
@@ -436,6 +431,8 @@ function AuditLog({ tick }: { tick: number }) {
 
 function DangerZone({ report }: { report: Report }) {
   const { me, refreshMe } = useMe();
+  const { t: tr } = useI18n();
+  const Z = tr.settings.danger;
   const router = useRouter();
   const [modal, setModal] = useState<"cancel" | "delete" | null>(null);
   const [confirm, setConfirm] = useState("");
@@ -454,7 +451,7 @@ function DangerZone({ report }: { report: Report }) {
       const r = await api.cancelService();
       await refreshMe();
       setModal(null);
-      report(true, `Servicio cancelado. Se revocaron ${r.apiKeysRevoked} API Key(s); tu historial permanece disponible en modo solo lectura.`);
+      report(true, Z.canceledMsg(r.apiKeysRevoked));
     } catch (e) {
       setErr(errorText(e));
     } finally {
@@ -479,68 +476,58 @@ function DangerZone({ report }: { report: Report }) {
   return (
     <section className="rounded-xl border border-rose-200 bg-white shadow-sm">
       <div className="border-b border-rose-100 px-4 py-2.5">
-        <h2 className="text-sm font-semibold text-rose-700">Zona de peligro</h2>
+        <h2 className="text-sm font-semibold text-rose-700">{Z.title}</h2>
       </div>
       <div className="divide-y divide-slate-100">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="max-w-2xl">
-            <p className="font-medium text-slate-900">Cancelar servicio</p>
-            <p className="text-sm text-slate-600">
-              Detiene de inmediato la recepción de nuevas PQR: se revocan todas las API Keys y se desactiva la recarga automática. Los casos,
-              el libro contable y la bitácora de auditoría siguen disponibles en modo solo lectura para cumplimiento legal.
-            </p>
+            <p className="font-medium text-slate-900">{Z.cancelTitle}</p>
+            <p className="text-sm text-slate-600">{Z.cancelBody}</p>
           </div>
           <button disabled={canceled} onClick={() => { setErr(null); setModal("cancel"); }}
             className="rounded-lg border border-rose-300 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
-            {canceled ? "Servicio cancelado" : "Cancelar servicio"}
+            {canceled ? Z.canceled : Z.cancelTitle}
           </button>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="max-w-2xl">
-            <p className="font-medium text-slate-900">Eliminar cuenta y depurar datos</p>
-            <p className="text-sm text-slate-600">
-              Elimina permanentemente todos los usuarios y accesos, casos, trazas MCP, áreas, API Keys y archivos almacenados.
-              Los totales contables y la bitácora de seguridad se conservan solo de forma anonimizada (Habeas Data, Ley 1581 de 2012). Se guarda
-              únicamente una huella irreversible del NIT y del correo del administrador para evitar pruebas gratuitas repetidas. Esta acción no se puede deshacer.
-            </p>
+            <p className="font-medium text-slate-900">{Z.deleteTitle}</p>
+            <p className="text-sm text-slate-600">{Z.deleteBody}</p>
           </div>
           <button onClick={() => { setErr(null); setConfirm(""); setModal("delete"); }}
             className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">
-            Eliminar cuenta
+            {Z.deleteAccount}
           </button>
         </div>
       </div>
 
-      <Modal open={modal === "cancel"} onClose={() => !busy && setModal(null)} title="¿Cancelar el servicio?">
+      <Modal open={modal === "cancel"} onClose={() => !busy && setModal(null)} title={Z.cancelModal}>
         <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
-          <li>Tus sistemas dejarán de radicar PQR: todas las API Keys se revocarán ahora.</li>
-          <li>No se permitirán nuevos casos, cargas de documentos, aprobaciones ni compras de créditos.</li>
-          <li>Tú y tu equipo conservarán acceso de solo lectura a los casos, al libro contable y a la bitácora de auditoría.</li>
+          {Z.cancelBullets.map((b) => <li key={b}>{b}</li>)}
         </ul>
         {err && <div className="mt-3"><Alert>{err}</Alert></div>}
         <div className="mt-5 flex justify-end gap-2">
-          <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Mantener servicio</button>
+          <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{Z.keep}</button>
           <button onClick={cancelService} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-            {busy && <Spinner />} Cancelar servicio
+            {busy && <Spinner />} {Z.cancelTitle}
           </button>
         </div>
       </Modal>
 
-      <Modal open={modal === "delete"} onClose={() => !busy && setModal(null)} title="¿Eliminar la cuenta permanentemente?" dismissible={!busy}>
+      <Modal open={modal === "delete"} onClose={() => !busy && setModal(null)} title={Z.deleteModal} dismissible={!busy}>
         <div className="space-y-3">
           <Alert tone="warning">
-            Esta acción elimina de forma permanente <b>{t.companyName}</b>: todos los usuarios, casos, archivos y configuraciones. Solo se conservan
-            totales contables anonimizados, registros de auditoría y una huella irreversible del NIT y correo (para evitar pruebas gratuitas repetidas). No se puede deshacer.
+            {Z.deleteWarnA}<b>{t.companyName}</b>{Z.deleteWarnB}
           </Alert>
-          <Field label={`Escribe el NIT de la empresa (${t.nitOrTaxId ?? "—"}) o la palabra DELETE para confirmar`}>
-            <input autoFocus value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} autoComplete="off" aria-label="Confirmación" />
+          <Field label={Z.confirmLabel(t.nitOrTaxId ?? "—")}>
+            <input autoFocus value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} autoComplete="off" aria-label={Z.confirmAria} />
           </Field>
           {err && <Alert>{err}</Alert>}
           <div className="flex justify-end gap-2">
-            <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">Cancelar</button>
+            <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{tr.common.cancel}</button>
             <button onClick={deleteAccount} disabled={!matches || busy}
               className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
-              {busy ? <><Spinner /> Eliminando…</> : "Eliminar todo"}
+              {busy ? <><Spinner /> {Z.deleting}</> : Z.deleteAll}
             </button>
           </div>
         </div>

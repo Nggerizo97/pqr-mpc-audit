@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { McpTraceLog } from "@/lib/types";
 import { cx, prettyJson } from "@/lib/format";
+import { useI18n } from "./LanguageProvider";
 
 /**
  * MCP execution timeline. Bars are positioned by real start time and latency,
@@ -10,8 +11,9 @@ import { cx, prettyJson } from "@/lib/format";
  */
 export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
   const [open, setOpen] = useState<string | null>(null);
+  const { t: tr } = useI18n();
   if (!traces.length)
-    return <p className="text-sm text-slate-500">No se ejecutaron herramientas MCP para este caso.</p>;
+    return <p className="text-sm text-slate-500">{tr.mcp.none}</p>;
 
   const starts = traces.map((t) => new Date(t.timestamp).getTime());
   const t0 = Math.min(...starts);
@@ -23,10 +25,10 @@ export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-        <span>{traces.length} {traces.length === 1 ? "llamado a herramienta" : "llamados a herramientas"}</span>
-        <span>Tiempo total <b className="text-slate-700">{wall} ms</b></span>
-        <span>Suma de latencias <b className="text-slate-700">{sum} ms</b></span>
-        {sum > wall && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-700">⚡ {(sum / Math.max(wall, 1)).toFixed(1)}× más rápido con consultas en paralelo</span>}
+        <span>{tr.mcp.calls(traces.length)}</span>
+        <span>{tr.mcp.wall} <b className="text-slate-700">{wall} ms</b></span>
+        <span>{tr.mcp.sum} <b className="text-slate-700">{sum} ms</b></span>
+        {sum > wall && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-700">{tr.mcp.faster((sum / Math.max(wall, 1)).toFixed(1))}</span>}
       </div>
       <ol className="space-y-1.5">
         {traces.map((t, i) => {
@@ -52,11 +54,11 @@ export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
               {isOpen && (
                 <div className="grid gap-2 border-t border-slate-100 p-3 md:grid-cols-2">
                   <div>
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Entrada (tenantId inyectado por el servidor)</p>
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{tr.mcp.input}</p>
                     <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[11px] leading-relaxed text-slate-100">{prettyJson(t.inputPayload)}</pre>
                   </div>
                   <div>
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Salida</p>
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{tr.mcp.output}</p>
                     <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[11px] leading-relaxed text-emerald-200">{prettyJson(t.outputPayload)}</pre>
                   </div>
                 </div>
