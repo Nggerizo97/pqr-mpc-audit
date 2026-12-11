@@ -185,7 +185,9 @@ func (d *Deps) verifyFeedbackToken(token, radicado string) (tenantID, caseID str
 	if len(parts) != 3 || parts[0] != feedbackTokenVersion {
 		return "", "", false
 	}
-	b64 := base64.RawURLEncoding
+	// Strict: RawURLEncoding ignores the unused low bits of the last character, so
+	// "…XZU" and "…XZX" would decode to the same MAC. A token must have one spelling.
+	b64 := base64.RawURLEncoding.Strict()
 	ids, err1 := b64.DecodeString(parts[1])
 	mac, err2 := b64.DecodeString(parts[2])
 	if err1 != nil || err2 != nil {
