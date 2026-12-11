@@ -38,6 +38,8 @@ const vars: Record<string, string> = {
   SES_FROM_EMAIL: env.SES_FROM_EMAIL ?? "",
 };
 const optionalEmpty = new Set(["SES_FROM_EMAIL"]);
+// Amplify Hosting rejects empty values (ValidationException: length >= 1): optional ones are left out.
+for (const k of optionalEmpty) if (!vars[k]) delete vars[k];
 const empty = Object.entries(vars).filter(([k, v]) => !v && !optionalEmpty.has(k)).map(([k]) => k);
 if (empty.length) fail(`Empty values for ${empty.join(", ")} (check amplify_outputs.json and the workflow env).`);
 const problems = publicEnvProblems(vars, true);
