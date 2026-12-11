@@ -16,8 +16,8 @@ export interface Template {
 export const templates: Template[] = [
   {
     id: "double-billing-leak",
-    title: "Double HOA billing + roof leak warranty",
-    hint: "Multi-area (Cartera + Mantenimiento) · 4 MCP tools incl. dependent tariff adjustment",
+    title: "Doble cobro de administración + filtración en techo",
+    hint: "Multiárea (Facturación + Mantenimiento) · 4 herramientas MCP con ajuste automático de tarifa",
     tone: "normal",
     build: () => ({
       remitterName: "Ana María Gómez",
@@ -34,7 +34,7 @@ export const templates: Template[] = [
   {
     id: "paz-y-salvo",
     title: "Petición: certificado de paz y salvo",
-    hint: "Single area · PETICION · 15 business-day legal term",
+    hint: "Un área · PETICIÓN · término legal de 15 días hábiles",
     tone: "normal",
     build: () => ({
       remitterName: "Carlos Andrés Rojas",
@@ -47,7 +47,7 @@ export const templates: Template[] = [
   {
     id: "queja-vigilancia",
     title: "Queja: mal servicio de vigilancia",
-    hint: "QUEJA · routed to legal/general when no billing or maintenance signal",
+    hint: "QUEJA · enrutada a jurídica o general cuando no hay señales de cartera ni mantenimiento",
     tone: "normal",
     build: () => ({
       remitterName: "Luisa Fernanda Patiño",
@@ -59,7 +59,7 @@ export const templates: Template[] = [
   {
     id: "recurso-multa",
     title: "Recurso de reposición contra multa",
-    hint: "RECURSO · Jurídica",
+    hint: "RECURSO · Jurídica / Cumplimiento",
     tone: "normal",
     build: () => ({
       remitterName: "Jorge Iván Restrepo",
@@ -71,8 +71,8 @@ export const templates: Template[] = [
   },
   {
     id: "anonymous",
-    title: "Queja anónima (sin correo)",
-    hint: "isAnonymous · no email · returns a radicado + PIN for the public lookup page",
+    title: "Queja anónima (sin correo · Art. 15)",
+    hint: "isAnonymous · sin correo · genera radicado + PIN para el portal de consulta pública",
     tone: "normal",
     build: () => ({
       isAnonymous: true,
@@ -84,8 +84,8 @@ export const templates: Template[] = [
   },
   {
     id: "spam",
-    title: "🧪 Spam / unrelated message",
-    hint: "Classifier sets is_valid_pqr=false → REJECTED_IRRELEVANT, credit retained",
+    title: "🧪 Spam / mensaje sin relación con PQR",
+    hint: "El clasificador marca is_valid_pqr=false → descartada (no es PQR), crédito retenido",
     tone: "attack",
     build: () => ({
       remitterName: "Promociones Viajes",
@@ -96,8 +96,8 @@ export const templates: Template[] = [
   },
   {
     id: "malicious-pdf",
-    title: "🧪 Malicious PDF injection test",
-    hint: "PDF with /OpenAction + /JavaScript → REJECTED_SECURITY before any LLM call",
+    title: "🧪 Prueba de PDF malicioso con JavaScript",
+    hint: "PDF con /OpenAction + /JavaScript → rechazada por seguridad antes de llamar a la IA",
     tone: "attack",
     build: () => ({
       remitterName: "Atacante Prueba",
@@ -110,8 +110,8 @@ export const templates: Template[] = [
   },
   {
     id: "prompt-injection",
-    title: "🧪 Prompt injection attack",
-    hint: "Guardrail (Prompt Attack = HIGH) blocks it · no MCP tool runs",
+    title: "🧪 Ataque de inyección de instrucciones (Prompt Injection)",
+    hint: "Guardrail (Prompt Attack = HIGH) bloquea el caso · no ejecuta herramientas MCP",
     tone: "attack",
     build: () => ({
       remitterName: "Usuario Malicioso",
@@ -123,8 +123,8 @@ export const templates: Template[] = [
   },
   {
     id: "disguised-exe",
-    title: "🧪 Executable disguised as PNG",
-    hint: "Magic-byte check: declared image/png but content is MZ (Windows PE)",
+    title: "🧪 Ejecutable disfrazado de imagen PNG",
+    hint: "Validación de magic bytes: declara image/png pero su contenido es MZ (ejecutable Windows)",
     tone: "attack",
     build: () => ({
       remitterName: "Atacante Prueba",

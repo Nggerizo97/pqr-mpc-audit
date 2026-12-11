@@ -27,7 +27,7 @@ export function Alert({ tone = "error", title, children, onClose }: {
         <div className={cx(title && "mt-0.5")}>{children}</div>
       </div>
       {onClose && (
-        <button onClick={onClose} aria-label="Dismiss" className="shrink-0 opacity-60 hover:opacity-100">✕</button>
+        <button onClick={onClose} aria-label="Cerrar" className="shrink-0 opacity-60 hover:opacity-100">✕</button>
       )}
     </div>
   );

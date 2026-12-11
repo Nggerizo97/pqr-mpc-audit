@@ -33,10 +33,10 @@ export function useSession() {
 }
 
 const nav = [
-  { href: "/dashboard", label: "PQR Inbox", admin: false },
-  { href: "/playground", label: "Test Console", admin: true },
-  { href: "/billing", label: "Billing", admin: true },
-  { href: "/settings", label: "Settings", admin: true },
+  { href: "/dashboard", label: "Bandeja PQR", admin: false },
+  { href: "/playground", label: "Consola de pruebas", admin: true },
+  { href: "/billing", label: "Facturación", admin: true },
+  { href: "/settings", label: "Configuración", admin: true },
 ];
 
 export function AppShell({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
@@ -63,7 +63,7 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
     return () => window.removeEventListener("pqr-credits", onCredits);
   }, [s, router, refreshMe]);
 
-  if (!mounted || !s) return <div className="grid min-h-screen place-items-center text-sm text-slate-500">Loading…</div>;
+  if (!mounted || !s) return <div className="grid min-h-screen place-items-center text-sm text-slate-500">Cargando…</div>;
 
   const isAdmin = s.role === "ADMIN";
   const credits = me?.tenant.creditsBalance ?? 0;
@@ -83,36 +83,36 @@ export function AppShell({ children, adminOnly = false }: { children: React.Reac
             </nav>
             <div className="ml-auto flex items-center gap-3">
               {isAdmin && (
-                <Link href="/billing" title="Remaining PQR credits"
+                <Link href="/billing" title="Créditos PQR disponibles"
                   className={cx("rounded-full px-3 py-1 text-xs font-semibold", credits === 0 ? "bg-rose-100 text-rose-700" : credits <= 2 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800")}>
-                  {credits} credits
+                  {credits} {credits === 1 ? "crédito" : "créditos"}
                 </Link>
               )}
               <div className="hidden text-right text-xs leading-tight lg:block">
                 <div className="font-medium text-slate-800">{me?.tenant.companyName ?? s.companyName}</div>
                 <div className="text-slate-500">
                   {s.emailMasked} · <span className={cx("font-semibold", isAdmin ? "text-indigo-600" : "text-teal-600")}>
-                    {isAdmin ? "Admin" : `Specialist${me?.user.areaName ? ` · ${me.user.areaName}` : ""}`}
+                    {isAdmin ? "Administrador" : `Especialista de área${me?.user.areaName ? ` · ${me.user.areaName}` : ""}`}
                   </span>
                 </div>
               </div>
               <button onClick={async () => { await authApi.signOut(); router.replace("/"); }}
                 className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100">
-                Sign out
+                Cerrar sesión
               </button>
             </div>
           </div>
         </header>
         {error && (
           <div className="mx-auto mt-4 max-w-7xl px-4">
-            <Alert title="Connection problem">{error}</Alert>
+            <Alert title="Problema de conexión">{error}</Alert>
           </div>
         )}
         {me?.tenant.accountStatus === "CANCELED" && (
           <div className="mx-auto mt-4 max-w-7xl px-4">
-            <Alert tone="warning" title="Service canceled · read-only">
-              New PQRs are no longer accepted and all API keys were revoked. Your case history, billing ledger and audit log
-              remain available for legal compliance.{isAdmin && " You can permanently delete the account in Settings → Danger zone."}
+            <Alert tone="warning" title="Servicio cancelado · solo lectura">
+              Ya no se reciben nuevas PQR y todas las API Keys fueron revocadas. Tu historial de casos, el libro contable y la bitácora
+              de auditoría permanecen disponibles para cumplimiento legal.{isAdmin && " Puedes eliminar la cuenta permanentemente en Configuración → Zona de peligro."}
             </Alert>
           </div>
         )}
@@ -128,9 +128,9 @@ function Restricted() {
   return (
     <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
       <p className="text-3xl">🔒</p>
-      <h1 className="mt-2 text-lg font-semibold">Administrators only</h1>
-      <p className="mt-1 text-sm text-slate-600">Your specialist account can review and approve the PQRs routed to your department.</p>
-      <Link href="/dashboard" className="mt-4 inline-block rounded-md bg-slate-900 px-4 py-2 text-sm text-white">Go to PQR Inbox</Link>
+      <h1 className="mt-2 text-lg font-semibold">Solo para administradores</h1>
+      <p className="mt-1 text-sm text-slate-600">Tu cuenta de especialista de área te permite revisar y aprobar las PQR enrutadas a tu departamento.</p>
+      <Link href="/dashboard" className="mt-4 inline-block rounded-md bg-slate-900 px-4 py-2 text-sm text-white">Ir a la Bandeja PQR</Link>
     </div>
   );
 }
@@ -158,7 +158,7 @@ export function Modal({ open, onClose, title, children, dismissible = true }: {
       <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md rounded-2xl bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
           <h3 className="font-semibold text-slate-900">{title}</h3>
-          {dismissible && <button onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-slate-600">✕</button>}
+          {dismissible && <button onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600">✕</button>}
         </div>
         <div className="p-5">{children}</div>
       </div>

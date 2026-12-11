@@ -11,7 +11,7 @@ function configure() {
   if (configured) return;
   const userPoolId = process.env.NEXT_PUBLIC_COGNITO_USER_POOL_ID;
   const userPoolClientId = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-  if (!userPoolId || !userPoolClientId) throw new Error("Cognito is not configured (NEXT_PUBLIC_COGNITO_USER_POOL_ID / NEXT_PUBLIC_COGNITO_CLIENT_ID).");
+  if (!userPoolId || !userPoolClientId) throw new Error("Cognito no está configurado (NEXT_PUBLIC_COGNITO_USER_POOL_ID / NEXT_PUBLIC_COGNITO_CLIENT_ID).");
   Amplify.configure({ Auth: { Cognito: { userPoolId, userPoolClientId } } });
   // Keep Cognito tokens in sessionStorage, next to the app's own session (lib/api.ts), so both end
   // together. In localStorage they outlived the app session and signIn failed with
@@ -43,10 +43,10 @@ export async function cognitoSignIn(email: string, password: string, newPassword
   if (res.nextStep.signInStep === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED") {
     if (!newPassword) return "NEW_PASSWORD_REQUIRED";
     const c = await confirmSignIn({ challengeResponse: newPassword });
-    if (!c.isSignedIn) throw new Error("Additional verification is required for this account.");
+    if (!c.isSignedIn) throw new Error("Esta cuenta requiere una verificación adicional.");
     return "DONE";
   }
-  if (!res.isSignedIn) throw new Error("Additional verification is required for this account.");
+  if (!res.isSignedIn) throw new Error("Esta cuenta requiere una verificación adicional.");
   return "DONE";
 }
 
@@ -68,15 +68,15 @@ function resetError(e: unknown): Error {
   switch (name) {
     case "CodeMismatchException":
     case "ExpiredCodeException":
-      return new Error("That code is wrong or has expired. Request a new one.");
+      return new Error("El código es incorrecto o ya venció. Solicita uno nuevo.");
     case "LimitExceededException":
     case "TooManyRequestsException":
     case "TooManyFailedAttemptsException":
-      return new Error("Too many attempts. Please wait a few minutes and try again.");
+      return new Error("Demasiados intentos. Espera unos minutos e inténtalo de nuevo.");
     case "InvalidPasswordException":
-      return new Error(`Password: ${message}`);
+      return new Error(`La contraseña no cumple con la política de seguridad: ${message}`);
     case "NotAuthorizedException":
-      return new Error("This account can't reset its password yet. If you were invited, sign in with the temporary password from your invitation.");
+      return new Error("Esta cuenta aún no puede restablecer su contraseña. Si fuiste invitado, inicia sesión primero con la contraseña temporal.");
     default:
       return new Error(message);
   }

@@ -52,7 +52,7 @@ export class ApiError extends Error {
 /** Thrown when the backend cannot be reached at all (network/CORS/server down). */
 export class NetworkError extends Error {
   constructor() {
-    super(`We couldn't reach the PQR Audit service (${API_BASE}). Check your connection or try again in a moment.`);
+    super(`No pudimos conectarnos con el servicio PQR Audit (${API_BASE}). Verifica tu conexión o inténtalo nuevamente en unos segundos.`);
   }
 }
 
@@ -71,7 +71,7 @@ async function call<T>(method: string, path: string, body?: unknown, auth = true
   const t = token ?? (auth ? await bearer() : undefined);
   if (t) headers.Authorization = `Bearer ${t}`;
   if (!API_BASE_OK) {
-    throw new ApiError(0, "misconfigured", "This site is not connected to the PQR Audit service yet (invalid API address). Please contact support.");
+    throw new ApiError(0, "misconfigured", "Este sitio aún no está conectado al servicio PQR Audit (dirección de API no válida). Contacta al equipo de soporte.");
   }
   let res: Response;
   try {
@@ -86,7 +86,7 @@ async function call<T>(method: string, path: string, body?: unknown, auth = true
   try {
     json = text ? JSON.parse(text) : {};
   } catch {
-    throw new ApiError(res.status, "bad_response", `Unexpected response from the server (HTTP ${res.status}).`);
+    throw new ApiError(res.status, "bad_response", `Respuesta inesperada del servidor (HTTP ${res.status}).`);
   }
   if (!res.ok) {
     if (res.status === 401 && auth) {
@@ -99,8 +99,79 @@ async function call<T>(method: string, path: string, body?: unknown, auth = true
   return json as T;
 }
 
-export const errorText = (e: unknown) =>
-  e instanceof ApiError || e instanceof NetworkError ? e.message : e instanceof Error ? e.message : String(e);
+const API_ERROR_ES: Record<string, string> = {
+  invalid_credentials: "Correo electrónico o contraseña incorrectos.",
+  unauthenticated: "Tu sesión expiró o no es válida. Inicia sesión nuevamente.",
+  forbidden: "Esta sección solo está disponible para administradores del espacio de trabajo.",
+  not_found: "No encontramos el recurso solicitado.",
+  conflict: "El registro cambió mientras lo consultabas. Recarga la página e inténtalo de nuevo.",
+  invalid_state: "Esta acción no está disponible para el estado actual del caso.",
+  payment_required: "No tienes créditos disponibles. Recarga tu saldo en Facturación para seguir procesando PQR.",
+  payload_too_large: "El archivo o la solicitud supera el límite máximo de 5 MB.",
+  rate_limited: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+  too_many_attempts: "Demasiados intentos fallidos. Espera 15 minutos e inténtalo nuevamente.",
+  email_taken: "Ya existe una cuenta registrada con ese correo electrónico. Inicia sesión en su lugar.",
+  nit_taken: "Ya existe un espacio de trabajo para este NIT. Si lo creaste tú, inicia sesión; de lo contrario, solicita una invitación al administrador en Configuración → Equipo y permisos.",
+  weak_password: "La contraseña debe tener al menos 10 caracteres y combinar letras, números o símbolos.",
+  account_disabled: "Esta cuenta fue desactivada por el administrador del espacio de trabajo.",
+  service_canceled: "El servicio de este espacio de trabajo fue cancelado; no se permiten nuevas operaciones.",
+  service_unavailable: "Esta organización ya no recibe respuestas a través del portal.",
+  sandbox_disabled: "El entorno de pruebas interactivo no está habilitado en este despliegue.",
+  identity_unavailable: "No fue posible conectar con el proveedor de identidad en este momento. Inténtalo de nuevo.",
+  window_closed: "El plazo de 5 días hábiles para confirmar u objetar esta respuesta ya finalizó y el caso quedó cerrado.",
+  already_objected: "Tu objeción ya fue recibida y se encuentra en segunda revisión.",
+  already_closed: "Este caso ya se encuentra cerrado.",
+  already_sent: "Este correo ya fue entregado anteriormente.",
+  second_review_required: "El peticionario presentó una objeción: debes emitir la respuesta complementaria motivada antes de cerrar el caso.",
+  conformity_window_open: "La ventana de conformidad de 5 días hábiles sigue abierta; el caso se cerrará automáticamente al vencerse sin objeciones.",
+  clarification_window_closed: "Ya venció el plazo legal de 10 días hábiles desde la radicación para solicitar aclaración (Ley 1755, art. 17).",
+  respond_window_open: "El peticionario aún está dentro del plazo de un mes para enviar la información solicitada.",
+  invalid_token: "El enlace de seguimiento no es válido o ha expirado.",
+  rejected_security: "Un adjunto no superó la inspección de seguridad y el caso fue marcado como rechazado por seguridad.",
+  invalid_api_key: "La clave API (X-API-Key) falta, es inválida o fue revocada.",
+  unavailable: "El servicio de entrega de correos no está configurado en este entorno.",
+  bad_request: "La solicitud no tiene un formato válido. Verifica los datos e inténtalo de nuevo.",
+  internal: "Ocurrió un error interno del servidor. Inténtalo nuevamente en unos instantes.",
+};
+
+const VALIDATION_TEXT_ES: [RegExp, string][] = [
+  [/final response is too short/i, "La respuesta final es demasiado corta (mínimo 20 caracteres)."],
+  [/supplemental response must address/i, "La respuesta complementaria debe atender la objeción y no puede ser idéntica a la respuesta anterior."],
+  [/write the motivated supplemental response/i, "Escribe la respuesta complementaria motivada (mínimo 40 caracteres)."],
+  [/tell us what you disagree with/i, "Indica los motivos de tu objeción o qué quedó sin resolver (mínimo 15 caracteres)."],
+  [/describe what information the petitioner must provide/i, "Describe qué información debe completar el peticionario (mínimo 20 caracteres)."],
+  [/paste the information the petitioner sent/i, "Pega la información enviada por el peticionario (mínimo 5 caracteres)."],
+  [/company name is required/i, "El nombre de la empresa es obligatorio."],
+  [/valid nit/i, "Ingresa un NIT válido (entre 6 y 15 dígitos)."],
+  [/administrator's full name/i, "Ingresa el nombre completo del administrador."],
+  [/valid work email/i, "Ingresa un correo corporativo válido."],
+  [/department name is required/i, "El nombre del área es obligatorio."],
+  [/specialist email is required/i, "El correo de alertas del área es obligatorio."],
+  [/specialist email must be valid/i, "Ingresa un correo electrónico válido para el área."],
+  [/internal sla must be between/i, "El SLA interno debe estar entre 1 y 30 días hábiles."],
+  [/full name and a valid email are required/i, "El nombre completo y un correo electrónico válido son obligatorios."],
+  [/choose the department this specialist belongs to/i, "Selecciona el departamento al que pertenece el especialista."],
+  [/cannot deactivate your own account/i, "No puedes desactivar tu propia cuenta."],
+  [/mcp server url/i, "La URL de integración MCP debe usar HTTPS y apuntar a un destino público válido."],
+  [/subject is required/i, "El asunto de la PQR es obligatorio."],
+  [/body must contain at least/i, "La descripción de la PQR debe tener al menos 10 caracteres."],
+  [/remitteremail must be a valid email/i, "El correo del remitente debe ser válido (o dejarse vacío para radicación anónima)."],
+  [/confirmation does not match/i, "La confirmación no coincide con el NIT de la empresa ni con DELETE."],
+];
+
+export const errorText = (e: unknown): string => {
+  if (e instanceof ApiError) {
+    if (e.code === "validation_error") {
+      for (const [re, es] of VALIDATION_TEXT_ES) {
+        if (re.test(e.message)) return es;
+      }
+      return e.message || "Verifica los campos obligatorios e inténtalo de nuevo.";
+    }
+    return API_ERROR_ES[e.code] ?? e.message;
+  }
+  if (e instanceof NetworkError) return e.message;
+  return e instanceof Error ? e.message : String(e);
+};
 
 type AuthResponse = Me & { token?: string; created?: boolean; signInRequired?: boolean };
 
@@ -260,11 +331,11 @@ export async function putToInbox(url: string, headers: Record<string, string>, f
   try {
     parsed = new URL(url);
   } catch {
-    throw new ApiError(0, "invalid_upload_url", "Refusing to upload to a malformed storage URL.");
+    throw new ApiError(0, "invalid_upload_url", "No se puede subir el archivo a una URL de almacenamiento con formato inválido.");
   }
   const isLocalHttp = parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
   if (parsed.protocol !== "https:" && !isLocalHttp) {
-    throw new ApiError(0, "invalid_upload_url", "Refusing to upload over an unencrypted storage URL.");
+    throw new ApiError(0, "invalid_upload_url", "No se permite subir archivos a una dirección sin cifrado HTTPS.");
   }
   let res: Response;
   try {
@@ -272,5 +343,5 @@ export async function putToInbox(url: string, headers: Record<string, string>, f
   } catch {
     throw new NetworkError();
   }
-  if (!res.ok) throw new ApiError(res.status, "upload_failed", `The storage service refused the upload (HTTP ${res.status}).`);
+  if (!res.ok) throw new ApiError(res.status, "upload_failed", `El servicio de almacenamiento rechazó la carga (HTTP ${res.status}).`);
 }

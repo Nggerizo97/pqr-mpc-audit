@@ -9,29 +9,29 @@ import { Alert, Field, inputCls, Logo, Spinner } from "@/components/ui";
 import { cx } from "@/lib/format";
 
 const outcomes = [
-  { t: "Zero missed legal deadlines", d: "Every PQR gets its legal due date in Colombian business days, holidays included, with alerts before it is at risk." },
-  { t: "Automatic multi-department routing", d: "Billing, maintenance and legal each receive their share of a complaint the moment it arrives." },
-  { t: "Investigation before anyone opens the ticket", d: "Account balances, warranties and adjustments are checked against your systems and summarised for the specialist." },
-  { t: "Instant, immutable audit trail", d: "Who approved what, and when, is recorded automatically and archived with every response." },
+  { t: "Cero términos legales vencidos", d: "Cada PQR recibe su fecha límite en días hábiles en Colombia, incluidos festivos nacionales, con alertas tempranas." },
+  { t: "Enrutamiento automático multiárea", d: "Facturación, mantenimiento y jurídica reciben su porcentaje de atención desde el momento de la radicación." },
+  { t: "Investigación lista antes de abrir el caso", d: "Se consultan saldos, garantías y ajustes en tus sistemas internos y se presenta un resumen para el especialista." },
+  { t: "Bitácora inmutable de auditoría", d: "Quién aprobó qué respuesta y en qué momento queda registrado automáticamente y archivado con cada trámite." },
 ];
 
 const steps = [
-  { n: "1", t: "Keep your current intake", d: "Your web forms, email and CRM forward each request. Residents and customers change nothing." },
-  { n: "2", t: "We classify, route and investigate", d: "Petición, queja, reclamo or recurso; the right departments; the legal deadline; and a draft answer." },
-  { n: "3", t: "Your team approves and responds", d: "A specialist reviews and approves. The customer and every department involved are notified." },
+  { n: "1", t: "Conserva tus canales actuales", d: "Tus formularios web, correos y CRM reenvían cada solicitud. Tus usuarios y residentes no tienen que cambiar nada." },
+  { n: "2", t: "Clasificamos, enrutamos e investigamos", d: "Petición, queja, reclamo o recurso; las áreas responsables; el término legal (Ley 1755) y un borrador de respuesta." },
+  { n: "3", t: "Tu equipo aprueba y responde", d: "Un especialista revisa y aprueba la respuesta oficial. Se notifica al peticionario y a cada área involucrada." },
 ];
 
 const trust = [
-  { t: "Personal data encrypted", d: "Names and emails are encrypted at rest and masked on screen, aligned with Habeas Data (Ley 1581)." },
-  { t: "Malicious files blocked", d: "Dangerous attachments are rejected before anyone, or any AI, reads them." },
-  { t: "Role-based access", d: "Admins manage the workspace; specialists only see the cases routed to their department." },
+  { t: "Datos personales cifrados", d: "Nombres y correos se cifran en reposo y aparecen enmascarados en pantalla, alineados con Habeas Data (Ley 1581)." },
+  { t: "Archivos maliciosos bloqueados", d: "Los adjuntos peligrosos o con contenido activo se rechazan antes de que una persona o la IA los lea." },
+  { t: "Control de acceso por roles", d: "Los administradores gestionan el espacio de trabajo; los especialistas solo ven los casos asignados a su área." },
 ];
 
 const plans = [
-  { name: "Free trial", price: "$0", unit: "5 PQRs included", cta: true },
-  { name: "Starter", price: "$25", unit: "50 PQRs · $0.50 each" },
-  { name: "Growth", price: "$80", unit: "200 PQRs · $0.40 each" },
-  { name: "Scale", price: "$300", unit: "1,000 PQRs · $0.30 each" },
+  { name: "Prueba gratuita", price: "$0", unit: "5 PQR incluidas", cta: true },
+  { name: "Starter", price: "$25 USD", unit: "50 PQR · $0,50 USD c/u" },
+  { name: "Growth", price: "$80 USD", unit: "200 PQR · $0,40 USD c/u" },
+  { name: "Scale", price: "$300 USD", unit: "1.000 PQR · $0,30 USD c/u" },
 ];
 
 type Tab = "signin" | "signup" | "reset";
@@ -49,7 +49,7 @@ export default function Landing() {
   const [reset, setReset] = useState({ email: "", code: "", newPassword: "", confirm: "" });
   const [sandboxErr, setSandboxErr] = useState<string | null>(null);
   const [deletedNotice, setDeletedNotice] = useState(false);
-  // The sandbox is offered only when the backend says it is on (SANDBOX_ENABLED at deploy time).
+  // El entorno sandbox solo se ofrece cuando el backend confirma que SANDBOX_ENABLED está activo.
   const [sandboxOn, setSandboxOn] = useState(false);
   useEffect(() => {
     let live = true;
@@ -91,8 +91,8 @@ export default function Landing() {
     e.preventDefault();
     run("signup", async () => {
       const r = await authApi.signUp(signup);
-      if ("needsNewPassword" in r) throw new Error("Please sign in to finish setting up your account.");
-      // Read once by the dashboard's welcome banner.
+      if ("needsNewPassword" in r) throw new Error("Inicia sesión para terminar de configurar tu cuenta.");
+      // Leído una sola vez por el banner de bienvenida del panel principal.
       window.sessionStorage.setItem("pqr.welcome", (r.tenant.creditsBalance ?? 0) > 0 ? "trial" : "no-trial");
       router.push("/dashboard");
     });
@@ -128,12 +128,12 @@ export default function Landing() {
   const doReset = (e: React.FormEvent) => {
     e.preventDefault();
     run("reset", async () => {
-      if (reset.newPassword !== reset.confirm) throw new Error("The two passwords don't match.");
+      if (reset.newPassword !== reset.confirm) throw new Error("Las dos contraseñas no coinciden.");
       await authApi.resetPassword(reset.email, reset.code, reset.newPassword);
       setSignin({ email: reset.email, password: "", newPassword: "" });
       setNeedsNewPassword(false);
       setTab("signin");
-      setNotice("Password updated. Sign in with your new password.");
+      setNotice("Contraseña actualizada. Inicia sesión con tu nueva contraseña.");
     });
   };
 
@@ -156,17 +156,18 @@ export default function Landing() {
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
           <Logo />
           <nav className="hidden items-center gap-6 text-sm text-slate-600 md:flex">
-            <a href="#how" className="hover:text-slate-900">How it works</a>
-            <a href="#security" className="hover:text-slate-900">Security</a>
-            <a href="#pricing" className="hover:text-slate-900">Pricing</a>
+            <a href="#como-funciona" className="hover:text-slate-900">Cómo funciona</a>
+            <a href="#seguridad" className="hover:text-slate-900">Seguridad</a>
+            <a href="#precios" className="hover:text-slate-900">Precios</a>
+            <Link href="/consulta" className="hover:text-slate-900">Consulta ciudadana</Link>
           </nav>
           <div className="flex items-center gap-2">
             {s ? (
-              <Link href="/dashboard" className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Open dashboard</Link>
+              <Link href="/dashboard" className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">Ir a la bandeja</Link>
             ) : (
               <>
-                <button onClick={() => openForm("signin")} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">Sign in</button>
-                <button onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700">Start free trial</button>
+                <button onClick={() => openForm("signin")} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">Iniciar sesión</button>
+                <button onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700">Prueba gratuita</button>
               </>
             )}
           </div>
@@ -175,8 +176,8 @@ export default function Landing() {
 
       {deletedNotice && (
         <div className="mx-auto max-w-6xl px-4 pt-4">
-          <Alert tone="success" title="Your account was deleted" onClose={() => setDeletedNotice(false)}>
-            All users, cases, files and settings were permanently removed. Billing totals and the security log were kept only in anonymized form.
+          <Alert tone="success" title="Tu cuenta fue eliminada" onClose={() => setDeletedNotice(false)}>
+            Todos los usuarios, casos, archivos y configuraciones fueron eliminados de forma permanente. Los totales contables y la bitácora de seguridad se conservan únicamente en forma anonimizada.
           </Alert>
         </div>
       )}
@@ -184,14 +185,14 @@ export default function Landing() {
         <div className="mx-auto grid max-w-6xl items-start gap-12 px-4 pb-20 pt-14 lg:grid-cols-[1.15fr_1fr]">
           <div>
             <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-indigo-100 bg-white px-3 py-1 text-xs font-medium text-indigo-700">
-              For property managers, HOAs and service operators in Colombia & Latam
+              Para equipos de servicio al cliente, cumplimiento y propiedad horizontal en Colombia
             </p>
             <h1 className="text-4xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl">
-              Answer every PQR on time, <span className="text-indigo-600">without adding headcount.</span>
+              Responde cada PQR a tiempo, <span className="text-indigo-600">sin aumentar tu operación.</span>
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">
-              PQR Audit receives your peticiones, quejas y reclamos, routes them to the right departments, investigates them
-              and drafts the response, so your team only reviews and approves, always inside the legal deadline.
+              PQR Audit recibe tus peticiones, quejas, reclamos y recursos, los enruta a las áreas correctas, consulta tus sistemas
+              y redacta el borrador de respuesta para que tu equipo solo revise y apruebe dentro del término legal.
             </p>
             <ul className="mt-8 grid gap-4 sm:grid-cols-2">
               {outcomes.map((o) => (
@@ -206,28 +207,28 @@ export default function Landing() {
             </ul>
             <div className="mt-9 flex flex-wrap items-center gap-3">
               <button onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white shadow-lg shadow-indigo-200 hover:bg-indigo-700">
-                Start free · 5 PQR credits
+                Comenzar gratis · 5 créditos PQR
               </button>
               {sandboxOn && (
                 <button onClick={() => sandbox("ADMIN")} disabled={!!busy}
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
-                  {busy === "sandbox-ADMIN" && <Spinner />} Launch Interactive Sandbox
+                  {busy === "sandbox-ADMIN" && <Spinner />} Abrir entorno de pruebas
                 </button>
               )}
             </div>
             <p className="mt-3 text-sm text-slate-500">
-              No credit card required
+              Sin tarjeta de crédito
               {sandboxOn && (
                 <>
                   {" · "}
                   <button onClick={() => sandbox("SPECIALIST")} disabled={!!busy} className="font-medium text-indigo-600 hover:underline disabled:opacity-60">
-                    {busy === "sandbox-SPECIALIST" ? "Opening…" : "explore the sandbox as a department specialist"}
+                    {busy === "sandbox-SPECIALIST" ? "Abriendo…" : "explorar el entorno como especialista de área"}
                   </button>
                 </>
               )}
             </p>
             {sandboxErr && (
-              <div className="mt-4 max-w-xl"><Alert title="The sandbox could not be opened" onClose={() => setSandboxErr(null)}>{sandboxErr}</Alert></div>
+              <div className="mt-4 max-w-xl"><Alert title="No se pudo abrir el entorno de pruebas" onClose={() => setSandboxErr(null)}>{sandboxErr}</Alert></div>
             )}
           </div>
 
@@ -236,7 +237,7 @@ export default function Landing() {
               {(["signin", "signup"] as Tab[]).map((t) => (
                 <button key={t} role="tab" aria-selected={tab === t || (t === "signin" && tab === "reset")} onClick={() => { setTab(t); setErr(null); setErrCode(null); }}
                   className={cx("rounded-md py-2", tab === t || (t === "signin" && tab === "reset") ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
-                  {t === "signin" ? "Sign in" : "Create company workspace"}
+                  {t === "signin" ? "Iniciar sesión" : "Crear espacio de empresa"}
                 </button>
               ))}
             </div>
@@ -246,13 +247,13 @@ export default function Landing() {
             )}
             {err && (
               <div className="mb-4">
-                <Alert title={tab === "signin" ? "Could not sign you in" : tab === "reset" ? "Could not reset your password" : "Could not create your workspace"}
+                <Alert title={tab === "signin" ? "No pudimos iniciar sesión" : tab === "reset" ? "No pudimos restablecer tu contraseña" : "No pudimos crear el espacio de trabajo"}
                   onClose={() => { setErr(null); setErrCode(null); }}>
                   {err}
                   {tab === "signup" && (errCode === "nit_taken" || errCode === "email_taken") && (
                     <span className="mt-2 flex flex-wrap gap-3">
-                      <button type="button" className="font-semibold underline" onClick={() => { setSignin({ ...signin, email: signup.email }); openForm("signin"); }}>Sign in</button>
-                      <button type="button" className="font-semibold underline" onClick={() => startReset(signup.email)}>Reset my password</button>
+                      <button type="button" className="font-semibold underline" onClick={() => { setSignin({ ...signin, email: signup.email }); openForm("signin"); }}>Iniciar sesión</button>
+                      <button type="button" className="font-semibold underline" onClick={() => startReset(signup.email)}>Restablecer contraseña</button>
                     </span>
                   )}
                 </Alert>
@@ -262,96 +263,96 @@ export default function Landing() {
             {tab === "reset" ? (
               resetStep === "request" ? (
                 <form onSubmit={doForgot} className="space-y-3">
-                  <p className="text-sm text-slate-600">Enter your work email and we will send you a 6-digit code to choose a new password.</p>
-                  <Field label="Work email">
+                  <p className="text-sm text-slate-600">Ingresa tu correo corporativo y te enviaremos un código de 6 dígitos para definir una nueva contraseña.</p>
+                  <Field label="Correo corporativo">
                     <input required type="email" className={inputCls} autoComplete="email" value={reset.email}
                       onChange={(e) => setReset({ ...reset, email: e.target.value })} />
                   </Field>
                   <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-70">
-                    {busy === "forgot" ? <><Spinner /> Sending code…</> : "Send reset code"}
+                    {busy === "forgot" ? <><Spinner /> Enviando código…</> : "Enviar código de recuperación"}
                   </button>
                   <p className="text-center text-xs text-slate-500">
-                    <button type="button" onClick={() => openForm("signin")} className="font-medium text-indigo-600 hover:underline">Back to sign in</button>
+                    <button type="button" onClick={() => openForm("signin")} className="font-medium text-indigo-600 hover:underline">Volver a iniciar sesión</button>
                   </p>
                 </form>
               ) : (
                 <form onSubmit={doReset} className="space-y-3">
                   <p className="text-sm text-slate-600">
-                    If <span className="font-medium text-slate-900">{reset.email}</span> has an account, a 6-digit code is on its way. Check your spam folder too.
-                    {AUTH_MODE !== "cognito" && <span className="block text-xs text-slate-500">Local mode: the email is written to local-data/outbox.jsonl.</span>}
+                    Si <span className="font-medium text-slate-900">{reset.email}</span> tiene una cuenta registrada, recibirá un código de 6 dígitos. Revisa también tu carpeta de correo no deseado.
+                    {AUTH_MODE !== "cognito" && <span className="block text-xs text-slate-500">Modo local: el correo se escribe en local-data/outbox.jsonl.</span>}
                   </p>
-                  <Field label="Code from the email">
+                  <Field label="Código recibido por correo">
                     <input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} className={inputCls} value={reset.code}
                       onChange={(e) => setReset({ ...reset, code: e.target.value.replace(/\D/g, "") })} />
                   </Field>
-                  <Field label="New password" hint="At least 10 characters, mixing upper and lower case, numbers and symbols.">
+                  <Field label="Nueva contraseña" hint="Mínimo 10 caracteres combinando mayúsculas, minúsculas, números y símbolos.">
                     <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={reset.newPassword}
                       onChange={(e) => setReset({ ...reset, newPassword: e.target.value })} />
                   </Field>
-                  <Field label="Repeat new password">
+                  <Field label="Confirmar nueva contraseña">
                     <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={reset.confirm}
                       onChange={(e) => setReset({ ...reset, confirm: e.target.value })} />
                   </Field>
                   <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-70">
-                    {busy === "reset" ? <><Spinner /> Saving…</> : "Set new password"}
+                    {busy === "reset" ? <><Spinner /> Guardando…</> : "Guardar nueva contraseña"}
                   </button>
                   <p className="flex justify-center gap-4 text-xs text-slate-500">
-                    <button type="button" disabled={!!busy} onClick={() => run("forgot", () => authApi.forgotPassword(reset.email))} className="font-medium text-indigo-600 hover:underline">Send a new code</button>
-                    <button type="button" onClick={() => openForm("signin")} className="font-medium text-indigo-600 hover:underline">Back to sign in</button>
+                    <button type="button" disabled={!!busy} onClick={() => run("forgot", () => authApi.forgotPassword(reset.email))} className="font-medium text-indigo-600 hover:underline">Reenviar código</button>
+                    <button type="button" onClick={() => openForm("signin")} className="font-medium text-indigo-600 hover:underline">Volver a iniciar sesión</button>
                   </p>
                 </form>
               )
             ) : tab === "signup" ? (
               <form onSubmit={doSignUp} className="space-y-3">
-                <Field label="Company name">
+                <Field label="Nombre de la empresa">
                   <input required className={inputCls} placeholder="Administración Conjunto Altos del Río" value={signup.companyName}
                     onChange={(e) => setSignup({ ...signup, companyName: e.target.value })} />
                 </Field>
-                <Field label="NIT / Tax ID">
+                <Field label="NIT / Identificación tributaria">
                   <input required className={inputCls} placeholder="900.555.123-4" value={signup.nitOrTaxId}
                     onChange={(e) => setSignup({ ...signup, nitOrTaxId: e.target.value })} />
                 </Field>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Your full name">
+                  <Field label="Tu nombre completo">
                     <input required className={inputCls} placeholder="Laura Méndez" autoComplete="name" value={signup.fullName}
                       onChange={(e) => setSignup({ ...signup, fullName: e.target.value })} />
                   </Field>
-                  <Field label="Work email">
+                  <Field label="Correo corporativo">
                     <input required type="email" className={inputCls} placeholder="laura@empresa.co" autoComplete="email" value={signup.email}
                       onChange={(e) => setSignup({ ...signup, email: e.target.value })} />
                   </Field>
                 </div>
-                <Field label="Password" hint="At least 10 characters, mixing letters, numbers or symbols.">
+                <Field label="Contraseña" hint="Mínimo 10 caracteres combinando letras, números o símbolos.">
                   <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={signup.password}
                     onChange={(e) => setSignup({ ...signup, password: e.target.value })} />
                 </Field>
                 <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-2.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-70">
-                  {busy === "signup" ? <><Spinner /> Creating your workspace…</> : "Create workspace"}
+                  {busy === "signup" ? <><Spinner /> Creando espacio de trabajo…</> : "Crear espacio de trabajo"}
                 </button>
-                <p className="text-center text-xs text-slate-500">You become the workspace administrator. 5 free PQR credits included.</p>
+                <p className="text-center text-xs text-slate-500">Quedarás como administrador del espacio. Incluye 5 créditos PQR gratuitos.</p>
               </form>
             ) : (
               <form onSubmit={doSignIn} className="space-y-3">
-                <Field label="Work email">
+                <Field label="Correo corporativo">
                   <input required type="email" className={inputCls} autoComplete="email" value={signin.email}
                     onChange={(e) => setSignin({ ...signin, email: e.target.value })} />
                 </Field>
-                <Field label={needsNewPassword ? "Temporary password" : "Password"}
-                  hint={needsNewPassword ? undefined : <button type="button" onClick={() => startReset(signin.email)} className="font-medium text-indigo-600 hover:underline">Forgot password?</button>}>
+                <Field label={needsNewPassword ? "Contraseña temporal" : "Contraseña"}
+                  hint={needsNewPassword ? undefined : <button type="button" onClick={() => startReset(signin.email)} className="font-medium text-indigo-600 hover:underline">¿Olvidaste tu contraseña?</button>}>
                   <input required type="password" className={inputCls} autoComplete="current-password" value={signin.password}
                     onChange={(e) => setSignin({ ...signin, password: e.target.value })} />
                 </Field>
                 {needsNewPassword && (
-                  <Field label="Choose a new password" hint="Your administrator invited you with a temporary password.">
+                  <Field label="Elige tu contraseña permanente" hint="Tu administrador te creó la cuenta con una contraseña temporal.">
                     <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={signin.newPassword}
                       onChange={(e) => setSignin({ ...signin, newPassword: e.target.value })} />
                   </Field>
                 )}
                 <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 py-2.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-70">
-                  {busy === "signin" ? <><Spinner /> Signing in…</> : needsNewPassword ? "Set password & sign in" : "Sign in"}
+                  {busy === "signin" ? <><Spinner /> Iniciando sesión…</> : needsNewPassword ? "Guardar contraseña e ingresar" : "Iniciar sesión"}
                 </button>
                 <p className="text-center text-xs text-slate-500">
-                  New company? <button type="button" onClick={() => setTab("signup")} className="font-medium text-indigo-600 hover:underline">Create a workspace</button>
+                  ¿Empresa nueva? <button type="button" onClick={() => setTab("signup")} className="font-medium text-indigo-600 hover:underline">Crear un espacio de trabajo</button>
                 </p>
               </form>
             )}
@@ -359,10 +360,10 @@ export default function Landing() {
         </div>
       </section>
 
-      <section id="how" className="border-t border-slate-100 py-20">
+      <section id="como-funciona" className="border-t border-slate-100 py-20">
         <div className="mx-auto max-w-6xl px-4">
-          <h2 className="text-center text-3xl font-bold tracking-tight text-slate-900">From inbox to approved response in minutes</h2>
-          <p className="mx-auto mt-3 max-w-2xl text-center text-slate-600">No migration, no new portal for your customers.</p>
+          <h2 className="text-center text-3xl font-bold tracking-tight text-slate-900">De la radicación a la respuesta aprobada en minutos</h2>
+          <p className="mx-auto mt-3 max-w-2xl text-center text-slate-600">Sin migraciones complejas y sin cambiar la forma en que te escriben tus clientes.</p>
           <div className="mt-12 grid gap-6 md:grid-cols-3">
             {steps.map((s) => (
               <div key={s.n} className="rounded-2xl border border-slate-200 bg-white p-6">
@@ -375,9 +376,9 @@ export default function Landing() {
         </div>
       </section>
 
-      <section id="security" className="bg-slate-50 py-20">
+      <section id="seguridad" className="bg-slate-50 py-20">
         <div className="mx-auto max-w-6xl px-4">
-          <h2 className="text-center text-3xl font-bold tracking-tight text-slate-900">Built for regulated customer service</h2>
+          <h2 className="text-center text-3xl font-bold tracking-tight text-slate-900">Diseñado para atención al cliente regulada</h2>
           <div className="mt-12 grid gap-6 md:grid-cols-3">
             {trust.map((t) => (
               <div key={t.t} className="rounded-2xl border border-slate-200 bg-white p-6">
@@ -389,10 +390,10 @@ export default function Landing() {
         </div>
       </section>
 
-      <section id="pricing" className="py-20">
+      <section id="precios" className="py-20">
         <div className="mx-auto max-w-6xl px-4">
-          <h2 className="text-center text-3xl font-bold tracking-tight text-slate-900">Pay only for the PQRs you process</h2>
-          <p className="mx-auto mt-3 max-w-xl text-center text-slate-600">Credits never expire. No seats, no monthly minimum.</p>
+          <h2 className="text-center text-3xl font-bold tracking-tight text-slate-900">Paga solo por las PQR que procesas</h2>
+          <p className="mx-auto mt-3 max-w-xl text-center text-slate-600">Los créditos no vencen. Sin cobros por usuario ni mínimos mensuales.</p>
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {plans.map((p) => (
               <div key={p.name} className={cx("rounded-2xl border p-6", p.cta ? "border-indigo-300 bg-indigo-50/50 ring-1 ring-indigo-200" : "border-slate-200")}>
@@ -400,7 +401,7 @@ export default function Landing() {
                 <p className="mt-2 text-3xl font-bold text-slate-900">{p.price}</p>
                 <p className="mt-1 text-sm text-slate-600">{p.unit}</p>
                 {p.cta && (
-                  <button onClick={() => openForm("signup")} className="mt-4 w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Start free</button>
+                  <button onClick={() => openForm("signup")} className="mt-4 w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Comenzar gratis</button>
                 )}
               </div>
             ))}
@@ -411,8 +412,8 @@ export default function Landing() {
       <footer className="border-t border-slate-200 py-8">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-sm text-slate-500">
           <Logo className="text-sm" />
-          <p>© 2026 PQR Audit · Made for Latin American customer service teams</p>
-          <a href="https://github.com/Nggerizo97/pqr-mpc-audit" className="text-slate-400 hover:text-slate-600">Open source · MIT</a>
+          <p>© 2026 PQR Audit · Hecho para equipos de atención y cumplimiento en Colombia y LatAm</p>
+          <a href="https://github.com/Nggerizo97/pqr-mpc-audit" className="text-slate-400 hover:text-slate-600">Código abierto · MIT</a>
         </div>
       </footer>
     </div>
