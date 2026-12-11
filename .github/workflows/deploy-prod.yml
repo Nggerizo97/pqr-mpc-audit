@@ -40,7 +40,7 @@ jobs:
       HAS_ACCESS_KEYS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
       # Read by amplify/backend.ts at synth time (backend config), and mirrored to Hosting.
       ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS || 'https://pqr-mpc-audit.amplify.app,https://preview-n7mz--pqr-mpc-audit.amplify.app' }}
-      SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
+      SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL || secrets.SES_FROM_EMAIL }}
       # Where the public lookup page (/consulta) and the petitioner email links point. Empty: first https origin above.
       PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
       # Days a closed case stays in DynamoDB before its TTL deletes it (default 180; 0 keeps them).
@@ -76,7 +76,7 @@ jobs:
       - name: Require the SES sender address
         run: |
           if [[ -z "$SES_FROM_EMAIL" ]]; then
-            echo "::error::Set the repository variable SES_FROM_EMAIL (Settings > Secrets and variables > Actions > Variables) to the verified SES sender. Without it production emails are not sent."
+            echo "::error::Set SES_FROM_EMAIL (Settings > Secrets and variables > Actions, as a variable or a secret) to the verified SES sender. Without it production emails are not sent."
             exit 1
           fi
           [[ "$SES_FROM_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || { echo "::error::SES_FROM_EMAIL is not an email address"; exit 1; }
