@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
 )
 
@@ -42,8 +43,13 @@ func Tools() []ToolDef {
 			obj(map[string]any{"tenantId": str, "customerId": str, "componente": map[string]any{"type": "string", "enum": []string{"ESTRUCTURAL", "IMPERMEABILIZACION", "ACABADOS", "INSTALACIONES"}}}, "tenantId", "customerId", "componente"), ro},
 		{ToolAjusteTarifa, "Calcula de forma determinística el ajuste/nota crédito por un cobro disputado. No aplica el ajuste.",
 			obj(map[string]any{"tenantId": str, "customerId": str, "periodo": str, "montoCOP": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000000000}, "motivo": map[string]any{"type": "string", "enum": []string{"COBRO_DUPLICADO", "ERROR_LECTURA", "OTRO"}}}, "tenantId", "customerId", "montoCOP", "motivo"), ro},
-		{ToolDiasHabiles, "Calcula la fecha de vencimiento en días hábiles colombianos (excluye fines de semana y festivos).",
-			obj(map[string]any{"tenantId": str, "fechaRadicacion": map[string]any{"type": "string", "format": "date-time"}, "diasHabiles": map[string]any{"type": "integer", "minimum": 1, "maximum": 120}}, "tenantId", "fechaRadicacion", "diasHabiles"), ro},
+		{ToolDiasHabiles, "Calcula la fecha de vencimiento en días hábiles colombianos (excluye fines de semana y festivos, soporta términos de Ley 1755/2015: 15, 10 o 30 días).",
+			obj(map[string]any{
+				"tenantId":        str,
+				"fechaRadicacion": map[string]any{"type": "string", "format": "date-time"},
+				"diasHabiles":     map[string]any{"type": "integer", "minimum": 1, "maximum": 120},
+				"tipoPeticion":    map[string]any{"type": "string", "enum": []string{"PETICION", "PETICION_DOCUMENTOS", "CONSULTA", "QUEJA", "RECLAMO", "RECURSO"}},
+			}, "tenantId", "fechaRadicacion"), ro},
 	}
 }
 
@@ -67,8 +73,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.SharedToken != "" {
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.SharedToken)) != 1 {
+		hdr := r.Header.Get("Authorization")
+		if len(hdr) <= 7 || !strings.EqualFold(hdr[:7], "Bearer ") {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		gotHash := sha256.Sum256([]byte(strings.TrimSpace(hdr[7:])))
+		wantHash := sha256.Sum256([]byte(s.SharedToken))
+		if subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -193,11 +205,26 @@ func (s *Server) call(p CallParams) (any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fechaRadicacion must be RFC3339")
 		}
-		n, err := argInt(a, "diasHabiles", 1, 120)
-		if err != nil {
-			return nil, err
+		var tipo domain.LegalType
+		if rawTipo, ok := a["tipoPeticion"]; ok && rawTipo != nil && rawTipo != "" {
+			ts, ok := rawTipo.(string)
+			if !ok || !domain.ValidLegalType(domain.LegalType(ts)) {
+				return nil, fmt.Errorf("argument \"tipoPeticion\" is not a valid legal type")
+			}
+			tipo = domain.LegalType(ts)
 		}
-		return diasHabiles(t, n), nil
+		var n int
+		if _, hasDays := a["diasHabiles"]; hasDays && a["diasHabiles"] != nil {
+			n, err = argInt(a, "diasHabiles", 1, 120)
+			if err != nil {
+				return nil, err
+			}
+		} else if tipo != "" {
+			n = sla.LegalBusinessDays[tipo]
+		} else {
+			return nil, fmt.Errorf("either \"diasHabiles\" or \"tipoPeticion\" is required")
+		}
+		return diasHabiles(t, n, tipo), nil
 	}
 	return nil, fmt.Errorf("unknown tool %q", p.Name)
 }
@@ -307,19 +334,28 @@ func ajusteTarifa(customerID, periodo string, monto int, motivo string) (map[str
 	}, nil
 }
 
-func diasHabiles(filed time.Time, n int) map[string]any {
-	due := sla.AddBusinessDays(filed, n)
-	var festivos []string
-	for d := filed.In(sla.Bogota).AddDate(0, 0, 1); !d.After(due); d = d.AddDate(0, 0, 1) {
+func diasHabiles(filed time.Time, n int, tipo domain.LegalType) map[string]any {
+	filedBogota := filed.In(sla.Bogota)
+	due := sla.AddBusinessDays(filedBogota, n)
+	firstDay := sla.FirstCountedBusinessDay(filedBogota)
+	festivos := []string{}
+	startDay := time.Date(filedBogota.Year(), filedBogota.Month(), filedBogota.Day(), 0, 0, 0, 0, sla.Bogota)
+	for d := startDay; !d.After(due); d = d.AddDate(0, 0, 1) {
 		if name := sla.HolidayName(d); name != "" && d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
 			festivos = append(festivos, d.Format("2006-01-02")+" "+name)
 		}
 	}
-	return map[string]any{
-		"fechaRadicacion":  filed.In(sla.Bogota).Format(time.RFC3339),
-		"diasHabiles":      n,
-		"fechaVencimiento": due.Format(time.RFC3339),
-		"diasCalendario":   int(due.Sub(filed).Hours()/24) + 1,
-		"festivosOmitidos": festivos,
+	out := map[string]any{
+		"fechaRadicacion":      filedBogota.Format(time.RFC3339),
+		"radicadoEnDiaHabil":   sla.IsBusinessDay(filedBogota),
+		"primerDiaHabilConteo": firstDay.Format("2006-01-02"),
+		"diasHabiles":          n,
+		"fechaVencimiento":     due.Format(time.RFC3339),
+		"diasCalendario":       sla.CalendarDaysBetween(filedBogota, due),
+		"festivosOmitidos":     festivos,
 	}
+	if tipo != "" {
+		out["tipoPeticion"] = string(tipo)
+	}
+	return out
 }

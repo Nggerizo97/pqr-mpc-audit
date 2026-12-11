@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
@@ -128,7 +129,9 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	}
 	client := w.mcpClient(tenantID, endpoint)
 	phase1 := []mcp.Call{{Tool: mcp.ToolDiasHabiles, Args: map[string]any{
-		"fechaRadicacion": c.CreatedAt.Format("2006-01-02T15:04:05Z07:00"), "diasHabiles": dl.BusinessDays,
+		"fechaRadicacion": c.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		"diasHabiles":     dl.BusinessDays,
+		"tipoPeticion":    string(c.LegalType),
 	}}}
 	if c.CustomerRef != "" && kinds[domain.AreaBilling] {
 		phase1 = append(phase1, mcp.Call{Tool: mcp.ToolEstadoCartera, Args: map[string]any{"customerId": c.CustomerRef}})
@@ -167,11 +170,13 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		if r.Err != nil {
 			st, errMsg = domain.TraceError, r.Err.Error()
 		}
+		inPayload := capTracePayload(r.Input, maxMcpPayloadBytes)
+		outPayload := capTracePayload(r.Output, maxMcpPayloadBytes)
 		_ = w.Store.AppendMcpTrace(ctx, domain.McpTraceLog{
 			ID: repository.NewID(), PqrCaseID: c.ID, TenantID: tenantID, StepOrder: i + 1, ToolName: r.Tool,
-			InputPayload: string(r.Input), OutputPayload: string(r.Output), LatencyMs: r.LatencyMs, Status: st, Timestamp: r.StartedAt,
+			InputPayload: string(inPayload), OutputPayload: string(outPayload), LatencyMs: r.LatencyMs, Status: st, Timestamp: r.StartedAt,
 		})
-		evidence = append(evidence, ai.ToolEvidence{Tool: r.Tool, Output: r.Output, Error: errMsg})
+		evidence = append(evidence, ai.ToolEvidence{Tool: r.Tool, Output: outPayload, Error: errMsg})
 	}
 
 	// 4. Draft for the human specialist.
@@ -198,6 +203,30 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 		}
 	}
 	return nil
+}
+
+const maxMcpPayloadBytes = 32 << 10
+
+func capTracePayload(b []byte, max int) []byte {
+	if len(b) <= max {
+		return b
+	}
+	cut := max - 256
+	if cut < 0 {
+		cut = 0
+	}
+	for cut > 0 && !utf8.RuneStart(b[cut]) {
+		cut--
+	}
+	wrapped, err := json.Marshal(map[string]any{
+		"truncated":     true,
+		"originalBytes": len(b),
+		"preview":       strings.ToValidUTF8(string(b[:cut]), ""),
+	})
+	if err != nil {
+		return b[:cut]
+	}
+	return wrapped
 }
 
 // settleInbox finishes the raw S3 upload a case came from: deleted when the

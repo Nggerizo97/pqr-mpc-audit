@@ -3,10 +3,13 @@ package ingest
 import (
 	"archive/zip"
 	"bytes"
+	"compress/zlib"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 )
 
@@ -204,4 +207,48 @@ func TestPDFStrategy(t *testing.T) {
 	if _, err := NewExtractor(ocr).Extract(ctx, hexOnly); err != nil || !ocr.called {
 		t.Fatalf("undecodable-text PDF should use OCR: %v called=%v", err, ocr.called)
 	}
+}
+
+func TestPDFPageLimitCumulativeBombAndGuardrail(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Declared /Count > MaxPDFPages is rejected before OCR or heavy stream parsing.
+	manyPagesDeclared := []byte("%PDF-1.4\n1 0 obj << /Type /Pages /Count 500 /Kids [] >> endobj\n%%EOF")
+	_, err := NewExtractor(&fakeOCR{}).Extract(ctx, manyPagesDeclared)
+	mustReject(t, err, ReasonTooManyPages)
+
+	// 2. Explicit > MaxPDFPages leaf /Type /Page dictionaries are rejected.
+	var leaves strings.Builder
+	leaves.WriteString("%PDF-1.4\n")
+	for i := 0; i < MaxPDFPages+2; i++ {
+		fmt.Fprintf(&leaves, "%d 0 obj << /Type /Page /Parent 1 0 R >> endobj\n", i+2)
+	}
+	leaves.WriteString("%%EOF")
+	_, err = NewExtractor(&fakeOCR{}).Extract(ctx, []byte(leaves.String()))
+	mustReject(t, err, ReasonTooManyPages)
+
+	// 3. Cumulative FlateDecode decompression bomb across multiple streams (>24 MB total, each <10 MB).
+	var chunk bytes.Buffer
+	zw := zlib.NewWriter(&chunk)
+	_, _ = zw.Write(bytes.Repeat([]byte("A"), 9<<20))
+	_ = zw.Close()
+	zbytes := chunk.Bytes()
+	var bomb bytes.Buffer
+	bomb.WriteString("%PDF-1.4\n")
+	for i := 1; i <= 3; i++ {
+		fmt.Fprintf(&bomb, "%d 0 obj << /Length %d /Filter /FlateDecode >>\nstream\n", i, len(zbytes))
+		bomb.Write(zbytes)
+		bomb.WriteString("\nendstream\nendobj\n")
+	}
+	bomb.WriteString("%%EOF")
+	if bomb.Len() > MaxFileBytes {
+		t.Fatalf("compressed PDF bomb exceeded upload limit: %d", bomb.Len())
+	}
+	_, err = NewExtractor(nil).Extract(ctx, bomb.Bytes())
+	mustReject(t, err, ReasonZipBomb)
+
+	// 4. OCR prompt-attack block maps to permanent SECURITY_BLOCKED rejection.
+	scanned := []byte("%PDF-1.4\n5 0 obj << /Type /XObject /Subtype /Image /Filter /DCTDecode /Length 4 >>\nstream\n\xff\xd8\xff\xe0\nendstream\nendobj\n%%EOF")
+	_, err = NewExtractor(&fakeOCR{err: ai.ErrGuardrailBlocked}).Extract(ctx, scanned)
+	mustReject(t, err, ReasonSecurityBlocked)
 }

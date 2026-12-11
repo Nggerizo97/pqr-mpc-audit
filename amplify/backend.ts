@@ -153,8 +153,19 @@ addDynamoPolicy(consoleFn, ["dynamodb:Query"], [
 const bucket = backend.storage.resources.bucket;
 for (const f of [ingest, closer, consoleFn]) {
   f.addEnvironment("STORAGE_BUCKET_NAME", bucket.bucketName);
-  bucket.grantPut(f, "tenants/*");
 }
+// Least-privilege prefix isolation: attachment writers can only write tenants/*/pqr/*,
+// and only pqr-close-notifier can write immutable audit archives under tenants/*/audit/*.
+const pqrAttachmentObjects = `${bucket.bucketArn}/tenants/*/pqr/*`;
+const auditArchiveObjects = `${bucket.bucketArn}/tenants/*/audit/*`;
+for (const f of [ingest, consoleFn]) {
+  f.addToRolePolicy(new PolicyStatement({
+    effect: Effect.ALLOW, actions: ["s3:PutObject", "s3:PutObjectTagging"], resources: [pqrAttachmentObjects],
+  }));
+}
+closer.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["s3:PutObject"], resources: [auditArchiveObjects],
+}));
 
 // ---- Document inbox (pqr-doc-extractor) ---------------------------------------------------
 const inboxObjects = `${bucket.bucketArn}/tenants/*/inbox/*`;
@@ -306,6 +317,11 @@ worker.addToRolePolicy(new PolicyStatement({
 worker.addToRolePolicy(new PolicyStatement({
   effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn],
 }));
+extractor.addEnvironment("BEDROCK_GUARDRAIL_ID", guardrail.attrGuardrailId);
+extractor.addEnvironment("BEDROCK_GUARDRAIL_VERSION", guardrailVersion.attrVersion);
+extractor.addToRolePolicy(new PolicyStatement({
+  effect: Effect.ALLOW, actions: ["bedrock:ApplyGuardrail"], resources: [guardrail.attrGuardrailArn],
+}));
 
 // ---- MCP reference server --------------------------------------------------------------------
 const mcpUrl = mcpDemo.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
@@ -336,8 +352,9 @@ closer.addEnvironment("MAIL_MODE", SES_FROM_EMAIL ? "ses" : "outbox");
 if (SES_FROM_EMAIL) {
   closer.addToRolePolicy(new PolicyStatement({
     effect: Effect.ALLOW,
-    actions: ["ses:SendEmail", "ses:SendRawEmail"],
+    actions: ["ses:SendEmail"],
     resources: [`arn:${Stack.of(closer).partition}:ses:${Stack.of(closer).region}:${Stack.of(closer).account}:identity/${SES_FROM_EMAIL}`],
+    conditions: { StringEquals: { "ses:FromAddress": SES_FROM_EMAIL } },
   }));
 }
 
@@ -363,6 +380,8 @@ new CfnOutput(aiStack, "PqrGuardrailId", { value: guardrail.attrGuardrailId });
 // DynamoDB deletes a case (usually within a few days) once expiresAt (epoch seconds) has passed. The Go
 // store wrapper sets it when a case reaches a terminal state (service.RetentionStore).
 backend.data.resources.cfnResources.amplifyDynamoDbTables["PqrCase"].timeToLiveAttribute = { attributeName: "expiresAt", enabled: true };
+// Distributed public rate-limit buckets (RL#<hash>#<bucket>) live in Tenant with short expiresAt TTLs.
+backend.data.resources.cfnResources.amplifyDynamoDbTables["Tenant"].timeToLiveAttribute = { attributeName: "expiresAt", enabled: true };
 for (const f of goFns) f.addEnvironment("CASE_RETENTION_DAYS", CASE_RETENTION_DAYS);
 
 // Lambda log groups already exist (Lambda creates them on first run), so their retention is set through

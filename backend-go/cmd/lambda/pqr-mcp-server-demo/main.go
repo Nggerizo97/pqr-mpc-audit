@@ -42,5 +42,5 @@ func main() {
 	srv := &mcp.Server{SharedToken: token, SimulatedLatency: latency}
 	httpapi.RegisterMCP(mux, srv)
 	mux.Handle("POST /", srv) // Function URL root also serves MCP
-	lambda.Start(lambdaadapter.Handle(httpapi.Logging(mux)))
+	lambda.Start(lambdaadapter.Handle(httpapi.Logging(httpapi.SecurityHeaders(mux))))
 }

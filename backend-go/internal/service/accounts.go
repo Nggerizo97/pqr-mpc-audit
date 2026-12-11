@@ -55,8 +55,8 @@ func (d *Deps) sealUser(ctx context.Context, u *domain.UserAccount, email, fullN
 // SignUp creates a company workspace and its first ADMIN. A NIT that already
 // has a workspace is rejected (409) instead of merging users into it.
 func (d *Deps) SignUp(ctx context.Context, in SignUpInput, source string) (domain.Tenant, domain.UserAccount, *APIError) {
-	in.CompanyName = security.CleanText(in.CompanyName, 120)
-	in.FullName = security.CleanText(in.FullName, 120)
+	in.CompanyName = security.CleanSingleLine(in.CompanyName, 120)
+	in.FullName = security.CleanSingleLine(in.FullName, 120)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	nitKey := repository.NitKey(in.NitOrTaxID)
 	switch {
@@ -99,7 +99,7 @@ func (d *Deps) SignUp(ctx context.Context, in SignUpInput, source string) (domai
 
 	now := d.now()
 	t := domain.Tenant{
-		ID: repository.NewID(), CompanyName: in.CompanyName, NitOrTaxID: security.CleanText(in.NitOrTaxID, 32), NitKey: nitKey,
+		ID: repository.NewID(), CompanyName: in.CompanyName, NitOrTaxID: security.CleanSingleLine(in.NitOrTaxID, 32), NitKey: nitKey,
 		Plan: domain.PlanTrial, CreditsBalance: credits, CreatedAt: now,
 	}
 	t.OwnerID = t.ID
@@ -165,7 +165,7 @@ type InviteInput struct {
 
 // InviteUser creates a SPECIALIST (bound to an area) or another ADMIN.
 func (d *Deps) InviteUser(ctx context.Context, p auth.Principal, in InviteInput, source string) (domain.UserAccount, *APIError) {
-	in.FullName = security.CleanText(in.FullName, 120)
+	in.FullName = security.CleanSingleLine(in.FullName, 120)
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	if in.Role == "" {
 		in.Role = domain.RoleSpecialist

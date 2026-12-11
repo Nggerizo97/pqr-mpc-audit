@@ -6,9 +6,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ai"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 )
@@ -34,6 +37,9 @@ func (*PDFStrategy) Format() Format { return FormatPDF }
 func (p *PDFStrategy) Extract(ctx context.Context, data []byte) (Extracted, error) {
 	if names := security.ScanPDF(data); len(names) > 0 {
 		return Extracted{}, reject(ReasonPdfActive, "PDF contains active content: /%s", strings.Join(names, ", /"))
+	}
+	if pages := countPDFPages(data); pages > MaxPDFPages {
+		return Extracted{}, reject(ReasonTooManyPages, "PDF exceeds the %d-page limit (%d pages)", MaxPDFPages, pages)
 	}
 	text, hasImages, err := pdfText(data)
 	if err != nil {
@@ -63,10 +69,44 @@ func (p *PDFStrategy) Extract(ctx context.Context, data []byte) (Extracted, erro
 	if errors.Is(err, ErrOCRUnavailable) {
 		return Extracted{}, reject(ReasonOCRUnavailable, "scanned PDF: OCR requires Amazon Bedrock (not available in local mode)")
 	}
+	if errors.Is(err, ai.ErrGuardrailBlocked) {
+		return Extracted{}, reject(ReasonSecurityBlocked, "scanned PDF blocked by prompt-attack security filter")
+	}
 	if err != nil {
 		return Extracted{}, err // transient: let the event be retried
 	}
 	return Extracted{Format: FormatPDF, Fields: &fields, Text: fields.Body, Flags: []string{FlagOCRUsed}}, nil
+}
+
+var (
+	pdfLeafPageRe  = regexp.MustCompile(`/Type\s*/Page(?:[^A-Za-z0-9]|$)`)
+	pdfPagesNodeRe = regexp.MustCompile(`/Type\s*/Pages(?:[^A-Za-z0-9]|$)`)
+	pdfCountValRe  = regexp.MustCompile(`/Count\s+(\d+)`)
+)
+
+func countPDFPages(buf []byte) int {
+	leaves := len(pdfLeafPageRe.FindAllIndex(buf, -1))
+	maxDeclared := 0
+	for _, loc := range pdfPagesNodeRe.FindAllIndex(buf, -1) {
+		from := max(0, loc[0]-256)
+		to := min(len(buf), loc[1]+512)
+		window := buf[from:to]
+		if k := bytes.LastIndex(window[:loc[0]-from], []byte("<<")); k >= 0 {
+			window = window[k:]
+		}
+		if end := bytes.Index(window, []byte("endobj")); end >= 0 {
+			window = window[:end]
+		}
+		for _, m := range pdfCountValRe.FindAllSubmatch(window, -1) {
+			if n, err := strconv.Atoi(string(m[1])); err == nil && n > maxDeclared && n <= 1_000_000 {
+				maxDeclared = n
+			}
+		}
+	}
+	if maxDeclared > leaves {
+		return maxDeclared
+	}
+	return leaves
 }
 
 // pdfText walks "stream ... endstream" objects, inflating FlateDecode streams
@@ -75,6 +115,9 @@ func pdfText(data []byte) (string, bool, error) {
 	var out textBuilder
 	hasImages := bytes.Contains(data, []byte("/Image"))
 	pos := 0
+	streams := 0
+	totalInflated := 0
+	inflatedPages := 0
 	for {
 		i := bytes.Index(data[pos:], []byte("stream"))
 		if i < 0 {
@@ -85,6 +128,10 @@ func pdfText(data []byte) (string, bool, error) {
 		if start >= 3 && string(data[start-3:start]) == "end" {
 			pos = start + 6
 			continue
+		}
+		streams++
+		if streams > MaxPDFStreams {
+			return "", false, reject(ReasonZipBomb, "PDF exceeds maximum stream count (%d)", MaxPDFStreams)
 		}
 		bodyStart := start + len("stream")
 		if bodyStart < len(data) && data[bodyStart] == '\r' {
@@ -115,17 +162,25 @@ func pdfText(data []byte) (string, bool, error) {
 			if err != nil {
 				continue
 			}
-			b, err := io.ReadAll(io.LimitReader(zr, MaxEntryBytes+1))
+			remLimit := min(MaxEntryBytes, MaxTotalDecompressedBytes-totalInflated)
+			b, err := io.ReadAll(io.LimitReader(zr, int64(remLimit)+1))
 			zr.Close()
-			if len(b) > MaxEntryBytes {
-				return "", false, reject(ReasonZipBomb, "a PDF stream exceeds the decompression limit")
+			if len(b) > remLimit {
+				return "", false, reject(ReasonZipBomb, "PDF streams exceed the decompression limit")
 			}
+			totalInflated += len(b)
 			if err != nil && len(b) == 0 {
 				continue
 			}
-			// Object streams can hide /JavaScript etc. from the raw-byte scan.
+			// Object streams can hide /JavaScript or excessive page counts from the raw-byte scan.
 			if names := security.ScanPDF(b); len(names) > 0 {
 				return "", false, reject(ReasonPdfActive, "compressed PDF stream contains active content: /%s", strings.Join(names, ", /"))
+			}
+			if p := countPDFPages(b); p > 0 {
+				inflatedPages += p
+				if inflatedPages > MaxPDFPages {
+					return "", false, reject(ReasonTooManyPages, "PDF exceeds the %d-page limit", MaxPDFPages)
+				}
 			}
 			content = b
 		} else if bytes.Contains(dict, []byte("/Filter")) {

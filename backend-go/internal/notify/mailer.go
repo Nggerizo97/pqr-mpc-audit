@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,25 @@ type Sent struct {
 	Transport string    `json:"transport"`
 }
 
+func cleanHeader(s string) string {
+	return security.CleanSingleLine(s, 500)
+}
+
+func cleanRecipients(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	for _, addr := range in {
+		addr = strings.TrimSpace(addr)
+		if !security.ValidEmail(addr) {
+			return nil, fmt.Errorf("invalid recipient address")
+		}
+		out = append(out, addr)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no recipients")
+	}
+	return out, nil
+}
+
 func maskAll(in []string) []string {
 	out := make([]string, len(in))
 	for i, e := range in {
@@ -65,6 +85,12 @@ type OutboxMailer struct {
 }
 
 func (m *OutboxMailer) Send(_ context.Context, e Email) (Sent, error) {
+	to, err := cleanRecipients(e.To)
+	if err != nil {
+		return Sent{}, err
+	}
+	e.To = to
+	e.Subject = cleanHeader(e.Subject)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.n++
@@ -97,12 +123,22 @@ type SESMailer struct {
 }
 
 func (m *SESMailer) Send(ctx context.Context, e Email) (Sent, error) {
+	to, err := cleanRecipients(e.To)
+	if err != nil {
+		return Sent{}, err
+	}
+	from := strings.TrimSpace(m.From)
+	if !security.ValidEmail(from) {
+		return Sent{}, fmt.Errorf("invalid sender address")
+	}
+	e.To = to
+	e.Subject = cleanHeader(e.Subject)
 	body := &types.Body{Text: &types.Content{Data: aws.String(e.Text), Charset: aws.String("UTF-8")}}
 	if e.HTML != "" {
 		body.Html = &types.Content{Data: aws.String(e.HTML), Charset: aws.String("UTF-8")}
 	}
 	out, err := m.Client.SendEmail(ctx, &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(m.From),
+		FromEmailAddress: aws.String(from),
 		Destination:      &types.Destination{ToAddresses: e.To},
 		Content: &types.EmailContent{Simple: &types.Message{
 			Subject: &types.Content{Data: aws.String(e.Subject), Charset: aws.String("UTF-8")},

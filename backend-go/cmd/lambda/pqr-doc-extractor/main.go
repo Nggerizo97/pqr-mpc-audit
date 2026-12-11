@@ -44,7 +44,12 @@ func main() {
 	if secret == "" || fn == "" || bucket == "" {
 		log.Fatal("INTERNAL_SERVICE_SECRET, INGEST_FUNCTION_NAME and STORAGE_BUCKET_NAME are required")
 	}
-	ocr := &ai.BedrockDocumentReader{Client: bedrockruntime.NewFromConfig(cfg), ModelID: bootstrap.Env("OCR_MODEL_ID", "amazon.nova-lite-v1:0")}
+	ocr := &ai.BedrockDocumentReader{
+		Client:           bedrockruntime.NewFromConfig(cfg),
+		ModelID:          bootstrap.Env("OCR_MODEL_ID", "amazon.nova-lite-v1:0"),
+		GuardrailID:      os.Getenv("BEDROCK_GUARDRAIL_ID"),
+		GuardrailVersion: bootstrap.Env("BEDROCK_GUARDRAIL_VERSION", "DRAFT"),
+	}
 	p := &ingest.Pipeline{
 		Objects:   blob.S3{Client: s3.NewFromConfig(cfg), Bucket: bucket},
 		Extractor: ingest.NewExtractor(ocr),

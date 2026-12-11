@@ -58,6 +58,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) *ser
 	if err := dec.Decode(v); err != nil {
 		return bad(400, "bad_request", "invalid JSON body: "+err.Error())
 	}
+	if dec.More() || dec.Decode(&struct{}{}) != io.EOF {
+		return bad(400, "bad_request", "invalid JSON body: unexpected trailing data")
+	}
 	return nil
 }
 
@@ -95,7 +98,9 @@ func CORS(allowed []string, next http.Handler) http.Handler {
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -146,8 +151,9 @@ func RegisterMCP(mux *http.ServeMux, s http.Handler) {
 	mux.Handle("POST /v1/mcp/demo", s)
 }
 
-// RegisterBilling mounts the payment webhook and the authenticated checkout simulator.
-func RegisterBilling(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) {
+// RegisterBillingWebhook mounts only the HMAC-authenticated payment webhook
+// (used by billing-webhook-sim Lambda, which does not expose console routes).
+func RegisterBillingWebhook(mux *http.ServeMux, d *service.Deps) {
 	mux.HandleFunc("POST /v1/billing/webhook/simulate", func(w http.ResponseWriter, r *http.Request) {
 		body, e := readBody(w, r, 64<<10)
 		if e != nil {
@@ -161,6 +167,11 @@ func RegisterBilling(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		}
 		writeJSON(w, 200, res)
 	})
+}
+
+// RegisterBilling mounts the payment webhook and the authenticated checkout simulator.
+func RegisterBilling(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) {
+	RegisterBillingWebhook(mux, d)
 	mux.HandleFunc("GET /v1/billing/packs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"packs": service.Packs})
 	})

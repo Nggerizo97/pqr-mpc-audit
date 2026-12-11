@@ -38,7 +38,7 @@ const env = {
   NEXT_PUBLIC_COGNITO_CLIENT_ID: backend.NEXT_PUBLIC_COGNITO_CLIENT_ID,
   NEXT_PUBLIC_COGNITO_USER_POOL_ID: backend.NEXT_PUBLIC_COGNITO_USER_POOL_ID,
   SANDBOX_ENABLED: process.env.SANDBOX_ENABLED ?? "false",
-  SES_FROM_EMAIL: process.env.SES_FROM_EMAIL ?? "ni_c_o1997@hotmail.com",
+  SES_FROM_EMAIL: process.env.SES_FROM_EMAIL ?? "",
 };
 writeFileSync(".env.amplify", Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n") + "\n", { mode: 0o600 });
 console.log(`Wrote .env.amplify from ${src}`);

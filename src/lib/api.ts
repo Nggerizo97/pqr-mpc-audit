@@ -256,9 +256,19 @@ export const publicApi = {
 
 /** PUT the raw file straight to the (presigned) S3 inbox URL with the signed headers. */
 export async function putToInbox(url: string, headers: Record<string, string>, file: File) {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ApiError(0, "invalid_upload_url", "Refusing to upload to a malformed storage URL.");
+  }
+  const isLocalHttp = parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new ApiError(0, "invalid_upload_url", "Refusing to upload over an unencrypted storage URL.");
+  }
   let res: Response;
   try {
-    res = await fetch(url, { method: "PUT", headers, body: file });
+    res = await fetch(parsed.toString(), { method: "PUT", headers, body: file });
   } catch {
     throw new NetworkError();
   }

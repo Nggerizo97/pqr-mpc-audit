@@ -16,14 +16,19 @@ import (
 var Bogota = time.FixedZone("COT", -5*60*60)
 
 // LegalBusinessDays is the statutory response term per legal type.
-// Ley 1755 de 2015 art. 14 (peticiones: 15 días hábiles) and Ley 142 de 1994
-// art. 158 (peticiones, quejas, reclamos y recursos en servicios públicos:
-// 15 días hábiles, after which silencio administrativo positivo applies).
+// Ley 1755 de 2015 art. 14:
+//   - Petición general: 15 días hábiles
+//   - Petición de documentos y de información (art. 14 núm. 1): 10 días hábiles
+//   - Consulta a autoridades/entidades (art. 14 núm. 2): 30 días hábiles
+// Ley 142 de 1994 art. 158 (peticiones, quejas, reclamos y recursos en servicios
+// públicos: 15 días hábiles, after which silencio administrativo positivo applies).
 var LegalBusinessDays = map[domain.LegalType]int{
-	domain.LegalPeticion: 15,
-	domain.LegalQueja:    15,
-	domain.LegalReclamo:  15,
-	domain.LegalRecurso:  15,
+	domain.LegalPeticion:           15,
+	domain.LegalPeticionDocumentos: 10,
+	domain.LegalConsulta:           30,
+	domain.LegalQueja:              15,
+	domain.LegalReclamo:            15,
+	domain.LegalRecurso:            15,
 }
 
 // Holiday is one Colombian public holiday.
@@ -168,6 +173,28 @@ type Deadline struct {
 	Basis        string    `json:"basis"`
 }
 
+// FirstCountedBusinessDay returns the Bogotá calendar day on which the legal SLA
+// clock begins counting (the first business day strictly after the filing date;
+// weekend and holiday filings automatically roll forward to the next business day).
+func FirstCountedBusinessDay(filed time.Time) time.Time {
+	d := startOfDay(filed)
+	for {
+		d = d.AddDate(0, 0, 1)
+		if IsBusinessDay(d) {
+			return d
+		}
+	}
+}
+
+// CalendarDaysBetween returns the difference in Bogotá calendar days between
+// from and to (inclusive of to's day, exclusive of from's day: e.g. Mon -> Tue = 1).
+func CalendarDaysBetween(from, to time.Time) int {
+	a, b := startOfDay(from), startOfDay(to)
+	au := time.Date(a.Year(), a.Month(), a.Day(), 0, 0, 0, 0, time.UTC)
+	bu := time.Date(b.Year(), b.Month(), b.Day(), 0, 0, 0, 0, time.UTC)
+	return int(bu.Sub(au) / (24 * time.Hour))
+}
+
 // ComputeDeadline picks the stricter of the statutory term and the area's
 // internal SLA, and returns the due instant.
 func ComputeDeadline(filed time.Time, lt domain.LegalType, areaSLA int) Deadline {
@@ -175,7 +202,14 @@ func ComputeDeadline(filed time.Time, lt domain.LegalType, areaSLA int) Deadline
 	if !ok {
 		legal = 15
 	}
-	days, basis := legal, "Ley 1755/2015 art. 14 y Ley 142/1994 art. 158"
+	basis := "Ley 1755/2015 art. 14 y Ley 142/1994 art. 158"
+	switch lt {
+	case domain.LegalPeticionDocumentos:
+		basis = "Ley 1755/2015 art. 14 núm. 1 (petición de documentos e información: 10 días hábiles)"
+	case domain.LegalConsulta:
+		basis = "Ley 1755/2015 art. 14 núm. 2 (consulta: 30 días hábiles)"
+	}
+	days := legal
 	if areaSLA > 0 && areaSLA < legal {
 		days, basis = areaSLA, "SLA interno del área (más estricto que el legal)"
 	}

@@ -1,19 +1,51 @@
 import { Fragment, type ReactNode } from "react";
 
 // Renders the small Markdown subset used in approved responses (bold, italic,
-// bullet and numbered lists, headings, paragraphs) as React elements. Nothing
-// is injected as HTML, so the response text cannot add markup or scripts.
+// inline code, http/https links, bullet and numbered lists, headings, paragraphs)
+// as React elements. Nothing is injected as HTML (no dangerouslySetInnerHTML),
+// and non-http(s) link schemes (javascript:, data:, vbscript:, file:) are
+// stripped to inert text so neither AI output nor petitioner text can cause XSS.
+
+export function safeHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return u.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /\*\*(.+?)\*\*|__(.+?)__|\*([^*\s][^*]*?)\*/g;
+  const re = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\n]+)\)|\*\*(.+?)\*\*|__(.+?)__|\*([^*\s][^*]*?)\*/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[1] ?? m[2]) out.push(<strong key={`${key}-${i++}`}>{m[1] ?? m[2]}</strong>);
-    else out.push(<em key={`${key}-${i++}`}>{m[3]}</em>);
+    if (m[1] !== undefined) {
+      out.push(<code key={`${key}-${i++}`} className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.9em]">{m[1]}</code>);
+    } else if (m[2] !== undefined && m[3] !== undefined) {
+      const href = safeHref(m[3]);
+      if (href) {
+        out.push(
+          <a key={`${key}-${i++}`} href={href} target="_blank" rel="noopener noreferrer" className="break-all text-indigo-700 underline">
+            {m[2]}
+          </a>,
+        );
+      } else {
+        out.push(m[2]);
+      }
+    } else if (m[4] ?? m[5]) {
+      out.push(<strong key={`${key}-${i++}`}>{m[4] ?? m[5]}</strong>);
+    } else {
+      out.push(<em key={`${key}-${i++}`}>{m[6]}</em>);
+    }
     last = re.lastIndex;
   }
   if (last < text.length) out.push(text.slice(last));

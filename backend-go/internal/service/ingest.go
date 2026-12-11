@@ -51,10 +51,10 @@ type decodedAttachment struct {
 }
 
 func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) {
-	req.RemitterName = security.CleanText(req.RemitterName, 120)
+	req.RemitterName = security.CleanSingleLine(req.RemitterName, 120)
 	req.RemitterEmail = strings.TrimSpace(req.RemitterEmail)
-	req.CustomerRef = security.CleanText(req.CustomerRef, 64)
-	req.Subject = security.CleanText(req.Subject, 200)
+	req.CustomerRef = security.CleanSingleLine(req.CustomerRef, 64)
+	req.Subject = security.RedactEmails(security.CleanSingleLine(req.Subject, 200))
 	// Habeas Data: addresses typed inside the free text are masked before storage.
 	req.Body = security.RedactEmails(security.CleanText(req.Body, 20000))
 	if req.IsAnonymous { // Ley 1755/2015 art. 15: identity withheld; nothing identifying is kept
@@ -140,6 +140,9 @@ func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID str
 	balance, seq, err := d.Store.DecrementCreditAtomic(ctx, tenant.ID)
 	if errors.Is(err, repository.ErrInsufficientCredits) {
 		return IngestResult{}, apiErr(http.StatusPaymentRequired, "payment_required", "no credits left: top up your balance to keep ingesting PQRs")
+	}
+	if errors.Is(err, repository.ErrConflict) {
+		return IngestResult{}, apiErr(http.StatusForbidden, "service_canceled", "This workspace's service has been canceled; new PQRs are not accepted.")
 	}
 	if err != nil {
 		return IngestResult{}, apiErr(500, "internal", "could not reserve credit")

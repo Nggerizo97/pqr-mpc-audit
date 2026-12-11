@@ -73,7 +73,7 @@ func (d *Deps) CreateApiKey(ctx context.Context, tenantID, label string) (domain
 	raw, prefix := repository.NewRawAPIKey(env)
 	k := domain.ApiKey{
 		ID: repository.NewID(), TenantID: tenantID, KeyPrefix: prefix, KeyHash: d.Hasher.HashAPIKey(raw),
-		Label: security.CleanText(label, 60), IsActive: true, CreatedAt: d.now(),
+		Label: security.CleanSingleLine(label, 60), IsActive: true, CreatedAt: d.now(),
 	}
 	if k.Label == "" {
 		k.Label = "API key"

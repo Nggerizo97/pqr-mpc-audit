@@ -31,6 +31,8 @@ type memoryDB struct {
 	TrialKeys map[string]string `json:"trialKeys"` // trial key -> date first used (no tenant id: it must not survive a purge)
 	// LookupKeys: public lookup key -> "tenantId/caseId".
 	LookupKeys map[string]string `json:"lookupKeys"`
+	// RateLimits: in-memory sliding failure timestamps (not persisted to db.json).
+	RateLimits map[string][]time.Time `json:"-"`
 }
 
 // MemoryStore is a thread-safe in-memory Store with optional JSON persistence,
@@ -356,6 +358,9 @@ func (s *MemoryStore) DecrementCreditAtomic(_ context.Context, tenantID string) 
 	if !ok {
 		return 0, 0, ErrNotFound
 	}
+	if t.Status() != domain.AccountActive {
+		return t.CreditsBalance, t.TotalProcessed, ErrConflict
+	}
 	if t.CreditsBalance < 1 { // same semantics as ConditionExpression creditsBalance >= :one
 		return t.CreditsBalance, t.TotalProcessed, ErrInsufficientCredits
 	}
@@ -370,6 +375,9 @@ func (s *MemoryStore) AddCreditsAtomic(_ context.Context, tenantID string, delta
 	t, ok := s.db.Tenants[tenantID]
 	if !ok {
 		return 0, ErrNotFound
+	}
+	if t.Status() != domain.AccountActive {
+		return t.CreditsBalance, ErrConflict
 	}
 	if s.db.TopUpRefs[tenantID] == nil {
 		s.db.TopUpRefs[tenantID] = map[string]bool{}
@@ -403,6 +411,9 @@ func (s *MemoryStore) ListLedger(_ context.Context, tenantID string) ([]domain.B
 func (s *MemoryStore) SavePqrCase(_ context.Context, c domain.PqrCase) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, exists := s.db.Cases[c.ID]; exists {
+		return ErrConflict
+	}
 	c.SyncRoutingJSON()
 	s.db.Cases[c.ID] = &c
 	return s.persist()
@@ -563,4 +574,41 @@ func (s *MemoryStore) GetLookupMarker(_ context.Context, key string) (string, st
 	}
 	t, c, _ := strings.Cut(ref, "/")
 	return t, c, nil
+}
+
+func (s *MemoryStore) pruneRateKey(key string, window time.Duration, at time.Time) []time.Time {
+	if s.db.RateLimits == nil {
+		s.db.RateLimits = map[string][]time.Time{}
+	}
+	src := s.db.RateLimits[key]
+	if len(src) == 0 {
+		delete(s.db.RateLimits, key)
+		return nil
+	}
+	kept := src[:0]
+	for _, ts := range src {
+		if at.Sub(ts) < window {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.db.RateLimits, key)
+		return nil
+	}
+	s.db.RateLimits[key] = kept
+	return kept
+}
+
+func (s *MemoryStore) RateLimitBlocked(_ context.Context, key string, maxFails int, window time.Duration, at time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pruneRateKey(key, window, at)) >= maxFails, nil
+}
+
+func (s *MemoryStore) RateLimitFail(_ context.Context, key string, window time.Duration, at time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := append(s.pruneRateKey(key, window, at), at)
+	s.db.RateLimits[key] = cur
+	return len(cur), nil
 }

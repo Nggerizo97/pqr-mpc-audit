@@ -133,6 +133,8 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	// without it the email links are omitted and lookup by PIN still works.
 	if v := os.Getenv("FEEDBACK_TOKEN_SECRET"); len(v) >= 32 {
 		d.Config.FeedbackTokenSecret = []byte(v)
+	} else if v != "" {
+		log.Printf("bootstrap: FEEDBACK_TOKEN_SECRET must be at least 32 bytes; disabling feedback links")
 	}
 	d.Config.SandboxEnabled = d.Config.SandboxEnabled && d.Config.SandboxPassword != ""
 

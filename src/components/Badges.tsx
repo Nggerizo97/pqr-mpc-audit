@@ -41,6 +41,8 @@ export function StatusBadge({ status }: { status: CaseStatus }) {
 
 const legalStyles: Record<LegalType, string> = {
   PETICION: "bg-sky-100 text-sky-800",
+  PETICION_DOCUMENTOS: "bg-cyan-100 text-cyan-800",
+  CONSULTA: "bg-teal-100 text-teal-800",
   QUEJA: "bg-orange-100 text-orange-800",
   RECLAMO: "bg-violet-100 text-violet-800",
   RECURSO: "bg-fuchsia-100 text-fuchsia-800",
@@ -48,7 +50,7 @@ const legalStyles: Record<LegalType, string> = {
 
 export function LegalBadge({ type }: { type?: LegalType }) {
   if (!type) return null;
-  return <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold tracking-wide", legalStyles[type])}>{type}</span>;
+  return <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold tracking-wide", legalStyles[type] ?? "bg-slate-100 text-slate-800")}>{type}</span>;
 }
 
 /** Business-day countdown to the legal deadline (Ley 1755/2015). */

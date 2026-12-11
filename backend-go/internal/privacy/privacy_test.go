@@ -85,3 +85,29 @@ func TestRedactingLogger(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizePIIAuditEdgeCases(t *testing.T) {
+	cases := []struct {
+		name, in, leak, wantToken string
+	}{
+		{"wrapped pdf email", "Contacto: ana.gomez@\nexample.co urgente", "ana.gomez", "[EMAIL_REDACTED]"},
+		{"singular savings account", "Consignar en cuenta de ahorro 01234567890", "01234567890", "[ACCOUNT_REDACTED]"},
+		{"bancolombia account", "Cuenta Bancolombia # 456-789012-34", "456-789012-34", "[ACCOUNT_REDACTED]"},
+		{"nequi wallet", "Transferir a Nequi 3109876543", "3109876543", "[ACCOUNT_REDACTED]"},
+		{"apostrophe cedula", "Identificada con C.C. 1'020.345.678 de Medellín", "1'020.345.678", "[ID_REDACTED]"},
+		{"ppt id", "Documento PPT 76543210", "76543210", "[ID_REDACTED]"},
+		{"spaced nit", "NIT 900 123 456 - 7", "900 123 456", "[ID_REDACTED]"},
+		{"+57 parenthesized mobile", "Llamar al +57 (300) 123 - 4567", "300", "[PHONE_REDACTED]"},
+		{"pair grouped mobile", "Celular 310 234 56 78 hoy", "234 56 78", "[PHONE_REDACTED]"},
+		{"slash phone label", "Tel/3001234567", "3001234567", "[PHONE_REDACTED]"},
+	}
+	for _, tc := range cases {
+		got := SanitizePII(tc.in)
+		if strings.Contains(got, tc.leak) {
+			t.Errorf("%s leaked %q in %q", tc.name, tc.leak, got)
+		}
+		if !strings.Contains(got, tc.wantToken) {
+			t.Errorf("%s missing %q in %q", tc.name, tc.wantToken, got)
+		}
+	}
+}

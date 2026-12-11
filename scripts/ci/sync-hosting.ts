@@ -37,7 +37,8 @@ const vars: Record<string, string> = {
   BEDROCK_MODEL_ID: env.BEDROCK_MODEL_ID ?? "",
   SES_FROM_EMAIL: env.SES_FROM_EMAIL ?? "",
 };
-const empty = Object.entries(vars).filter(([, v]) => !v).map(([k]) => k);
+const optionalEmpty = new Set(["SES_FROM_EMAIL"]);
+const empty = Object.entries(vars).filter(([k, v]) => !v && !optionalEmpty.has(k)).map(([k]) => k);
 if (empty.length) fail(`Empty values for ${empty.join(", ")} (check amplify_outputs.json and the workflow env).`);
 const problems = publicEnvProblems(vars, true);
 if (problems.length) fail(`Backend outputs are not usable by the frontend:\n  - ${problems.join("\n  - ")}`);

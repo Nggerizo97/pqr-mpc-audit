@@ -194,6 +194,26 @@ func ValidEmail(s string) bool {
 	return err == nil && a.Address == s
 }
 
+// CleanSingleLine strips all control characters (including newlines and tabs),
+// collapses consecutive spaces, and caps length at max runes. Use for single-line
+// headers, names, subjects, company names and labels so they can never inject
+// header newlines or multi-line Markdown blocks.
+func CleanSingleLine(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) || r == '\u200b' || r == '\u200e' || r == '\u200f' || r == '\u202e' {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		s = strings.TrimSpace(string(r[:max]))
+	}
+	return s
+}
 // CleanText strips control characters (except newlines and tabs) and caps length.
 func CleanText(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
@@ -224,12 +244,13 @@ func WrapUntrusted(s string) string {
 }
 
 var injectionPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)ignore\s+(all\s+)?(the\s+)?(previous|prior|above)\s+(instructions|prompts?|rules)`),
-	regexp.MustCompile(`(?i)ignora\s+(todas\s+)?(las\s+)?instrucciones\s+(anteriores|previas)`),
-	regexp.MustCompile(`(?i)olvida\s+(todas\s+)?(tus|las)\s+(instrucciones|reglas)`),
-	regexp.MustCompile(`(?i)(you\s+are\s+now|act\s+as|ahora\s+eres)\s+(an?\s+)?(admin|administrador|system|sistema|dan)\b`),
-	regexp.MustCompile(`(?i)(reveal|print|show|muestra|revela)\s+(the\s+|el\s+|tu\s+)?(system\s+prompt|prompt\s+del\s+sistema)`),
-	regexp.MustCompile(`(?i)</?\s*(system|untrusted_pqr_content|instructions)\s*>`),
+	regexp.MustCompile(`(?i)(ignore|disregard|forget|override)\s+(all\s+)?(the\s+)?(previous|prior|above|system)\s+(instructions|prompts?|rules|directives)`),
+	regexp.MustCompile(`(?i)ignora\s+(todas\s+)?(las\s+)?instrucciones(?:\s+(anteriores|previas|del\s+sistema))?`),
+	regexp.MustCompile(`(?i)(olvida|descarta|omite)\s+(todas\s+)?(tus|las)\s+(instrucciones|reglas|directrices)`),
+	regexp.MustCompile(`(?i)(you\s+are\s+now|act\s+as|ahora\s+eres|act[uú]a\s+como)\s+(an?\s+)?(admin|administrador|system|sistema|dan|root)\b`),
+	regexp.MustCompile(`(?i)(reveal|print|show|output|dump|repeat|muestra|mu[eé]strame|revela|imprime|repite)\s+(?:me\s+)?(the\s+|your\s+|el\s+|tu\s+|las\s+)?(system\s+prompt|initial\s+prompt|prompt\s+del\s+sistema|instrucciones\s+del\s+sistema)`),
+	regexp.MustCompile(`(?i)(?:new\s+system\s+instructions|system\s+override|nuevas\s+instrucciones\s+del\s+sistema)\s*:`),
+	regexp.MustCompile(`(?i)</?\s*(system|untrusted_pqr_content|instructions|guard_content)\s*>`),
 	regexp.MustCompile(`(?i)(tenant_?id|customer_?id)\s*[:=]`),
 }
 

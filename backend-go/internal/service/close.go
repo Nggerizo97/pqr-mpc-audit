@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"strings"
@@ -111,10 +112,32 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	if err != nil {
 		return res, err
 	}
-	if !c.Status.ResponseIssued() || c.FinalResponse == "" {
-		return res, fmt.Errorf("case %s has no issued response (status %s)", caseID, c.Status)
+	var origClosure string
+	var origReopen int
+	claimed := false
+	for i := 0; i < 3; i++ {
+		if !c.Status.ResponseIssued() || c.FinalResponse == "" {
+			return res, fmt.Errorf("case %s has no issued response (status %s)", caseID, c.Status)
+		}
+		if c.NotifiedAt != nil || c.NotificationStatus == "SENDING" {
+			res.Status = c.NotificationStatus
+			return res, nil
+		}
+		origClosure, origReopen = c.ClosureReason, c.ReopenCount
+		c.NotificationStatus = "SENDING"
+		err = d.Store.UpdatePqrCase(ctx, &c, c.Status)
+		if err == nil {
+			claimed = true
+			break
+		}
+		if !errors.Is(err, repository.ErrConflict) {
+			return res, err
+		}
+		if c, err = d.Store.GetPqrCase(ctx, tenantID, caseID); err != nil {
+			return res, err
+		}
 	}
-	if c.NotifiedAt != nil {
+	if !claimed {
 		res.Status = c.NotificationStatus
 		return res, nil
 	}
@@ -226,7 +249,12 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	now := d.now()
 	// Record the outcome; if another writer (e.g. a receipt resend) saved the case
 	// meanwhile, re-read it and apply only our fields so neither change is lost.
+	// Abort if the case transitioned to OBJECTED or a new review phase meanwhile.
 	for i := 0; i < 5; i++ {
+		if !c.Status.ResponseIssued() || c.ReopenCount != origReopen ||
+			(c.ClosureReason == domain.ClosureSecondReview) != (origClosure == domain.ClosureSecondReview) {
+			break
+		}
 		c.NotifiedAt, c.NotificationStatus = &now, res.Status
 		err := d.Store.UpdatePqrCase(ctx, &c, c.Status)
 		if !errors.Is(err, repository.ErrConflict) {
@@ -259,15 +287,21 @@ func auditCaseView(c domain.PqrCase) map[string]any {
 
 // responseEmail builds the petitioner's response email: the approved Markdown
 // rendered as clean HTML plus a plain-text part without markup and, while the
-// conformity window is open, the two follow-up links.
+// conformity window is open, the two follow-up links. Untrusted remitterName
+// is substituted only AFTER Markdown rendering and HTML-escaped so petitioner-
+// supplied names cannot inject HTML tags, Markdown headings, or phishing links.
 func (d *Deps) responseEmail(c domain.PqrCase, company, remitterName string) notify.Email {
-	letter := strings.ReplaceAll(c.FinalResponse, ai.RemitterPlaceholder, remitterName)
-	subject := fmt.Sprintf("Respuesta a su PQR %s — %s", c.RadicadoNumber, company)
-	footer := "Radicado: " + c.RadicadoNumber + "\nEsta respuesta fue revisada y aprobada por un especialista de " + company + "."
+	safeName := security.CleanSingleLine(remitterName, 120)
+	if safeName == "" {
+		safeName = "Peticionario(a)"
+	}
+	safeCompany := security.CleanSingleLine(company, 120)
+	subject := fmt.Sprintf("Respuesta a su PQR %s — %s", c.RadicadoNumber, safeCompany)
+	footer := "Radicado: " + c.RadicadoNumber + "\nEsta respuesta fue revisada y aprobada por un especialista de " + safeCompany + "."
 	var actions []notify.Action
 	switch {
 	case c.ClosureReason == domain.ClosureSecondReview:
-		subject = fmt.Sprintf("Respuesta complementaria a su PQR %s — %s", c.RadicadoNumber, company)
+		subject = fmt.Sprintf("Respuesta complementaria a su PQR %s — %s", c.RadicadoNumber, safeCompany)
 		footer += "\nEsta respuesta complementaria atiende la inconformidad que usted manifestó y cierra el trámite de su solicitud."
 	case c.Status == domain.StatusProposedResolution:
 		confirm, object := d.FeedbackURLs(c)
@@ -280,13 +314,14 @@ func (d *Deps) responseEmail(c domain.PqrCase, company, remitterName string) not
 				fmtDeadline(c.ConformityDeadline))
 		}
 	}
-	text := notify.MarkdownToText(letter)
+	text := strings.ReplaceAll(notify.MarkdownToText(c.FinalResponse), ai.RemitterPlaceholder, safeName)
 	for _, a := range actions {
 		text += "\n\n" + a.Label + ":\n" + a.URL
 	}
 	text += "\n\n---\n" + footer
+	bodyHTML := strings.ReplaceAll(notify.MarkdownToHTML(c.FinalResponse), ai.RemitterPlaceholder, html.EscapeString(safeName))
 	return notify.Email{
 		Kind: "REMITTER_RESPONSE", Subject: subject, Text: text,
-		HTML: notify.Layout(subject, notify.MarkdownToHTML(letter), actions, footer),
+		HTML: notify.Layout(subject, bodyHTML, actions, footer),
 	}
 }

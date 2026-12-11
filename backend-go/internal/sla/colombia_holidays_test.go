@@ -88,4 +88,20 @@ func TestBusinessDaysBetweenAndDeadline(t *testing.T) {
 	if d := ComputeDeadline(from, domain.LegalPeticion, 30); d.BusinessDays != 15 {
 		t.Fatalf("legal term must cap a looser area SLA, got %+v", d)
 	}
+	if d := ComputeDeadline(from, domain.LegalPeticionDocumentos, 15); d.BusinessDays != 10 || ymd(d.DueAt) != "2026-12-23" {
+		t.Fatalf("PETICION_DOCUMENTOS must cap at 10 business days, got %+v", d)
+	}
+	if d := ComputeDeadline(from, domain.LegalConsulta, 0); d.BusinessDays != 30 {
+		t.Fatalf("CONSULTA must use 30 business days, got %+v", d)
+	}
+	// Filing on a holiday (2026-12-08) starts counting on 2026-12-09.
+	if got := ymd(FirstCountedBusinessDay(date(2026, time.December, 8))); got != "2026-12-09" {
+		t.Fatalf("FirstCountedBusinessDay(holiday) = %s, want 2026-12-09", got)
+	}
+	// Late-night Bogotá timestamp to end-of-day deadline counts calendar dates accurately.
+	late, _ := time.Parse(time.RFC3339, "2026-12-09T23:30:00-05:00")
+	due := AddBusinessDays(late, 15)
+	if got := CalendarDaysBetween(late, due); got != 22 {
+		t.Fatalf("CalendarDaysBetween = %d, want 22", got)
+	}
 }

@@ -100,14 +100,14 @@ func (d *Deps) ClarificationReceived(ctx context.Context, p auth.Principal, case
 	if c.Status != domain.StatusAwaitingInfo || len(c.Clarifications) == 0 {
 		return c, apiErr(http.StatusConflict, "invalid_state", "the case is not waiting for the petitioner (current: "+string(c.Status)+")")
 	}
-	info := security.CleanText(information, 20000)
+	info := security.RedactEmails(security.CleanText(information, 20000))
 	if len([]rune(info)) < 5 {
 		return c, apiErr(400, "validation_error", "paste the information the petitioner sent")
 	}
 	now := d.now()
 	r := &c.Clarifications[len(c.Clarifications)-1]
 	r.ReceivedAt, r.ReceivedBy = &now, p.MaskedEmail
-	c.RawBody += fmt.Sprintf("\n\n--- Información aportada por el peticionario el %s ---\n%s", now.In(sla.Bogota).Format("02/01/2006"), info)
+	c.RawBody = security.CleanText(c.RawBody+fmt.Sprintf("\n\n--- Información aportada por el peticionario el %s ---\n%s", now.In(sla.Bogota).Format("02/01/2006"), info), 32000)
 	// Art. 17: the term resumes the day after the information arrives.
 	due := sla.AddBusinessDays(now, r.PausedDaysLeft)
 	c.SlaDeadline, c.BusinessDaysRemaining = &due, r.PausedDaysLeft

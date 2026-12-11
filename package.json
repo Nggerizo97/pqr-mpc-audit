@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint src",
     "typecheck": "next typegen && tsc --noEmit && tsc -p amplify/tsconfig.json",
+    "synth": "node scripts/synth-cdk.mjs",
     "test:go": "cd backend-go && go test -race ./...",
     "test:e2e": "./scripts/test-local-e2e.sh",
     "test": "npm run check:lockfile && npm run test:go && npm run test:e2e",
