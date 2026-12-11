@@ -71,6 +71,16 @@ jobs:
           go-version-file: backend-go/go.mod
           cache-dependency-path: backend-go/go.sum
 
+      # Without a sender the backend switches pqr-close-notifier to outbox mode and production silently
+      # stops emailing petitioners and departments. Fail before deploying instead.
+      - name: Require the SES sender address
+        run: |
+          if [[ -z "$SES_FROM_EMAIL" ]]; then
+            echo "::error::Set the repository variable SES_FROM_EMAIL (Settings > Secrets and variables > Actions > Variables) to the verified SES sender. Without it production emails are not sent."
+            exit 1
+          fi
+          [[ "$SES_FROM_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || { echo "::error::SES_FROM_EMAIL is not an email address"; exit 1; }
+
       - name: Install
         run: npm ci --no-audit --no-fund
 
