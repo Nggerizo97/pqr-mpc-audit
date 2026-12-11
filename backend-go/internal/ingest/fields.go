@@ -90,13 +90,13 @@ func ParseFields(text string) (domain.IngestRequest, []string) {
 // subject and the body are required: a document without an email address is
 // filed as an anonymous PQR (followed with radicado + PIN on the public portal).
 func Normalize(req domain.IngestRequest) (domain.IngestRequest, []string) {
-	req.RemitterName = security.CleanText(req.RemitterName, 120)
+	req.RemitterName = security.CleanSingleLine(req.RemitterName, 120)
 	req.RemitterEmail = strings.ToLower(strings.TrimSpace(req.RemitterEmail))
-	req.CustomerRef = security.CleanText(req.CustomerRef, 64)
+	req.CustomerRef = security.CleanSingleLine(req.CustomerRef, 64)
 	if strings.ContainsAny(req.CustomerRef, " \t\n/\\") {
 		req.CustomerRef = ""
 	}
-	req.Subject = security.CleanText(req.Subject, 200)
+	req.Subject = security.RedactEmails(security.CleanSingleLine(req.Subject, 200))
 	req.Body = security.CleanText(req.Body, maxBodyRunes)
 	if anonNameRe.MatchString(req.RemitterName) {
 		req.RemitterName, req.IsAnonymous = "", true

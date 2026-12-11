@@ -51,12 +51,16 @@ export default function ConsultaPage() {
 
 function Consulta() {
   const params = useSearchParams();
-  const urlToken = params.get("token") ?? "";
-  const urlAction = params.get("action");
-  const [radicado, setRadicado] = useState(params.get("radicado") ?? "");
+  const [initialToken] = useState(() => params.get("token") ?? "");
+  const [initialRadicado] = useState(() => params.get("radicado") ?? "");
+  const [initialMode] = useState<"confirm" | "object" | null>(() => {
+    const a = params.get("action");
+    return a === "object" ? "object" : a === "confirm" ? "confirm" : null;
+  });
+  const [radicado, setRadicado] = useState(initialRadicado);
   const [pin, setPin] = useState("");
   const [data, setData] = useState<PublicCase | null>(null);
-  const [token, setToken] = useState(urlToken);
+  const [token, setToken] = useState(initialToken);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -72,16 +76,25 @@ function Consulta() {
       setData(null);
       setErr(e instanceof ApiError && e.status === 404
         ? "No encontramos una solicitud con ese número de radicado y PIN. Revise ambos datos."
-        : e instanceof ApiError && e.status === 401 ? "El enlace no es válido para ese número de radicado." : errorText(e));
+        : e instanceof ApiError && e.status === 401 ? "El enlace no es válido o expiró para ese número de radicado. Puede consultar con su PIN." : errorText(e));
     } finally {
       setBusy(null);
     }
   }, []);
 
+  // Scrub bearer token and action from the address bar / browser history immediately on mount.
   useEffect(() => {
-    const rad = params.get("radicado");
-    if (urlToken && rad) void lookup({ token: urlToken }, rad); // eslint-disable-line react-hooks/set-state-in-effect
-  }, [lookup, params, urlToken]);
+    if (typeof window !== "undefined" && (window.location.search.includes("token=") || window.location.search.includes("action="))) {
+      const clean = new URL(window.location.href);
+      clean.searchParams.delete("token");
+      clean.searchParams.delete("action");
+      window.history.replaceState(null, "", `${clean.pathname}${clean.search}${clean.hash}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialToken && initialRadicado) void lookup({ token: initialToken }, initialRadicado); // eslint-disable-line react-hooks/set-state-in-effect
+  }, [initialRadicado, initialToken, lookup]);
 
   async function feedback(action: "CONFIRM" | "OBJECT", reason?: string) {
     if (!data) return;
@@ -112,7 +125,7 @@ function Consulta() {
         </p>
       </div>
 
-      {!urlToken && (
+      {(!initialToken || (!!err && !data)) && (
         <form onSubmit={(e) => { e.preventDefault(); void lookup({ pin }, radicado); }}
           className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[1fr_180px_auto] sm:items-end">
           <Field label="Número de radicado">
@@ -130,11 +143,11 @@ function Consulta() {
         </form>
       )}
 
-      {busy === "lookup" && urlToken && <p className="flex items-center gap-2 text-sm text-slate-500"><Spinner /> Consultando su caso…</p>}
+      {busy === "lookup" && initialToken && <p className="flex items-center gap-2 text-sm text-slate-500"><Spinner /> Consultando su caso…</p>}
       {err && <Alert>{err}</Alert>}
       {done && <Alert tone="success">{done}</Alert>}
 
-      {data && <CaseCard c={data} initialMode={urlAction === "object" ? "object" : urlAction === "confirm" ? "confirm" : null}
+      {data && <CaseCard c={data} initialMode={initialMode}
         busy={busy} canAct={!!token} onFeedback={feedback} />}
 
       <p className="text-xs text-slate-500">

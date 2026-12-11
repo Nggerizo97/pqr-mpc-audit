@@ -412,21 +412,26 @@ func (s *DynamoStore) DeleteArea(ctx context.Context, tenantID, areaID string) e
 	return err
 }
 
-// DecrementCreditAtomic: one UpdateItem guarded by creditsBalance >= :one, so
-// concurrent webhooks can never spend the same credit twice.
+// DecrementCreditAtomic: one UpdateItem guarded by creditsBalance >= :one and
+// active account status, so concurrent webhooks can never spend the same credit
+// twice or charge a canceled/deleting workspace.
 func (s *DynamoStore) DecrementCreditAtomic(ctx context.Context, tenantID string) (int, int, error) {
 	res, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:           &s.t.Tenant,
 		Key:                 map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: tenantID}},
 		UpdateExpression:    aws.String("SET creditsBalance = creditsBalance - :one, totalProcessed = if_not_exists(totalProcessed, :zero) + :one, updatedAt = :n"),
-		ConditionExpression: aws.String("attribute_exists(id) AND creditsBalance >= :one"),
+		ConditionExpression: aws.String("attribute_exists(id) AND (attribute_not_exists(accountStatus) OR accountStatus = :empty OR accountStatus = :active) AND creditsBalance >= :one"),
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":one": &types.AttributeValueMemberN{Value: "1"}, ":zero": &types.AttributeValueMemberN{Value: "0"},
+			":active": &types.AttributeValueMemberS{Value: domain.AccountActive}, ":empty": &types.AttributeValueMemberS{Value: ""},
 			":n": &types.AttributeValueMemberS{Value: now()},
 		},
 		ReturnValues: types.ReturnValueAllNew,
 	})
 	if isCondFail(err) {
+		if tn, gerr := s.GetTenant(ctx, tenantID); gerr == nil && tn.Status() != domain.AccountActive {
+			return 0, 0, ErrConflict
+		}
 		return 0, 0, ErrInsufficientCredits
 	}
 	if err != nil {
@@ -440,17 +445,20 @@ func (s *DynamoStore) DecrementCreditAtomic(ctx context.Context, tenantID string
 }
 
 // AddCreditsAtomic records the payment reference in a string set inside the
-// same conditional UpdateItem, which makes gateway retries idempotent.
+// same conditional UpdateItem, which makes gateway retries idempotent and refuses
+// crediting canceled or deleting workspaces.
 func (s *DynamoStore) AddCreditsAtomic(ctx context.Context, tenantID string, delta int, ref string) (int, error) {
 	res, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                &s.t.Tenant,
 		Key:                      map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: tenantID}},
 		UpdateExpression:         aws.String("SET creditsBalance = creditsBalance + :d, #plan = :payg, updatedAt = :n ADD topUpRefs :refset"),
-		ConditionExpression:      aws.String("attribute_exists(id) AND (attribute_not_exists(topUpRefs) OR NOT contains(topUpRefs, :ref))"),
+		ConditionExpression:      aws.String("attribute_exists(id) AND (attribute_not_exists(accountStatus) OR accountStatus = :empty OR accountStatus = :active) AND (attribute_not_exists(topUpRefs) OR NOT contains(topUpRefs, :ref))"),
 		ExpressionAttributeNames: map[string]string{"#plan": "plan"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
 			":d":      &types.AttributeValueMemberN{Value: fmt.Sprint(delta)},
 			":payg":   &types.AttributeValueMemberS{Value: string(domain.PlanPAYG)},
+			":active": &types.AttributeValueMemberS{Value: domain.AccountActive},
+			":empty":  &types.AttributeValueMemberS{Value: ""},
 			":ref":    &types.AttributeValueMemberS{Value: ref},
 			":refset": &types.AttributeValueMemberSS{Value: []string{ref}},
 			":n":      &types.AttributeValueMemberS{Value: now()},
@@ -458,8 +466,12 @@ func (s *DynamoStore) AddCreditsAtomic(ctx context.Context, tenantID string, del
 		ReturnValues: types.ReturnValueAllNew,
 	})
 	if isCondFail(err) {
-		if _, gerr := s.GetTenant(ctx, tenantID); errors.Is(gerr, ErrNotFound) {
+		tn, gerr := s.GetTenant(ctx, tenantID)
+		if errors.Is(gerr, ErrNotFound) {
 			return 0, ErrNotFound
+		}
+		if gerr == nil && tn.Status() != domain.AccountActive {
+			return 0, ErrConflict
 		}
 		return 0, ErrDuplicateReference
 	}
@@ -486,7 +498,11 @@ func (s *DynamoStore) ListLedger(ctx context.Context, tenantID string) ([]domain
 
 func (s *DynamoStore) SavePqrCase(ctx context.Context, c domain.PqrCase) error {
 	c.SyncRoutingJSON()
-	return s.put(ctx, s.t.PqrCase, "PqrCase", c, nil)
+	err := s.put(ctx, s.t.PqrCase, "PqrCase", c, notExists)
+	if isCondFail(err) {
+		return ErrConflict
+	}
+	return err
 }
 
 func (s *DynamoStore) UpdatePqrCase(ctx context.Context, c *domain.PqrCase, expected domain.CaseStatus) error {
@@ -597,6 +613,56 @@ func (s *DynamoStore) GetLookupMarker(ctx context.Context, key string) (string, 
 		return "", "", ErrNotFound
 	}
 	return t, c, nil
+}
+
+func rateLimitBucketID(key string, window time.Duration, at time.Time) (string, int64) {
+	w := int64(window.Seconds())
+	if w <= 0 {
+		w = 900
+	}
+	bucket := at.Unix() / w
+	return fmt.Sprintf("RL#%s#%d", key, bucket), (bucket + 2) * w
+}
+
+func (s *DynamoStore) RateLimitBlocked(ctx context.Context, key string, maxFails int, window time.Duration, at time.Time) (bool, error) {
+	id, _ := rateLimitBucketID(key, window, at)
+	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: &s.t.Tenant, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: id}},
+		ConsistentRead: aws.Bool(true),
+	})
+	if err != nil || len(out.Item) == 0 {
+		return false, err
+	}
+	var row struct {
+		Fails int `dynamodbav:"fails"`
+	}
+	if err := attributevalue.UnmarshalMap(out.Item, &row); err != nil {
+		return false, err
+	}
+	return row.Fails >= maxFails, nil
+}
+
+func (s *DynamoStore) RateLimitFail(ctx context.Context, key string, window time.Duration, at time.Time) (int, error) {
+	id, exp := rateLimitBucketID(key, window, at)
+	res, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: &s.t.Tenant, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: id}},
+		UpdateExpression:         aws.String("ADD fails :one SET expiresAt = if_not_exists(expiresAt, :exp), #tn = if_not_exists(#tn, :kind)"),
+		ExpressionAttributeNames: map[string]string{"#tn": "__typename"},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":one":  &types.AttributeValueMemberN{Value: "1"},
+			":exp":  &types.AttributeValueMemberN{Value: strconv.FormatInt(exp, 10)},
+			":kind": &types.AttributeValueMemberS{Value: "RateLimitBucket"},
+		},
+		ReturnValues: types.ReturnValueUpdatedNew,
+	})
+	if err != nil {
+		return 0, err
+	}
+	var row struct {
+		Fails int `dynamodbav:"fails"`
+	}
+	_ = attributevalue.UnmarshalMap(res.Attributes, &row)
+	return row.Fails, nil
 }
 
 var _ Store = (*DynamoStore)(nil)

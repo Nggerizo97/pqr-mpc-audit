@@ -175,10 +175,16 @@ func RegisterAuth(mux *http.ServeMux, d *service.Deps, a auth.Authenticator, iss
 	}))
 
 	mux.HandleFunc("POST /v1/auth/sandbox", func(w http.ResponseWriter, r *http.Request) {
+		key := "sandbox|" + ipKey(r)
+		if limiter.Blocked(key) {
+			writeErr(w, bad(http.StatusTooManyRequests, "rate_limited", "Too many attempts. Please wait a few minutes."))
+			return
+		}
 		var in struct {
 			Role domain.Role `json:"role"`
 		}
 		if e := decodeJSON(w, r, 1<<10, &in); e != nil {
+			limiter.Fail(key)
 			writeErr(w, e)
 			return
 		}
@@ -187,9 +193,11 @@ func RegisterAuth(mux *http.ServeMux, d *service.Deps, a auth.Authenticator, iss
 		}
 		u, e := d.EnsureSandbox(r.Context(), in.Role)
 		if e != nil {
+			limiter.Fail(key)
 			writeErr(w, e)
 			return
 		}
+		limiter.Fail(key)
 		d.RecordLogin(r.Context(), u, clientSource(r, "sandbox"))
 		respondSession(w, r, u, service.SandboxEmail(in.Role), 200)
 	})

@@ -30,25 +30,28 @@ const (
 
 var (
 	emailRe = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+	// PDF extraction can wrap long addresses across a newline right before or after '@'.
+	wrappedEmailRe = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+(?:@\r?\n[ \t]*|\r?\n[ \t]*@)[a-z0-9.\-]+\.[a-z]{2,}`)
 
-	// Keyword-anchored national IDs: C.C., cédula, NIT, T.I., C.E., pasaporte,
-	// documento/identificación (No./número/#), followed by the number.
-	idKeywordRe = regexp.MustCompile(`(?i)\b(c\.?\s?c\.?|c[eé]dula(?:\s+de\s+(?:ciudadan[ií]a|extranjer[ií]a))?|n\.?\s?i\.?\s?t\.?|t\.?\s?i\.?|c\.?\s?e\.?|pasaporte|documento(?:\s+de\s+identidad)?|identificaci[oó]n|doc\.?)` +
+	// Keyword-anchored national IDs: C.C., cédula, NIT, T.I., C.E., NUIP, PEP, PPT,
+	// RUT, DNI, registro civil, pasaporte, documento/identificación (No./número/#),
+	// including Colombian apostrophe million separators (1'020.345.678).
+	idKeywordRe = regexp.MustCompile(`(?i)\b(c\.?\s?c\.?|c[eé]dula(?:\s+de\s+(?:ciudadan[ií]a|extranjer[ií]a))?|n\.?\s?i\.?\s?t\.?|t\.?\s?i\.?|c\.?\s?e\.?|n\.?\s?u\.?\s?i\.?\s?p\.?|p\.?\s?e\.?\s?p\.?|p\.?\s?p\.?\s?t\.?|r\.?\s?u\.?\s?t\.?|d\.?\s?n\.?\s?i\.?|registro\s+civil|pasaporte|documento(?:\s+de\s+identidad)?|identificaci[oó]n|doc\.?)` +
+		`(\s*(?:n[o°º]\.?|n[uú]mero|nro\.?|#|:|-)?\s*(?:n[o°º]\.?|#|:)?\s*)` +
+		`([A-Z]{0,2}\d[\d.'’\s-]{4,18}\d(?:\s*-\s*\d)?|[A-Z]{1,2}\d{6,9})\b`)
+	// NIT with check digit (900.123.456-7 / 900 123 456 - 7 / 80.123.456-7) is unambiguous without a keyword.
+	nitRe = regexp.MustCompile(`\b\d{2,3}[.\s]?\d{3}[.\s]?\d{3}\s*-\s*\d\b`)
+	// Bank accounts: keyword-anchored (singular/plural ahorro(s), corriente, nómina, common Colombian banks, IBAN/CLABE).
+	accountKeywordRe = regexp.MustCompile(`(?i)\b(cuenta(?:\s+bancaria)?(?:\s+(?:de\s+ahorros?|corriente|bancaria|de\s+n[oó]mina|n[oó]mina))?(?:\s+(?:bancolombia|davivienda|bbva|banco\s+de\s+bogot[aá]|banco\s+de\s+occidente|banco\s+popular|av\s*villas|caja\s+social|scotiabank|colpatria|ita[uú]|falabella|nu(?:bank)?|lulo|nequi|daviplata))?|cta\.?(?:\s+(?:de\s+ahorros?|corriente))?|nequi|daviplata|iban|clabe|account|tarjeta(?:\s+de\s+cr[eé]dito|\s+d[eé]bito)?)` +
 		`(\s*(?:n[o°º]\.?|n[uú]mero|nro\.?|#|:)?\s*(?:n[o°º]\.?|#|:)?\s*)` +
-		`([A-Z]{0,2}\d[\d.\s-]{4,16}\d(?:\s*-\s*\d)?|[A-Z]{1,2}\d{6,9})\b`)
-	// NIT with check digit (900.123.456-7 / 900123456-7) is unambiguous without a keyword.
-	nitRe = regexp.MustCompile(`\b\d{3}\.?\d{3}\.?\d{3}\s?-\s?\d\b`)
-	// Bank accounts: keyword-anchored (Colombian account numbers have no fixed shape).
-	accountKeywordRe = regexp.MustCompile(`(?i)\b(cuenta(?:\s+(?:de\s+ahorros|corriente|bancaria|n[oó]mina))?|cta\.?|account|tarjeta(?:\s+de\s+cr[eé]dito|\s+d[eé]bito)?)` +
-		`(\s*(?:n[o°º]\.?|n[uú]mero|nro\.?|#|:)?\s*(?:n[o°º]\.?|#|:)?\s*)` +
-		`(\d[\d\s-]{5,22}\d)\b`)
+		`([A-Z]{0,2}\d[\d\s-]{5,26}\d)\b`)
 	// Card numbers: 13-19 digits, optionally grouped, Luhn-valid.
 	cardRe = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
-	// Colombian phones: mobile 3xx xxx xxxx, landline 60x xxx xxxx, optional +57.
-	phoneRe = regexp.MustCompile(`(?:\+\s?57[\s.-]?|57[\s.-]?)?(?:\((?:3\d{2}|60\d)\)|3\d{2}|60\d)[\s.-]?\d{3}[\s.-]?\d{4}\b`)
+	// Colombian phones: mobile 3xx (3-4 or 3-2-2 grouping) and landline 60x, with optional (+57) / +57 / multi-space / hyphen separators.
+	phoneRe = regexp.MustCompile(`(?:\(\+?\s?57\)\s*|\+\s?57(?:[\s.]+|\s*-\s*)?|57(?:[\s.]+|\s*-\s*))?(?:\((?:3\d{2}|60\d)\)|3\d{2}|60\d)(?:[\s.]+|\s*-\s*)?\d{3}(?:(?:[\s.]+|\s*-\s*)?\d{4}|(?:[\s.]+|\s*-\s*)\d{2}(?:[\s.]+|\s*-\s*)\d{2})\b`)
 	// (card, NIT and phone matches glued to a larger token are skipped: see replaceIsolated)
-	// Labelled phones in older 7-digit format: "Tel: 345 6789", "celular 3001234567".
-	phoneKeywordRe = regexp.MustCompile(`(?i)\b(tel[eé]fono|tel\.?|cel(?:ular)?\.?|m[oó]vil|whatsapp|phone)(\s*(?:n[o°º]\.?|#|:)?\s*)(\+?\d[\d\s.-]{5,16}\d)\b`)
+	// Labelled phones in older 7-digit or international format: "Tel: 345 6789", "Tel/3001234567", "celular 3001234567".
+	phoneKeywordRe = regexp.MustCompile(`(?i)\b(tel[eé]fono|tel\.?|cel(?:ular)?\.?|m[oó]vil|whatsapp|phone)(\s*(?:n[o°º]\.?|#|:|/)?\s*)(\+?\(?\d[\d()\s.-]{5,20}\d)\b`)
 )
 
 func luhn(digits string) bool {
@@ -115,6 +118,7 @@ func SanitizePII(text string) string {
 	if text == "" {
 		return text
 	}
+	text = wrappedEmailRe.ReplaceAllString(text, EmailPlaceholder)
 	text = emailRe.ReplaceAllString(text, EmailPlaceholder)
 	text = accountKeywordRe.ReplaceAllString(text, "${1}${2}"+AccountPlaceholder)
 	text = idKeywordRe.ReplaceAllStringFunc(text, func(m string) string {
@@ -159,6 +163,9 @@ func MaskEmail(email string) string {
 // RedactLog masks personal data in a log line: emails stay recognisable for
 // support (masked), the other identifiers become placeholders.
 func RedactLog(s string) string {
+	s = wrappedEmailRe.ReplaceAllStringFunc(s, func(m string) string {
+		return MaskEmail(strings.Join(strings.Fields(m), ""))
+	})
 	s = emailRe.ReplaceAllStringFunc(s, MaskEmail)
 	return SanitizePII(s)
 }

@@ -26,10 +26,22 @@ import (
 var ErrNotFound = errors.New("object not found")
 
 func (l Local) path(key string) (string, error) {
-	if strings.Contains(key, "..") || strings.HasPrefix(key, "/") {
+	if strings.Contains(key, "..") || strings.HasPrefix(key, "/") || strings.Contains(key, "\\") || key == "" {
 		return "", fmt.Errorf("invalid key")
 	}
-	return filepath.Join(l.Root, filepath.Clean("/"+key)), nil
+	root, err := filepath.Abs(l.Root)
+	if err != nil {
+		return "", err
+	}
+	target, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(key)))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid key")
+	}
+	return target, nil
 }
 
 // Get reads at most max bytes of an object.
@@ -139,6 +151,9 @@ func isNoSuchKey(err error) bool {
 
 // Get reads at most max bytes of an S3 object.
 func (s S3) Get(ctx context.Context, key string, max int64) ([]byte, error) {
+	if err := ValidateKey(key); err != nil {
+		return nil, err
+	}
 	out, err := s.Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
 	if isNoSuchKey(err) {
 		return nil, ErrNotFound
@@ -152,6 +167,9 @@ func (s S3) Get(ctx context.Context, key string, max int64) ([]byte, error) {
 
 // PutTagged writes an object with SSE and tags.
 func (s S3) PutTagged(ctx context.Context, key, contentType string, data []byte, tags map[string]string) error {
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
 	_, err := s.Client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(s.Bucket), Key: aws.String(key), Body: bytes.NewReader(data), ContentType: aws.String(contentType),
 		ServerSideEncryption: types.ServerSideEncryptionAes256, Tagging: aws.String(encodeTags(tags)),
@@ -161,6 +179,9 @@ func (s S3) PutTagged(ctx context.Context, key, contentType string, data []byte,
 
 // SetTags replaces the object's tag set.
 func (s S3) SetTags(ctx context.Context, key string, tags map[string]string) error {
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
 	set := make([]types.Tag, 0, len(tags))
 	for k, v := range tags {
 		set = append(set, types.Tag{Key: aws.String(k), Value: aws.String(v)})
@@ -174,6 +195,9 @@ func (s S3) SetTags(ctx context.Context, key string, tags map[string]string) err
 
 // GetTags returns the object's tags.
 func (s S3) GetTags(ctx context.Context, key string) (map[string]string, error) {
+	if err := ValidateKey(key); err != nil {
+		return nil, err
+	}
 	out, err := s.Client.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
 	if isNoSuchKey(err) {
 		return nil, ErrNotFound
@@ -190,6 +214,9 @@ func (s S3) GetTags(ctx context.Context, key string) (map[string]string, error) 
 
 // Delete removes an object.
 func (s S3) Delete(ctx context.Context, key string) error {
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
 	_, err := s.Client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
 	return err
 }

@@ -27,9 +27,11 @@ var kindKeywords = map[string][]string{
 }
 
 var (
-	reRecurso = regexp.MustCompile(`(?i)recurso|reposici[oó]n|apelaci[oó]n`)
-	reReclamo = regexp.MustCompile(`(?i)reclam|cobr|factur|reembolso|devoluci[oó]n|garant[ií]a|duplicad`)
-	reQueja   = regexp.MustCompile(`(?i)queja|inconform|mal servicio|maltrato|grosero|demora`)
+	reRecurso    = regexp.MustCompile(`(?i)recurso|reposici[oó]n|apelaci[oó]n`)
+	reReclamo    = regexp.MustCompile(`(?i)reclam|cobr|factur|reembolso|devoluci[oó]n|garant[ií]a|duplicad`)
+	reQueja      = regexp.MustCompile(`(?i)queja|inconform|mal servicio|maltrato|grosero|demora`)
+	reDocumentos = regexp.MustCompile(`(?i)petici[oó]n\s+de\s+(?:documentos|informaci[oó]n)|copia\s+de\s+(?:actas|documentos|contratos|estados\s+financieros|soportes|expediente)|entrega\s+de\s+(?:documentos|copias)|acceso\s+a\s+(?:documentos|informaci[oó]n)`)
+	reConsulta   = regexp.MustCompile(`(?i)petici[oó]n\s+de\s+consulta|consulta\s+(?:jur[ií]dica|formal|conceptual|sobre\s+interpretaci[oó]n)|concepto\s+jur[ií]dico`)
 	// rePQRVocabulary: any sign of a customer request. Content without it is
 	// treated as irrelevant (the offline stand-in for the model's is_valid_pqr).
 	rePQRVocabulary = regexp.MustCompile(`(?i)solicit|reclam|queja|petici|cobr|factur|pago|pagu|cuota|administraci|daño|dano|repar|garant|filtra|gotera|humedad|servicio|saldo|cuenta|contrato|arriendo|inmueble|apartamento|apto|conjunto|copropiedad|recurso|reposici|derecho|devoluci|reembolso|manten|porter|vigilan|ruido|multa|certificad|paz y salvo|consulta|informaci|respuesta|parqueadero|residente|ascensor|request|complaint|claim|refund|invoice|billing|repair|warranty|inquiry`)
@@ -56,6 +58,10 @@ func (MockAnalyzer) Analyze(_ context.Context, in AnalyzeInput) (Analysis, error
 		a.LegalType = domain.LegalReclamo
 	case reQueja.MatchString(text):
 		a.LegalType = domain.LegalQueja
+	case reDocumentos.MatchString(text):
+		a.LegalType = domain.LegalPeticionDocumentos
+	case reConsulta.MatchString(text):
+		a.LegalType = domain.LegalConsulta
 	default:
 		a.LegalType = domain.LegalPeticion
 	}

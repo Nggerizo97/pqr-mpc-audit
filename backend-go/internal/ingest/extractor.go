@@ -26,12 +26,15 @@ import (
 
 // Limits (defense against oversized uploads and decompression bombs).
 const (
-	MaxFileBytes        = 5 << 20  // raw upload
-	MaxEntryBytes       = 10 << 20 // one decompressed XML part of a .docx/.xlsx
-	MaxTextBytes        = 250 << 10
-	MaxZipEntries       = 1000
-	MaxCompressionRatio = 200
-	MaxSheets           = 20
+	MaxFileBytes              = 5 << 20  // raw upload
+	MaxEntryBytes             = 10 << 20 // one decompressed XML part or PDF stream
+	MaxTotalDecompressedBytes = 24 << 20 // cumulative decompressed bytes across all archive parts / PDF streams
+	MaxTextBytes              = 250 << 10
+	MaxZipEntries             = 1000
+	MaxCompressionRatio       = 200
+	MaxSheets                 = 20
+	MaxPDFPages               = 50
+	MaxPDFStreams             = 250
 )
 
 // Format is a detected document type.
@@ -63,6 +66,8 @@ const (
 	ReasonMissingFields   = "MISSING_REQUIRED_FIELDS"
 	ReasonNoCredits       = "NO_CREDITS"
 	ReasonIngestRejected  = "INGEST_REJECTED"
+	ReasonTooManyPages    = "PDF_TOO_MANY_PAGES"
+	ReasonSecurityBlocked = "SECURITY_BLOCKED"
 	FlagTextTruncated     = "TEXT_TRUNCATED"
 	FlagOCRUsed           = "OCR_BEDROCK_MULTIMODAL"
 	FlagAttachmentOmitted = "ORIGINAL_ATTACHMENT_OMITTED"
@@ -332,12 +337,17 @@ func (XlsxStrategy) Extract(_ context.Context, data []byte) (Extracted, error) {
 	}
 	var shared []string
 	var sheets []*zip.File
+	totalInflated := 0
 	for _, f := range zr.File {
 		switch {
 		case f.Name == "xl/sharedStrings.xml":
 			b, err := readZipEntry(f)
 			if err != nil {
 				return Extracted{}, err
+			}
+			totalInflated += len(b)
+			if totalInflated > MaxTotalDecompressedBytes {
+				return Extracted{}, reject(ReasonZipBomb, "workbook exceeds total decompression limit")
 			}
 			if shared, err = parseSharedStrings(b); err != nil {
 				return Extracted{}, err
@@ -358,6 +368,10 @@ func (XlsxStrategy) Extract(_ context.Context, data []byte) (Extracted, error) {
 		b, err := readZipEntry(sh)
 		if err != nil {
 			return Extracted{}, err
+		}
+		totalInflated += len(b)
+		if totalInflated > MaxTotalDecompressedBytes {
+			return Extracted{}, reject(ReasonZipBomb, "workbook exceeds total decompression limit")
 		}
 		if err := parseSheet(b, shared, &t); err != nil {
 			return Extracted{}, err

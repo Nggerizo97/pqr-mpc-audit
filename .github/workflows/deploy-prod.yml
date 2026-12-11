@@ -40,7 +40,7 @@ jobs:
       HAS_ACCESS_KEYS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
       # Read by amplify/backend.ts at synth time (backend config), and mirrored to Hosting.
       ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS || 'https://pqr-mpc-audit.amplify.app,https://preview-n7mz--pqr-mpc-audit.amplify.app' }}
-      SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL || 'ni_c_o1997@hotmail.com' }}
+      SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
       # Where the public lookup page (/consulta) and the petitioner email links point. Empty: first https origin above.
       PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
       # Days a closed case stays in DynamoDB before its TTL deletes it (default 180; 0 keeps them).
@@ -51,6 +51,8 @@ jobs:
       RESERVED_CONCURRENCY: ${{ vars.RESERVED_CONCURRENCY || 'false' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Refuse tracked env files, outputs or keys
         run: |
@@ -72,12 +74,15 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
-      - name: Verify (Go tests, typecheck)
+      - name: Verify (Go race tests, lint, typecheck, CDK synth)
         run: |
-          (cd backend-go && go test ./...)
+          (cd backend-go && go test -race ./...)
+          npm run lint
           npm run typecheck
+          node scripts/synth-cdk.mjs
 
       - name: AWS credentials (OIDC role)
+        id: oidc
         if: env.AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -86,7 +91,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Diagnose OIDC sign-in (only if it failed)
-        if: failure() && env.AWS_ROLE_ARN != ''
+        if: failure() && steps.oidc.outcome == 'failure'
         run: |
           # Prints the token's claims (never the token) and the shape of AWS_ROLE_ARN (never the whole value).
           arn="$AWS_ROLE_ARN"
@@ -122,7 +127,7 @@ jobs:
             echo "CDK already bootstrapped in $AWS_REGION."
           else
             account=$(aws sts get-caller-identity --query Account --output text)
-            npx --yes aws-cdk@2 bootstrap "aws://$account/$AWS_REGION"
+            node --input-type=module -e 'import { BootstrapEnvironments, Toolkit } from "@aws-cdk/toolkit-lib"; const tk = new Toolkit(); await tk.bootstrap(BootstrapEnvironments.fromList([`aws://${process.argv[1]}/${process.argv[2]}`]));' "$account" "$AWS_REGION"
           fi
 
       - name: Resolve backend app

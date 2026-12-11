@@ -156,16 +156,18 @@ type ClarificationRound struct {
 type LegalType string
 
 const (
-	LegalPeticion LegalType = "PETICION"
-	LegalQueja    LegalType = "QUEJA"
-	LegalReclamo  LegalType = "RECLAMO"
-	LegalRecurso  LegalType = "RECURSO"
+	LegalPeticion           LegalType = "PETICION"
+	LegalPeticionDocumentos LegalType = "PETICION_DOCUMENTOS"
+	LegalConsulta           LegalType = "CONSULTA"
+	LegalQueja              LegalType = "QUEJA"
+	LegalReclamo            LegalType = "RECLAMO"
+	LegalRecurso            LegalType = "RECURSO"
 )
 
-// ValidLegalType reports whether t is one of the four supported types.
+// ValidLegalType reports whether t is one of the supported statutory types.
 func ValidLegalType(t LegalType) bool {
 	switch t {
-	case LegalPeticion, LegalQueja, LegalReclamo, LegalRecurso:
+	case LegalPeticion, LegalPeticionDocumentos, LegalConsulta, LegalQueja, LegalReclamo, LegalRecurso:
 		return true
 	}
 	return false

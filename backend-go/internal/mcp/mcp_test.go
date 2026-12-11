@@ -107,3 +107,56 @@ func TestCallConcurrentRunsInParallelAndKeepsOrder(t *testing.T) {
 		t.Fatalf("unexpected results: %+v", res)
 	}
 }
+
+func TestMCPBearerPrefixAndColombianSLAEdgeCases(t *testing.T) {
+	srv, c := newTestServer(t)
+	// Raw token without "Bearer " prefix must be rejected.
+	req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Authorization", "tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("raw token without Bearer prefix got %d, want 401", resp.StatusCode)
+	}
+
+	ctx := context.Background()
+	// Ley 1755 art. 14 núm. 1: PETICION_DOCUMENTOS => 10 business days.
+	rDocs := c.CallTool(ctx, Call{Tool: ToolDiasHabiles, Args: map[string]any{
+		"fechaRadicacion": "2026-12-09T23:30:00-05:00",
+		"tipoPeticion":    "PETICION_DOCUMENTOS",
+	}})
+	if rDocs.Err != nil {
+		t.Fatalf("PETICION_DOCUMENTOS: %v", rDocs.Err)
+	}
+	var outDocs map[string]any
+	_ = json.Unmarshal(rDocs.Output, &outDocs)
+	if int(outDocs["diasHabiles"].(float64)) != 10 || !strings.HasPrefix(outDocs["fechaVencimiento"].(string), "2026-12-23") || int(outDocs["diasCalendario"].(float64)) != 14 {
+		t.Fatalf("unexpected PETICION_DOCUMENTOS result: %s", rDocs.Output)
+	}
+
+	// Ley 1755 art. 14 núm. 2: CONSULTA => 30 business days.
+	rCons := c.CallTool(ctx, Call{Tool: ToolDiasHabiles, Args: map[string]any{
+		"fechaRadicacion": "2026-12-09T10:00:00-05:00",
+		"tipoPeticion":    "CONSULTA",
+	}})
+	if rCons.Err != nil || !strings.Contains(string(rCons.Output), `"diasHabiles":30`) {
+		t.Fatalf("unexpected CONSULTA result: %s %v", rCons.Output, rCons.Err)
+	}
+
+	// Filing on a holiday (8 Dec 2026, Inmaculada Concepción) starts counting on the next business day (9 Dec).
+	rHol := c.CallTool(ctx, Call{Tool: ToolDiasHabiles, Args: map[string]any{
+		"fechaRadicacion": "2026-12-08T11:00:00-05:00",
+		"diasHabiles":     1,
+	}})
+	if rHol.Err != nil {
+		t.Fatalf("holiday filing: %v", rHol.Err)
+	}
+	var outHol map[string]any
+	_ = json.Unmarshal(rHol.Output, &outHol)
+	if outHol["radicadoEnDiaHabil"] != false || outHol["primerDiaHabilConteo"] != "2026-12-09" || !strings.Contains(string(rHol.Output), "Inmaculada Concepción") {
+		t.Fatalf("holiday filing metadata wrong: %s", rHol.Output)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"strings"
@@ -61,10 +62,13 @@ func (c *CognitoVerifier) key(kid string) (*rsa.PublicKey, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("jwks http %d", resp.StatusCode)
+	}
 	var set struct {
 		Keys []struct{ Kid, Kty, N, E string } `json:"keys"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&set); err != nil {
 		return nil, err
 	}
 	c.keys, c.fetched = map[string]*rsa.PublicKey{}, time.Now()

@@ -34,15 +34,38 @@ type Store interface {
 	Put(ctx context.Context, key, contentType string, data []byte) error
 }
 
+// ValidateKey enforces tenant-scoped object paths and rejects traversal,
+// backslashes, empty segments, and control characters before touching disk or S3.
+func ValidateKey(key string) error {
+	if key == "" || len(key) > 512 || strings.HasPrefix(key, "/") || strings.Contains(key, "\\") ||
+		strings.Contains(key, "..") || strings.Contains(key, "//") {
+		return fmt.Errorf("invalid key")
+	}
+	for _, r := range key {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid key")
+		}
+	}
+	parts := strings.Split(key, "/")
+	if len(parts) < 3 || parts[0] != "tenants" || parts[1] == "" {
+		return fmt.Errorf("key must be scoped under tenants/{tenantId}/")
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("invalid key segment")
+		}
+	}
+	return nil
+}
+
 // Local writes objects under a root directory.
 type Local struct{ Root string }
 
 func (l Local) Put(_ context.Context, key, _ string, data []byte) error {
-	clean := filepath.Clean("/" + key)
-	if strings.Contains(key, "..") {
-		return fmt.Errorf("invalid key")
+	p, err := l.path(key)
+	if err != nil {
+		return err
 	}
-	p := filepath.Join(l.Root, clean)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
@@ -56,6 +79,9 @@ type S3 struct {
 }
 
 func (s S3) Put(ctx context.Context, key, contentType string, data []byte) error {
+	if err := ValidateKey(key); err != nil {
+		return err
+	}
 	in := &s3.PutObjectInput{
 		Bucket: aws.String(s.Bucket), Key: aws.String(key), Body: bytes.NewReader(data),
 		ContentType: aws.String(contentType), ServerSideEncryption: types.ServerSideEncryptionAes256,

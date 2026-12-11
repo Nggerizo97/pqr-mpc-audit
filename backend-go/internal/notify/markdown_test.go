@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -32,5 +33,52 @@ func TestLayoutEscapesActions(t *testing.T) {
 	h := Layout(`Asunto "x"`, "<p>ok</p>", []Action{{Label: "Confirmar <b>", URL: "https://s.co/c?a=1&t=x"}}, "Pie\nlínea 2")
 	if !strings.Contains(h, `href="https://s.co/c?a=1&amp;t=x"`) || !strings.Contains(h, "Confirmar &lt;b&gt;") || !strings.Contains(h, "Pie<br>línea 2") {
 		t.Fatalf("layout:\n%s", h)
+	}
+}
+
+func TestLayoutRejectsUnsafeActionURLsAndColors(t *testing.T) {
+	h := Layout("Asunto", "<p>ok</p>", []Action{
+		{Label: "EvilJS", URL: "javascript:alert(1)", Color: "#059669"},
+		{Label: "EvilData", URL: "data:text/html,<script>alert(1)</script>", Color: "#059669"},
+		{Label: "Good", URL: "https://portal.example.co/consulta?radicado=PQR-1", Color: "red;background:url(https://evil.test)"},
+	}, "Pie")
+	if strings.Contains(h, "javascript:") || strings.Contains(h, "data:text/html") || strings.Contains(h, "EvilJS") {
+		t.Fatalf("unsafe action URL rendered:\n%s", h)
+	}
+	if strings.Contains(h, "background:url") {
+		t.Fatalf("unsafe CSS color rendered:\n%s", h)
+	}
+	if !strings.Contains(h, `href="https://portal.example.co/consulta?radicado=PQR-1"`) || !strings.Contains(h, "background:#4f46e5") {
+		t.Fatalf("valid action missing or color not defaulted:\n%s", h)
+	}
+	mdHTML := MarkdownToHTML("[Sitio](https://example.co/a)")
+	if !strings.Contains(mdHTML, `rel="noopener noreferrer"`) {
+		t.Fatalf("markdown link missing rel=noopener noreferrer:\n%s", mdHTML)
+	}
+}
+
+func TestOutboxMailerStripsHeaderNewlinesAndInvalidRecipients(t *testing.T) {
+	m := &OutboxMailer{}
+	sent, err := m.Send(context.Background(), Email{
+		Kind:    "TEST",
+		To:      []string{"ana@example.co"},
+		Subject: "Asunto\r\nBcc: evil@attacker.test",
+		Text:    "hola",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.ContainsAny(sent.Subject, "\r\n") {
+		t.Fatalf("subject kept newline: %q", sent.Subject)
+	}
+	if len(sent.ToMasked) != 1 {
+		t.Fatalf("expected 1 masked recipient, got %v", sent.ToMasked)
+	}
+	// Fail closed if any recipient carries CRLF header injection or invalid syntax.
+	if _, err := m.Send(context.Background(), Email{Kind: "TEST", To: []string{"ana@example.co", "bad\r\nBcc: evil@attacker.test"}, Subject: "ok", Text: "ok"}); err == nil {
+		t.Fatal("expected error when any recipient is invalid")
+	}
+	if _, err := m.Send(context.Background(), Email{Kind: "TEST", To: []string{"invalid\r\nemail"}, Subject: "ok", Text: "ok"}); err == nil {
+		t.Fatal("expected error when no valid recipients remain")
 	}
 }

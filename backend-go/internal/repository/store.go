@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
@@ -89,6 +90,11 @@ type Store interface {
 	// PurgeTenant removes the markers of the tenant's cases.
 	PutLookupMarker(ctx context.Context, key, tenantID, caseID string) error
 	GetLookupMarker(ctx context.Context, key string) (tenantID, caseID string, err error)
+
+	// Shared distributed failure counters (backed by DynamoDB with TTL in AWS) so
+	// brute-force throttling holds across Lambda cold starts and concurrent instances.
+	RateLimitBlocked(ctx context.Context, key string, max int, window time.Duration, now time.Time) (bool, error)
+	RateLimitFail(ctx context.Context, key string, window time.Duration, now time.Time) (int, error)
 
 	AppendMcpTrace(ctx context.Context, t domain.McpTraceLog) error
 	ListMcpTraces(ctx context.Context, tenantID, caseID string) ([]domain.McpTraceLog, error)

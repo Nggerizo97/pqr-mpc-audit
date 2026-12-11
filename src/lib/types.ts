@@ -47,7 +47,7 @@ export interface ClarificationRound {
   receivedAt?: string;
   receivedBy?: string;
 }
-export type LegalType = "PETICION" | "QUEJA" | "RECLAMO" | "RECURSO";
+export type LegalType = "PETICION" | "PETICION_DOCUMENTOS" | "CONSULTA" | "QUEJA" | "RECLAMO" | "RECURSO";
 export type Role = "ADMIN" | "SPECIALIST";
 export type AreaKind = "BILLING" | "MAINTENANCE" | "LEGAL" | "GENERAL";
 

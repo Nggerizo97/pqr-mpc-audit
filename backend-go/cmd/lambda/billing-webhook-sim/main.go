@@ -22,6 +22,6 @@ func main() {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	httpapi.RegisterBilling(mux, d, nil)
-	lambda.Start(lambdaadapter.Handle(httpapi.Logging(mux)))
+	httpapi.RegisterBillingWebhook(mux, d)
+	lambda.Start(lambdaadapter.Handle(httpapi.Logging(httpapi.SecurityHeaders(mux))))
 }

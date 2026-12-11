@@ -23,14 +23,20 @@ var (
 	reRule       = regexp.MustCompile(`^\s*(?:-{3,}|\*{3,}|_{3,})\s*$`)
 	reLeftovers  = regexp.MustCompile(`\*\*|__`)
 	reBlankLines = regexp.MustCompile(`\n{3,}`)
+	reHexColor   = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
 )
+
+func safeHTTPURL(raw string) bool {
+	u := strings.ToLower(strings.TrimSpace(raw))
+	return (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) && !strings.ContainsAny(raw, "\r\n\t \"'<>")
+}
 
 func inlineHTML(s string) string {
 	s = html.EscapeString(s)
 	s = reCode.ReplaceAllString(s, `<code>$1</code>`)
 	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
 		p := reLink.FindStringSubmatch(m)
-		return fmt.Sprintf(`<a href="%s" style="color:#4338ca">%s</a>`, p[2], p[1])
+		return fmt.Sprintf(`<a href="%s" rel="noopener noreferrer" style="color:#4338ca">%s</a>`, p[2], p[1])
 	})
 	s = reBold.ReplaceAllStringFunc(s, func(m string) string {
 		p := reBold.FindStringSubmatch(m)
@@ -151,19 +157,25 @@ func Layout(title, bodyHTML string, actions []Action, footerText string) string 
 	b.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px">`)
 	b.WriteString(`<tr><td style="padding:28px 32px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#0f172a">`)
 	b.WriteString(bodyHTML)
-	if len(actions) > 0 {
+	var safeActions []Action
+	for _, a := range actions {
+		if safeHTTPURL(a.URL) {
+			safeActions = append(safeActions, a)
+		}
+	}
+	if len(safeActions) > 0 {
 		b.WriteString(`<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 8px"><tr>`)
-		for _, a := range actions {
+		for _, a := range safeActions {
 			color := a.Color
-			if color == "" {
+			if !reHexColor.MatchString(color) {
 				color = "#4f46e5"
 			}
-			fmt.Fprintf(&b, `<td style="padding:0 10px 10px 0"><a href="%s" style="display:inline-block;background:%s;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:6px">%s</a></td>`,
-				html.EscapeString(a.URL), html.EscapeString(color), html.EscapeString(a.Label))
+			fmt.Fprintf(&b, `<td style="padding:0 10px 10px 0"><a href="%s" rel="noopener noreferrer" style="display:inline-block;background:%s;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:6px">%s</a></td>`,
+				html.EscapeString(a.URL), color, html.EscapeString(a.Label))
 		}
 		b.WriteString(`</tr></table>`)
-		for _, a := range actions {
-			fmt.Fprintf(&b, `<p style="margin:0 0 4px;font-size:12px;color:#64748b">%s: <a href="%s" style="color:#4338ca;word-break:break-all">%s</a></p>`,
+		for _, a := range safeActions {
+			fmt.Fprintf(&b, `<p style="margin:0 0 4px;font-size:12px;color:#64748b">%s: <a href="%s" rel="noopener noreferrer" style="color:#4338ca;word-break:break-all">%s</a></p>`,
 				html.EscapeString(a.Label), html.EscapeString(a.URL), html.EscapeString(a.URL))
 		}
 	}

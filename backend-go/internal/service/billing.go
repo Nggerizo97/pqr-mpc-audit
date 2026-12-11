@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -75,11 +76,13 @@ func (d *Deps) handlePayment(ctx context.Context, body []byte, signature string,
 		return TopUpResult{}, apiErr(http.StatusUnauthorized, "invalid_signature", "webhook signature verification failed")
 	}
 	var ev PaymentEvent
-	if err := json.Unmarshal(body, &ev); err != nil {
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ev); err != nil || dec.More() || dec.Decode(&struct{}{}) != io.EOF {
 		return TopUpResult{}, apiErr(400, "validation_error", "invalid event JSON")
 	}
 	if ev.Event != "transaction.updated" || (ev.Gateway != "WOMPI_SIM" && ev.Gateway != "STRIPE_SIM") ||
-		ev.Reference == "" || ev.TenantID == "" ||
+		!validBillingRef(ev.Reference) || ev.TenantID == "" || len(ev.TenantID) > 128 ||
 		(ev.Status != "APPROVED" && ev.Status != "DECLINED" && ev.Status != "PENDING") {
 		return TopUpResult{}, apiErr(400, "validation_error", "invalid simulated payment event")
 	}
@@ -96,6 +99,9 @@ func (d *Deps) handlePayment(ctx context.Context, body []byte, signature string,
 	if errors.Is(err, repository.ErrNotFound) {
 		return TopUpResult{}, apiErr(404, "not_found", "tenant not found")
 	}
+	if errors.Is(err, repository.ErrConflict) {
+		return TopUpResult{}, apiErr(http.StatusConflict, "service_canceled", "This workspace's service has been canceled; top-ups are disabled.")
+	}
 	if err != nil {
 		return TopUpResult{}, apiErr(500, "internal", "could not apply top-up")
 	}
@@ -106,6 +112,19 @@ func (d *Deps) handlePayment(ctx context.Context, body []byte, signature string,
 	_ = d.Store.AppendLedger(ctx, e)
 	d.Audit(ctx, ev.TenantID, actor.UserID, actor.MaskedEmail, domain.AuditCreditsToppedUp, ev.Reference, source)
 	return TopUpResult{Applied: true, BalanceAfter: bal, Entry: &e}, nil
+}
+
+func validBillingRef(s string) bool {
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == ':') {
+			return false
+		}
+	}
+	return true
 }
 
 func matchesCreditPack(credits int, amountUSD float64) bool {

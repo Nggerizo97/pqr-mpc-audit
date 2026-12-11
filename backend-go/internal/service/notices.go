@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
@@ -17,7 +16,12 @@ import (
 )
 
 var legalTypeES = map[domain.LegalType]string{
-	domain.LegalPeticion: "petición", domain.LegalQueja: "queja", domain.LegalReclamo: "reclamo", domain.LegalRecurso: "recurso",
+	domain.LegalPeticion:           "petición",
+	domain.LegalPeticionDocumentos: "petición de documentos e información",
+	domain.LegalConsulta:           "consulta",
+	domain.LegalQueja:              "queja",
+	domain.LegalReclamo:            "reclamo",
+	domain.LegalRecurso:            "recurso",
 }
 
 func legalNameES(t domain.LegalType) string {
@@ -42,8 +46,10 @@ func fmtDateES(c domain.PqrCase, which string) string {
 // noticeEmail builds the Spanish email for a petitioner notice. ok=false when
 // the case is not in a state where that notice makes sense.
 func noticeEmail(kind string, c domain.PqrCase, company, name string) (notify.Email, bool) {
+	name = security.CleanSingleLine(name, 120)
+	company = security.CleanSingleLine(company, 120)
 	greeting := "Estimado(a) " + name + ":"
-	if strings.TrimSpace(name) == "" {
+	if name == "" {
 		greeting = "Estimado(a) peticionario(a):"
 	}
 	tipo := legalNameES(c.LegalType)
@@ -130,13 +136,23 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 	if kind == domain.NoticeObjectionAlert {
 		return d.sendObjectionAlert(ctx, c, tenant.CompanyName)
 	}
-	email, _ := d.PII.Open(ctx, c.RemitterEmailEnc, security.AAD(tenantID, "pqr.remitterEmail"))
-	name, _ := d.PII.Open(ctx, c.RemitterNameEnc, security.AAD(tenantID, "pqr.remitterName"))
-	msg, ok := noticeEmail(kind, c, tenant.CompanyName, name)
-	if !ok {
+	if _, ok := noticeEmail(kind, c, tenant.CompanyName, ""); !ok {
 		return nil // case moved on (or was rejected); nothing to tell the petitioner
 	}
 	notice := domain.CaseNotice{Kind: kind, At: d.now()}
+	if c.IsAnonymous || c.RemitterEmailEnc == "" {
+		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "the request has no valid petitioner email"
+		return d.recordNotice(ctx, c, notice, false)
+	}
+	email, _ := d.PII.Open(ctx, c.RemitterEmailEnc, security.AAD(tenantID, "pqr.remitterEmail"))
+	name := ""
+	if c.RemitterNameEnc != "" {
+		name, _ = d.PII.Open(ctx, c.RemitterNameEnc, security.AAD(tenantID, "pqr.remitterName"))
+	}
+	msg, ok := noticeEmail(kind, c, tenant.CompanyName, name)
+	if !ok {
+		return nil
+	}
 	retry := false
 	if !security.ValidEmail(email) {
 		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "the request has no valid petitioner email"
@@ -224,7 +240,7 @@ func (d *Deps) ResendCloseNotifications(ctx context.Context, p auth.Principal, c
 	if c.ClosureReason == domain.ClosureSecondReview || issued == nil {
 		issued = c.ClosedAt
 	}
-	stuck := c.NotificationStatus == "QUEUED" && c.NotifiedAt == nil && issued != nil && d.now().Sub(*issued) > 2*time.Minute
+	stuck := (c.NotificationStatus == "QUEUED" || c.NotificationStatus == "SENDING") && c.NotifiedAt == nil && issued != nil && d.now().Sub(*issued) > 2*time.Minute
 	if !c.Status.ResponseIssued() || (c.NotificationStatus != "FAILED" && !stuck) {
 		return c, apiErr(409, "invalid_state", "only responses whose emails all failed (or never reported back) can be resent")
 	}

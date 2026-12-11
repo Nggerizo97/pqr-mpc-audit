@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,28 +93,92 @@ func (d *Deps) LookupURL(radicado string) string {
 
 // ---- Signed follow-up token (email links) --------------------------------------------------------
 
-const feedbackTokenVersion = "v1"
+const (
+	feedbackTokenVersion = "v2"
+	// FeedbackTokenTTL bounds how long an emailed follow-up bearer link stays
+	// cryptographically valid (covers the 5-business-day conformity window plus
+	// reading grace, while preventing indefinite public-status tracking if a
+	// forwarded email link leaks months later).
+	FeedbackTokenTTL = 30 * 24 * time.Hour
+	minFeedbackKey   = 32
 
-func (d *Deps) feedbackMAC(tenantID, caseID, radicado string) []byte {
+	publicRateWindow         = 15 * time.Minute
+	publicRateMaxPerIP       = 10
+	publicRateMaxPerRadicado = 15
+)
+
+func (d *Deps) rateKey(raw string) string {
+	if d.Hasher != nil {
+		return d.Hasher.EmailIndex(raw)
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+// CheckPublicRateLimit checks distributed store-backed throttling for public
+// lookup and feedback endpoints by both client IP and target radicado, so
+// multi-IP or multi-container brute-force attempts cannot bypass in-memory limits.
+func (d *Deps) CheckPublicRateLimit(ctx context.Context, ip, radicado string) bool {
+	if d.Store == nil {
+		return false
+	}
+	now := d.now()
+	if ip = strings.TrimSpace(ip); ip != "" {
+		if blocked, err := d.Store.RateLimitBlocked(ctx, d.rateKey("rl:ip:"+ip), publicRateMaxPerIP, publicRateWindow, now); err == nil && blocked {
+			return true
+		}
+	}
+	if rad := NormalizeRadicado(radicado); rad != "" && len(rad) <= 40 {
+		if blocked, err := d.Store.RateLimitBlocked(ctx, d.rateKey("rl:rad:"+rad), publicRateMaxPerRadicado, publicRateWindow, now); err == nil && blocked {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordPublicRateFailure records a failed public lookup or feedback attempt
+// against both the caller IP and the target radicado in the backing store.
+func (d *Deps) RecordPublicRateFailure(ctx context.Context, ip, radicado string) {
+	if d.Store == nil {
+		return
+	}
+	now := d.now()
+	if ip = strings.TrimSpace(ip); ip != "" {
+		_, _ = d.Store.RateLimitFail(ctx, d.rateKey("rl:ip:"+ip), publicRateWindow, now)
+	}
+	if rad := NormalizeRadicado(radicado); rad != "" && len(rad) <= 40 {
+		_, _ = d.Store.RateLimitFail(ctx, d.rateKey("rl:rad:"+rad), publicRateWindow, now)
+	}
+}
+
+func (d *Deps) feedbackMAC(tenantID, caseID, radicado, expStr string) []byte {
 	m := hmac.New(sha256.New, d.Config.FeedbackTokenSecret)
-	m.Write([]byte("pqr-feedback/" + feedbackTokenVersion + "|" + tenantID + "|" + caseID + "|" + NormalizeRadicado(radicado)))
+	m.Write([]byte("pqr-feedback/" + feedbackTokenVersion + "|" + tenantID + "|" + caseID + "|" + NormalizeRadicado(radicado) + "|" + expStr))
 	return m.Sum(nil)
 }
 
-// FeedbackToken signs (tenant, case, radicado) with HMAC-SHA256. It grants
-// read access to that one case's public view and lets the petitioner confirm or
-// object while the conformity window is open. Empty when no secret is configured.
+// FeedbackToken signs (tenant, case, radicado, expUnix) with HMAC-SHA256. It
+// grants read access to that one case's public view and lets the petitioner
+// confirm or object while the conformity window is open. Empty when no >=32B
+// secret is configured.
 func (d *Deps) FeedbackToken(c domain.PqrCase) string {
-	if len(d.Config.FeedbackTokenSecret) == 0 {
+	if len(d.Config.FeedbackTokenSecret) < minFeedbackKey {
 		return ""
 	}
+	exp := d.now().Add(FeedbackTokenTTL)
+	if c.ConformityDeadline != nil {
+		if minExp := c.ConformityDeadline.Add(14 * 24 * time.Hour); minExp.After(exp) {
+			exp = minExp
+		}
+	}
+	expStr := strconv.FormatInt(exp.Unix(), 10)
 	b64 := base64.RawURLEncoding
-	return feedbackTokenVersion + "." + b64.EncodeToString([]byte(c.TenantID+"|"+c.ID)) + "." +
-		b64.EncodeToString(d.feedbackMAC(c.TenantID, c.ID, c.RadicadoNumber))
+	return feedbackTokenVersion + "." + b64.EncodeToString([]byte(c.TenantID+"|"+c.ID+"|"+expStr)) + "." +
+		b64.EncodeToString(d.feedbackMAC(c.TenantID, c.ID, c.RadicadoNumber, expStr))
 }
 
 func (d *Deps) verifyFeedbackToken(token, radicado string) (tenantID, caseID string, ok bool) {
-	if len(d.Config.FeedbackTokenSecret) == 0 || len(token) > 300 {
+	if len(d.Config.FeedbackTokenSecret) < minFeedbackKey || len(token) > 360 {
 		return "", "", false
 	}
 	parts := strings.Split(token, ".")
@@ -125,8 +191,16 @@ func (d *Deps) verifyFeedbackToken(token, radicado string) (tenantID, caseID str
 	if err1 != nil || err2 != nil {
 		return "", "", false
 	}
-	tenantID, caseID, found := strings.Cut(string(ids), "|")
-	if !found || !hmac.Equal(mac, d.feedbackMAC(tenantID, caseID, radicado)) {
+	fields := strings.Split(string(ids), "|")
+	if len(fields) != 3 || fields[0] == "" || fields[1] == "" || fields[2] == "" {
+		return "", "", false
+	}
+	tenantID, caseID, expStr := fields[0], fields[1], fields[2]
+	if !hmac.Equal(mac, d.feedbackMAC(tenantID, caseID, radicado, expStr)) {
+		return "", "", false
+	}
+	expUnix, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || d.now().Unix() > expUnix {
 		return "", "", false
 	}
 	return tenantID, caseID, true
@@ -354,7 +428,7 @@ func (d *Deps) SubmitFeedback(ctx context.Context, radicado, token string, actio
 		}
 		d.Audit(ctx, c.TenantID, "petitioner", "petitioner", domain.AuditCitizenConfirmed, c.ID, source)
 	case FeedbackObject:
-		reason = security.CleanText(reason, 4000)
+		reason = security.RedactEmails(security.CleanText(reason, 4000))
 		if len([]rune(reason)) < 15 {
 			return PublicCaseView{}, apiErr(400, "validation_error", "Tell us what you disagree with or what is still unresolved (at least 15 characters).")
 		}

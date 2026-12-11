@@ -286,7 +286,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		if existing != nil {
 			a = *existing
 		}
-		a.Name, a.SpecialistName = security.CleanText(in.Name, 80), security.CleanText(in.SpecialistName, 80)
+		a.Name, a.SpecialistName = security.CleanSingleLine(in.Name, 80), security.CleanSingleLine(in.SpecialistName, 80)
 		a.Kind, a.SlaBusinessDays = strings.ToUpper(in.Kind), in.SlaBusinessDays
 		email := strings.TrimSpace(in.SpecialistEmail)
 		switch {
