@@ -11,7 +11,7 @@ import { cx, prettyJson } from "@/lib/format";
 export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
   const [open, setOpen] = useState<string | null>(null);
   if (!traces.length)
-    return <p className="text-sm text-slate-500">No MCP tools were executed for this case.</p>;
+    return <p className="text-sm text-slate-500">No se ejecutaron herramientas MCP para este caso.</p>;
 
   const starts = traces.map((t) => new Date(t.timestamp).getTime());
   const t0 = Math.min(...starts);
@@ -23,10 +23,10 @@ export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-        <span>{traces.length} tool calls</span>
-        <span>Wall time <b className="text-slate-700">{wall} ms</b></span>
-        <span>Sum of latencies <b className="text-slate-700">{sum} ms</b></span>
-        {sum > wall && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-700">⚡ {(sum / Math.max(wall, 1)).toFixed(1)}× faster with parallel checks</span>}
+        <span>{traces.length} {traces.length === 1 ? "llamado a herramienta" : "llamados a herramientas"}</span>
+        <span>Tiempo total <b className="text-slate-700">{wall} ms</b></span>
+        <span>Suma de latencias <b className="text-slate-700">{sum} ms</b></span>
+        {sum > wall && <span className="rounded bg-teal-50 px-1.5 py-0.5 text-teal-700">⚡ {(sum / Math.max(wall, 1)).toFixed(1)}× más rápido con consultas en paralelo</span>}
       </div>
       <ol className="space-y-1.5">
         {traces.map((t, i) => {
@@ -45,16 +45,18 @@ export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
                   />
                 </span>
                 <span className="w-16 shrink-0 text-right font-mono text-xs text-slate-600">{t.latencyMs} ms</span>
-                <span className={cx("w-16 shrink-0 text-right text-[11px] font-semibold", t.status === "SUCCESS" ? "text-emerald-600" : "text-rose-600")}>{t.status}</span>
+                <span className={cx("w-16 shrink-0 text-right text-[11px] font-semibold", t.status === "SUCCESS" ? "text-emerald-600" : "text-rose-600")}>
+                  {t.status === "SUCCESS" ? "OK" : "ERROR"}
+                </span>
               </button>
               {isOpen && (
                 <div className="grid gap-2 border-t border-slate-100 p-3 md:grid-cols-2">
                   <div>
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Input (tenantId injected server-side)</p>
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Entrada (tenantId inyectado por el servidor)</p>
                     <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[11px] leading-relaxed text-slate-100">{prettyJson(t.inputPayload)}</pre>
                   </div>
                   <div>
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Output</p>
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Salida</p>
                     <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[11px] leading-relaxed text-emerald-200">{prettyJson(t.outputPayload)}</pre>
                   </div>
                 </div>

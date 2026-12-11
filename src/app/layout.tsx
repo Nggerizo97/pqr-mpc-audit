@@ -2,16 +2,16 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "pqr-mcp-audit · Headless PQR automation for LatAm",
+  title: "PQR Audit · Automatización y cumplimiento de PQR (Ley 1755)",
   description:
-    "Webhook-first B2B SaaS that classifies, routes and investigates PQR (Peticiones, Quejas y Reclamos) with MCP tools and Colombian legal SLA tracking.",
+    "Plataforma B2B que clasifica, enruta e investiga PQR (Peticiones, Quejas, Reclamos y Recursos) con herramientas MCP y control de términos legales en Colombia.",
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#4f46e5" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="h-full antialiased">
+    <html lang="es-CO" className="h-full antialiased">
       <body className="min-h-full">{children}</body>
     </html>
   );

@@ -17,24 +17,30 @@ const statusStyles: Record<CaseStatus, string> = {
 };
 
 const statusLabel: Record<CaseStatus, string> = {
-  RECEIVED: "Received",
-  ANALYZING: "MCP analyzing…",
-  READY_FOR_REVIEW: "Ready for review",
-  AWAITING_INFO: "Waiting for petitioner",
-  PROPOSED_RESOLUTION: "Response sent · awaiting conformity",
-  OBJECTED: "Objected · second review",
-  CLOSED_CONFIRMED: "Closed · confirmed",
-  CLOSED_EXPIRED: "Closed · no objection",
-  WITHDRAWN: "Closed · withdrawn",
-  CLOSED: "Closed",
-  REJECTED_SECURITY: "Rejected · security",
-  REJECTED_IRRELEVANT: "Auto-rejected · not a PQR",
+  RECEIVED: "Radicada",
+  ANALYZING: "En análisis IA",
+  READY_FOR_REVIEW: "Lista para revisión",
+  AWAITING_INFO: "Requiere aclaración",
+  PROPOSED_RESOLUTION: "En ventana de conformidad",
+  OBJECTED: "Objetada (2.ª revisión)",
+  CLOSED_CONFIRMED: "Cerrada (conforme)",
+  CLOSED_EXPIRED: "Cerrada (término vencido)",
+  WITHDRAWN: "Cerrada (desistimiento)",
+  CLOSED: "Cerrada (conforme)",
+  REJECTED_SECURITY: "Rechazada (seguridad)",
+  REJECTED_IRRELEVANT: "Descartada (no es PQR)",
+};
+
+const statusExtraLabels: Record<string, string> = {
+  NEEDS_CLARIFICATION: "Requiere aclaración",
 };
 
 export function StatusBadge({ status }: { status: CaseStatus }) {
+  const style = statusStyles[status] ?? "bg-amber-50 text-amber-800 ring-amber-300";
+  const label = statusLabel[status] ?? statusExtraLabels[status] ?? status;
   return (
-    <span className={cx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", statusStyles[status])}>
-      {statusLabel[status]}
+    <span className={cx("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", style)}>
+      {label}
     </span>
   );
 }
@@ -48,27 +54,40 @@ const legalStyles: Record<LegalType, string> = {
   RECURSO: "bg-fuchsia-100 text-fuchsia-800",
 };
 
+const legalLabel: Record<LegalType, string> = {
+  PETICION: "PETICIÓN",
+  PETICION_DOCUMENTOS: "DOCUMENTOS (10 d)",
+  CONSULTA: "CONSULTA (30 d)",
+  QUEJA: "QUEJA",
+  RECLAMO: "RECLAMO",
+  RECURSO: "RECURSO",
+};
+
 export function LegalBadge({ type }: { type?: LegalType }) {
   if (!type) return null;
-  return <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold tracking-wide", legalStyles[type] ?? "bg-slate-100 text-slate-800")}>{type}</span>;
+  return (
+    <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold tracking-wide", legalStyles[type] ?? "bg-slate-100 text-slate-800")}>
+      {legalLabel[type] ?? type}
+    </span>
+  );
 }
 
-/** Business-day countdown to the legal deadline (Ley 1755/2015). */
+/** Conteo de días hábiles en Colombia hasta el vencimiento legal (Ley 1755/2015). */
 export function SlaBadge({ deadline, remaining, closed, paused, answered }: { deadline?: string; remaining: number; closed?: boolean; paused?: boolean; answered?: boolean }) {
-  if (!deadline) return <span className="text-xs text-slate-400">SLA pending</span>;
+  if (!deadline) return <span className="text-xs text-slate-400">SLA pendiente</span>;
   if (answered && !closed) {
     return (
-      <span title="The response was issued; the legal deadline no longer runs" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+      <span title="La respuesta ya fue emitida; el término legal se detuvo" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
         <span aria-hidden>✓</span>
-        Answered {remaining >= 0 ? `with ${remaining} business days to spare` : `${-remaining} business days late`} · due {fmtDate(deadline)}
+        Respondida {remaining >= 0 ? `con ${remaining} días hábiles de margen` : `con ${-remaining} días hábiles de retraso`} · vencía {fmtDate(deadline)}
       </span>
     );
   }
   if (paused && !closed) {
     return (
-      <span title="Legal term suspended while the petitioner completes the request (Ley 1755 art. 17)" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+      <span title="Término legal suspendido mientras el peticionario completa la solicitud (Ley 1755, art. 17)" className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
         <span aria-hidden>⏸</span>
-        Paused · {remaining} business days left when resumed
+        En pausa · {remaining} días hábiles restantes al reanudar
       </span>
     );
   }
@@ -82,12 +101,12 @@ export function SlaBadge({ deadline, remaining, closed, paused, answered }: { de
           ? "bg-amber-100 text-amber-800"
           : "bg-emerald-100 text-emerald-800";
   const label = closed
-    ? `Closed · due ${fmtDate(deadline)}`
+    ? `Cerrada · vencimiento ${fmtDate(deadline)}`
     : remaining < 0
-      ? `Overdue ${-remaining} business days`
-      : `${remaining} business days left · due ${fmtDate(deadline)}`;
+      ? `Vencida (${-remaining} días hábiles)`
+      : `Días hábiles restantes: ${remaining} · vence ${fmtDate(deadline)}`;
   return (
-    <span title="Colombian business days (excludes weekends and national holidays)" className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", tone)}>
+    <span title="Días hábiles en Colombia (excluye fines de semana y festivos nacionales)" className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", tone)}>
       <span aria-hidden>⏱</span>
       {label}
     </span>
@@ -96,9 +115,9 @@ export function SlaBadge({ deadline, remaining, closed, paused, answered }: { de
 
 const pillColors = ["bg-indigo-500", "bg-teal-500", "bg-amber-500", "bg-rose-500"];
 
-/** Weighted multi-department routing pills plus a stacked bar. */
+/** Pastillas ponderadas de enrutamiento multiárea y barra apilada. */
 export function RoutingPills({ routing }: { routing: AreaWeight[] | null }) {
-  if (!routing?.length) return <span className="text-xs text-slate-400">Not routed yet</span>;
+  if (!routing?.length) return <span className="text-xs text-slate-400">Sin enrutar aún</span>;
   return (
     <div className="space-y-1.5">
       <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -120,7 +139,7 @@ export function RoutingPills({ routing }: { routing: AreaWeight[] | null }) {
 
 export function SecurityStatusBadge({ flags }: { flags: string[] }) {
   if (!flags?.length)
-    return <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">🛡 Passed security checks</span>;
+    return <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">🛡 Controles de seguridad aprobados</span>;
   return (
     <div className="flex flex-wrap gap-1">
       {flags.map((f) => (

@@ -15,13 +15,13 @@ import type { PublicCase } from "@/lib/types";
 
 const statusES: Record<PublicCase["status"], { label: string; tone: string }> = {
   IN_REVIEW: { label: "En trámite", tone: "bg-indigo-50 text-indigo-800 ring-indigo-200" },
-  AWAITING_INFO: { label: "Pendiente de información suya", tone: "bg-amber-50 text-amber-900 ring-amber-200" },
-  PROPOSED_RESOLUTION: { label: "Respondida · pendiente de su conformidad", tone: "bg-sky-50 text-sky-900 ring-sky-200" },
-  OBJECTED: { label: "Objeción recibida · en segunda revisión", tone: "bg-orange-50 text-orange-900 ring-orange-200" },
-  CLOSED_CONFIRMED: { label: "Cerrada", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
-  CLOSED_EXPIRED: { label: "Cerrada", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
-  CLOSED: { label: "Cerrada", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
-  WITHDRAWN: { label: "Cerrada por desistimiento", tone: "bg-zinc-100 text-zinc-700 ring-zinc-200" },
+  AWAITING_INFO: { label: "Requiere aclaración", tone: "bg-amber-50 text-amber-900 ring-amber-200" },
+  PROPOSED_RESOLUTION: { label: "En ventana de conformidad", tone: "bg-sky-50 text-sky-900 ring-sky-200" },
+  OBJECTED: { label: "Objetada (2.ª revisión)", tone: "bg-orange-50 text-orange-900 ring-orange-200" },
+  CLOSED_CONFIRMED: { label: "Cerrada (conforme)", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
+  CLOSED_EXPIRED: { label: "Cerrada (término vencido)", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
+  CLOSED: { label: "Cerrada (conforme)", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
+  WITHDRAWN: { label: "Cerrada (desistimiento)", tone: "bg-zinc-100 text-zinc-700 ring-zinc-200" },
   NOT_PROCESSED: { label: "No tramitada", tone: "bg-zinc-100 text-zinc-700 ring-zinc-200" },
 };
 
