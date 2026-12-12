@@ -55,9 +55,7 @@ const es = {
     input: "Entrada (tenantId inyectado por el servidor)", output: "Salida",
   },
   footer: {
-    copyright: "© 2026 PQR Audit S.A.S. Todos los derechos reservados.",
-    entity: "NIT 901.000.000-1 · Bogotá D.C., Colombia",
-    contactEmail: "privacidad@pqraudit.co",
+    copyright: "© 2026 PQR Audit",
     legalNav: "Enlaces legales",
     privacy: "Privacidad",
     terms: "Términos",
@@ -597,9 +595,7 @@ const en: Dict = {
     input: "Input (tenantId injected by the server)", output: "Output",
   },
   footer: {
-    copyright: "© 2026 PQR Audit S.A.S. All rights reserved.",
-    entity: "NIT 901.000.000-1 · Bogotá D.C., Colombia",
-    contactEmail: "privacidad@pqraudit.co",
+    copyright: "© 2026 PQR Audit",
     legalNav: "Legal links",
     privacy: "Privacy",
     terms: "Terms",

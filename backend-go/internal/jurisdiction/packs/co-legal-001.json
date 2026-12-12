@@ -109,7 +109,7 @@
       "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/ley_1755_2015.html",
       "articles": ["art. 14", "art. 16 núm. 2", "art. 17"],
       "verified": true,
-      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "reviewed_by": "PQR Audit (revisión interna contra el texto oficial)",
       "verified_on": "2026-12-12"
     },
     {
@@ -117,7 +117,7 @@
       "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/c-951_2014.html",
       "articles": ["resolutivo sexto"],
       "verified": true,
-      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "reviewed_by": "PQR Audit (revisión interna contra el texto oficial)",
       "verified_on": "2026-12-12"
     },
     {
@@ -125,7 +125,7 @@
       "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/ley_1581_2012.html",
       "articles": ["art. 14", "art. 15"],
       "verified": true,
-      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "reviewed_by": "PQR Audit (revisión interna contra el texto oficial)",
       "verified_on": "2026-12-12"
     },
     {
@@ -133,7 +133,7 @@
       "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/ley_0142_1994_pr003.html",
       "articles": ["art. 158"],
       "verified": true,
-      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "reviewed_by": "PQR Audit (revisión interna contra el texto oficial)",
       "verified_on": "2026-12-12"
     },
     {
@@ -141,12 +141,12 @@
       "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/decreto_2150_1995.html",
       "articles": ["art. 123"],
       "verified": true,
-      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "reviewed_by": "PQR Audit (revisión interna contra el texto oficial)",
       "verified_on": "2026-12-12"
     }
   ],
   "governance": {
-    "submitted_by": "PQR Audit S.A.S. — equipo de plataforma",
+    "submitted_by": "PQR Audit — equipo de plataforma",
     "technical_validation": {
       "status": "passed",
       "by": "Validación automática de la plataforma (go test ./internal/jurisdiction ./internal/sla ./internal/kpi)",
@@ -155,11 +155,11 @@
     },
     "legal_validation": {
       "status": "passed",
-      "by": "PQR Audit S.A.S. (revisión interna)",
+      "by": "PQR Audit (revisión interna)",
       "on": "2026-12-12",
       "notes": "Términos y artículos contrastados con los textos oficiales de la Secretaría del Senado. Recomendado: firma de un abogado colombiano externo antes de ofrecerlo como garantía contractual. No constituye asesoría legal."
     },
-    "approved_by": "PQR Audit S.A.S. — responsable de la plataforma",
+    "approved_by": "PQR Audit — responsable de la plataforma",
     "approved_on": "2026-12-12"
   }
 }

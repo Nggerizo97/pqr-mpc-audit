@@ -45,12 +45,6 @@ export function SiteFooter({ compact = false }: { compact?: boolean }) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {!compact && <Logo className="text-sm" />}
           <span>{F.copyright}</span>
-          <span className="text-slate-300" aria-hidden="true">·</span>
-          <span>{F.entity}</span>
-          <span className="text-slate-300" aria-hidden="true">·</span>
-          <a href={`mailto:${F.contactEmail}`} className="text-slate-700 underline-offset-2 hover:text-indigo-700 hover:underline">
-            {F.contactEmail}
-          </a>
         </div>
         <nav aria-label={F.legalNav} className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Link href="/legal/privacy" className="hover:text-indigo-700 hover:underline">{F.privacy}</Link>
