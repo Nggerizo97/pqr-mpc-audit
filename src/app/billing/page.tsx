@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
-import { Alert, Spinner } from "@/components/ui";
+import { Alert, Skeleton, Spinner } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import type { BillingEntry, CreditPack } from "@/lib/types";
 import { cx, fmtDateTime, fmtUsd } from "@/lib/format";
@@ -31,16 +31,19 @@ function Billing() {
   const tenant = me?.tenant;
   const [ledger, setLedger] = useState<BillingEntry[]>([]);
   const [packs, setPacks] = useState<CreditPack[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [pack, setPack] = useState<CreditPack | null>(null);
   const [step, setStep] = useState<"form" | "processing" | "done">("form");
   const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
-      Promise.all([api.ledger(), api.packs()]).then(([l, p]) => {
-        setLedger(l.items);
-        setPacks(p.packs);
-      }),
+      Promise.all([api.ledger(), api.packs()])
+        .then(([l, p]) => {
+          setLedger(l.items);
+          setPacks(p.packs);
+        })
+        .finally(() => setLoaded(true)),
     [],
   );
   useEffect(() => {
@@ -81,23 +84,24 @@ function Billing() {
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs text-slate-500">{B.processed}</p>
-          <p className="mt-1 text-3xl font-semibold">{consumed}</p>
+          <p className="text-xs text-slate-600">{B.processed}</p>
+          {!loaded ? <Skeleton className="mt-2 h-8 w-14" /> : <p className="mt-1 text-3xl font-semibold tabular-nums">{consumed}</p>}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs text-slate-500">{B.toppedUp}</p>
-          <p className="mt-1 text-3xl font-semibold">{fmtUsd(spent)}</p>
+          <p className="text-xs text-slate-600">{B.toppedUp}</p>
+          {!loaded ? <Skeleton className="mt-2 h-8 w-20" /> : <p className="mt-1 text-3xl font-semibold tabular-nums">{fmtUsd(spent)}</p>}
         </div>
       </div>
 
       <Card title={B.buyTitle}>
         <div className="grid gap-3 sm:grid-cols-3">
+          {!loaded && [0, 1, 2].map((k) => <Skeleton key={k} className="h-36 rounded-xl" />)}
           {packs.map((p) => (
             <div key={p.id} className="rounded-xl border border-slate-200 p-4">
               <p className="font-semibold text-slate-900">{p.label}</p>
               <p className="mt-1 text-2xl font-bold">{fmtUsd(p.amountUsd)}</p>
-              <p className="text-xs text-slate-500">{B.perPqr(fmtUsd(p.amountUsd / p.credits))}</p>
-              <button onClick={() => { setPack(p); setStep("form"); setErr(null); }}
+              <p className="text-xs text-slate-600">{B.perPqr(fmtUsd(p.amountUsd / p.credits))}</p>
+              <button type="button" onClick={() => { setPack(p); setStep("form"); setErr(null); }}
                 className="mt-3 w-full rounded-md bg-slate-900 py-2 text-sm font-semibold text-white hover:bg-slate-800">
                 {B.simulate}
               </button>
@@ -110,10 +114,13 @@ function Billing() {
       <Card title={B.ledgerTitle}>
         <div className="-mx-4 -mb-4 overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600">
               <tr><th className="px-4 py-2">{B.cols.date}</th><th className="px-4 py-2">{B.cols.movement}</th><th className="px-4 py-2">{B.cols.reference}</th><th className="px-4 py-2 text-right">{B.cols.credits}</th><th className="px-4 py-2 text-right">{B.cols.balance}</th><th className="px-4 py-2 text-right">{B.cols.amount}</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
+              {!loaded && [0, 1, 2].map((k) => (
+                <tr key={k}><td colSpan={6} className="px-4 py-2.5"><Skeleton className="h-4 w-full" /></td></tr>
+              ))}
               {ledger.map((e) => (
                 <tr key={e.id}>
                   <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmtDateTime(e.createdAt)}</td>
@@ -142,22 +149,22 @@ function Billing() {
             <label className="block text-sm"><span className="mb-1 block text-slate-600">{B.testCard}</span>
               <input readOnly value="4242 4242 4242 4242" className="w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono" /></label>
             <div className="grid grid-cols-2 gap-2">
-              <input readOnly value="12 / 29" className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono" />
-              <input readOnly value="123" className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono" />
+              <input readOnly aria-label="MM / YY" value="12 / 29" className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono" />
+              <input readOnly aria-label="CVC" value="123" className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono" />
             </div>
             <p className="text-xs text-slate-500">{B.simOnly}</p>
             {err && <Alert>{err}</Alert>}
-            <button onClick={pay} disabled={step === "processing"} className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 py-2.5 font-semibold text-white disabled:opacity-60">
+            <button type="button" onClick={pay} disabled={step === "processing"} className="flex w-full items-center justify-center gap-2 rounded-md bg-emerald-600 py-2.5 font-semibold text-white disabled:opacity-60">
               {step === "processing" ? <><Spinner /> {B.confirming}</> : B.pay(fmtUsd(pack.amountUsd))}
             </button>
           </div>
         )}
         {pack && step === "done" && (
           <div className="text-center">
-            <p className="text-4xl">✅</p>
-            <p className="mt-2 font-semibold">{B.approved}</p>
+            <span aria-hidden="true" className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-emerald-100 text-lg font-bold text-emerald-700">✓</span>
+            <p className="mt-3 font-semibold">{B.approved}</p>
             <p className="text-sm text-slate-600">{B.added(pack.credits)}<b>{tenant?.creditsBalance}</b></p>
-            <button onClick={() => setPack(null)} className="mt-4 rounded-md bg-slate-900 px-4 py-2 text-sm text-white">{t.common.done}</button>
+            <button type="button" onClick={() => setPack(null)} className="mt-4 rounded-md bg-slate-900 px-4 py-2 text-sm text-white">{t.common.done}</button>
           </div>
         )}
       </Modal>

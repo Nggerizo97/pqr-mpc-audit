@@ -8,3 +8,12 @@
 body {
   @apply bg-slate-50 text-slate-900;
 }
+
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[role="tab"]:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}

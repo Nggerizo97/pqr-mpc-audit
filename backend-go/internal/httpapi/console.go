@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
@@ -68,21 +69,54 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 	})
 
 	any_("GET /v1/console/pqr", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		const maxPageLimit = 200
+		const defaultMaxItems = 500
+		q := r.URL.Query()
+		limit := defaultMaxItems
+		if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+			n, err := strconv.Atoi(rawLimit)
+			if err != nil || n < 1 {
+				writeErr(w, bad(400, "validation_error", "limit must be a positive integer"))
+				return
+			}
+			if n > maxPageLimit {
+				n = maxPageLimit
+			}
+			limit = n
+		}
+		offset := 0
+		if rawOffset := strings.TrimSpace(q.Get("offset")); rawOffset != "" {
+			n, err := strconv.Atoi(rawOffset)
+			if err != nil || n < 0 {
+				writeErr(w, bad(400, "validation_error", "offset must be a non-negative integer"))
+				return
+			}
+			offset = n
+		}
 		cases, err := d.Store.ListPqrCases(r.Context(), p.TenantID)
 		if err != nil {
 			storeErr(w, err)
 			return
 		}
-		out := []CaseView{}
+		all := make([]CaseView, 0, len(cases))
 		for _, c := range cases {
 			if !service.CanAccessCase(p, c) {
 				continue
 			}
 			d.SettleConformity(r.Context(), &c) // close expired conformity windows
 			liveRemaining(&c)
-			out = append(out, caseView(c))
+			all = append(all, caseView(c))
 		}
-		writeJSON(w, 200, map[string]any{"items": out})
+		total := len(all)
+		start := min(offset, total)
+		end := min(start+limit, total)
+		writeJSON(w, 200, map[string]any{
+			"items":   all[start:end],
+			"total":   total,
+			"limit":   limit,
+			"offset":  offset,
+			"hasMore": end < total,
+		})
 	})
 
 	any_("GET /v1/console/pqr/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
@@ -210,7 +244,7 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		writeJSON(w, 200, map[string]any{"case": caseView(c)})
 	})
 
-	// ---- ADMIN only -----------------------------------------------------------
+	// Admin-only routes.
 	admin("GET /v1/console/ledger", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		l, err := d.Store.ListLedger(r.Context(), p.TenantID)
 		if err != nil {

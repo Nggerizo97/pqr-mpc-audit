@@ -66,7 +66,24 @@ async function bearer(): Promise<string | undefined> {
   return s.token;
 }
 
+// Coalesce concurrent identical GET requests across mounted components.
+const inFlightGets = new Map<string, Promise<unknown>>();
+
 async function call<T>(method: string, path: string, body?: unknown, auth = true, token?: string): Promise<T> {
+  if (method === "GET" && body === undefined) {
+    const key = `${auth ? "1" : "0"}:${token ?? ""}:${path}`;
+    const existing = inFlightGets.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const req = performCall<T>(method, path, body, auth, token).finally(() => {
+      inFlightGets.delete(key);
+    });
+    inFlightGets.set(key, req);
+    return req;
+  }
+  return performCall<T>(method, path, body, auth, token);
+}
+
+async function performCall<T>(method: string, path: string, body?: unknown, auth = true, token?: string): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const t = token ?? (auth ? await bearer() : undefined);
   if (t) headers.Authorization = `Bearer ${t}`;
@@ -248,7 +265,12 @@ export const authApi = {
 
 export const api = {
   me: () => call<Me>("GET", "/v1/console/me"),
-  listCases: () => call<{ items: PqrCase[] }>("GET", "/v1/console/pqr"),
+  listCases: (opts?: { limit?: number; offset?: number }) => {
+    const q = new URLSearchParams();
+    q.set("limit", String(opts?.limit ?? 200));
+    if (opts?.offset) q.set("offset", String(opts.offset));
+    return call<{ items: PqrCase[]; total?: number; hasMore?: boolean }>("GET", `/v1/console/pqr?${q}`);
+  },
   getCase: (id: string) => call<{ case: PqrCase; traces: McpTraceLog[] }>("GET", `/v1/console/pqr/${id}`),
   saveDraft: (id: string, draftResponse: string) => call<{ case: PqrCase }>("PUT", `/v1/console/pqr/${id}/draft`, { draftResponse }),
   requestClarification: (id: string, message: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/clarification`, { message }),

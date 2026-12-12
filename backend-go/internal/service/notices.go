@@ -53,6 +53,7 @@ func noticeEmail(kind string, c domain.PqrCase, company, name string) (notify.Em
 		greeting = "Estimado(a) peticionario(a):"
 	}
 	tipo := legalNameES(c.LegalType)
+	statutoryNote := "\n\n---\nNotificación transaccional obligatoria sobre el trámite de su PQR (Ley 1755 de 2015). Para ejercer derechos de Habeas Data (Ley 1581 de 2012), contacte directamente a " + company + "."
 	switch kind {
 	case domain.NoticeReceipt:
 		switch c.Status {
@@ -68,8 +69,8 @@ func noticeEmail(kind string, c domain.PqrCase, company, name string) (notify.Em
 			Kind:    "REMITTER_RECEIPT",
 			Subject: fmt.Sprintf("Radicado %s: recibimos su %s — %s", c.RadicadoNumber, tipo, company),
 			Text: fmt.Sprintf("%s\n\n%s recibió su %s el %s.\n\nNúmero de radicado: %s\nAsunto: %s\nFecha máxima de respuesta: %s%s\n\n"+
-				"Conserve este número de radicado para cualquier consulta sobre su solicitud.\n\nEste es un mensaje automático de constancia de radicación.",
-				greeting, company, tipo, fmtDateES(c, "created"), c.RadicadoNumber, c.Subject, due, days),
+				"Conserve este número de radicado para cualquier consulta sobre su solicitud.\n\nEste es un mensaje automático de constancia de radicación.%s",
+				greeting, company, tipo, fmtDateES(c, "created"), c.RadicadoNumber, c.Subject, due, days, statutoryNote),
 		}, true
 	case domain.NoticeClarification:
 		if c.Status != domain.StatusAwaitingInfo || len(c.Clarifications) == 0 {
@@ -82,8 +83,8 @@ func noticeEmail(kind string, c domain.PqrCase, company, name string) (notify.Em
 			Text: fmt.Sprintf("%s\n\nPara poder resolver su %s radicada el %s con el número %s, %s necesita que complete la siguiente información:\n\n%s\n\n"+
 				"Por favor envíe la información por el mismo canal en que radicó su solicitud, indicando el número de radicado, a más tardar el %s.\n\n"+
 				"De acuerdo con el artículo 17 de la Ley 1755 de 2015, el término para responder su solicitud queda suspendido hasta que recibamos la información. "+
-				"Si no la recibimos dentro de ese plazo, se entenderá que ha desistido de su solicitud, sin perjuicio de que pueda presentarla nuevamente.",
-				greeting, tipo, fmtDateES(c, "created"), c.RadicadoNumber, company, r.Message, r.RespondBy.In(sla.Bogota).Format("02/01/2006")),
+				"Si no la recibimos dentro de ese plazo, se entenderá que ha desistido de su solicitud, sin perjuicio de que pueda presentarla nuevamente.%s",
+				greeting, tipo, fmtDateES(c, "created"), c.RadicadoNumber, company, r.Message, r.RespondBy.In(sla.Bogota).Format("02/01/2006"), statutoryNote),
 		}, true
 	case domain.NoticeWithdrawn:
 		if c.Status != domain.StatusWithdrawn || len(c.Clarifications) == 0 {
@@ -95,8 +96,8 @@ func noticeEmail(kind string, c domain.PqrCase, company, name string) (notify.Em
 			Subject: fmt.Sprintf("Radicado %s: cierre por desistimiento — %s", c.RadicadoNumber, company),
 			Text: fmt.Sprintf("%s\n\nEl %s le solicitamos completar la información de su %s radicada con el número %s. "+
 				"Como no la recibimos dentro del plazo de un mes, su solicitud se cerró por desistimiento tácito (artículo 17 de la Ley 1755 de 2015).\n\n"+
-				"Puede presentar nuevamente su solicitud en cualquier momento con la información completa.",
-				greeting, r.RequestedAt.In(sla.Bogota).Format("02/01/2006"), tipo, c.RadicadoNumber),
+				"Puede presentar nuevamente su solicitud en cualquier momento con la información completa.%s",
+				greeting, r.RequestedAt.In(sla.Bogota).Format("02/01/2006"), tipo, c.RadicadoNumber, statutoryNote),
 		}, true
 	}
 	return notify.Email{}, false
@@ -284,7 +285,8 @@ func (d *Deps) sendObjectionAlert(ctx context.Context, c domain.PqrCase, company
 		}
 		text := fmt.Sprintf("El peticionario del radicado %s manifestó inconformidad con la respuesta propuesta (objeción n.º %d, recibida el %s).\n\n"+
 			"Motivo de la objeción:\n%s\n\nEl caso quedó en estado OBJECTED: no puede cerrarse hasta que una revisión de segundo nivel emita una respuesta complementaria motivada. "+
-			"El análisis automático de los puntos no resueltos aparecerá en la consola en unos minutos.\n\nRespuesta objetada:\n%s",
+			"El análisis automático de los puntos no resueltos aparecerá en la consola en unos minutos.\n\nRespuesta objetada:\n%s\n\n---\n"+
+			"Preferencias de notificación: un administrador puede cambiar o retirar el correo de alertas de esta área en Configuración -> Áreas de enrutamiento.",
 			c.RadicadoNumber, c.ReopenCount, objected, c.ObjectionReason, notify.MarkdownToText(c.FinalResponse))
 		subject := fmt.Sprintf("[Objeción] PQR %s: el peticionario no está conforme — %s", c.RadicadoNumber, company)
 		_, err := d.Mailer.Send(ctx, notify.Email{Kind: "SPECIALIST_OBJECTION", To: to, Subject: subject, Text: text})

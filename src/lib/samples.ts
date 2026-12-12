@@ -115,7 +115,7 @@ export function sampleMeme(): File {
   const text = [
     "Correo: pedro.perez@example.co",
     "Asunto: FW: jajaja mira esto",
-    "Cuando por fin es viernes y el jefe dice una cosita más 😂😂",
+    "Cuando por fin es viernes y el jefe dice una cosita más jajaja",
     "Envíalo a tu amigo que siempre llega tarde #memes #viernes",
   ].join("\n");
   return new File([text], "meme-reenviado.txt", { type: "text/plain" });

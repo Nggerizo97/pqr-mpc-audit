@@ -212,7 +212,7 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 		mails = append(mails, notify.Email{
 			Kind: "SPECIALIST_AUDIT", To: specialists,
 			Subject: fmt.Sprintf("[Auditoría] PQR %s: %s — %s", c.RadicadoNumber, what, c.ClosedByLabel),
-			Text: fmt.Sprintf("Caso %s (%s): %s, emitida el %s por %s.\nRemitente: %s\nEnrutamiento: %s\nVencimiento legal: %s (días hábiles restantes al emitir la respuesta: %d)\nVentana de conformidad hasta: %s\nObjeciones del peticionario: %d\nReporte de auditoría: %s\n\nRespuesta enviada (nombre del remitente omitido):\n%s",
+			Text: fmt.Sprintf("Caso %s (%s): %s, emitida el %s por %s.\nRemitente: %s\nEnrutamiento: %s\nVencimiento legal: %s (días hábiles restantes al emitir la respuesta: %d)\nVentana de conformidad hasta: %s\nObjeciones del peticionario: %d\nReporte de auditoría: %s\n\nRespuesta enviada (nombre del remitente omitido):\n%s\n\n---\nPreferencias de notificación: este buzón recibe copias operativas del área asignada. Un administrador del espacio de trabajo puede actualizar o retirar este correo en Configuración -> Áreas de enrutamiento.",
 				c.RadicadoNumber, c.LegalType, what, issuedAt.In(sla.Bogota).Format("2006-01-02 15:04"), c.ClosedByLabel,
 				petitioner, strings.Join(routed, ", "), deadline, c.BusinessDaysRemaining, fmtDeadline(c.ConformityDeadline), c.ReopenCount,
 				c.AuditReportKey, notify.MarkdownToText(c.FinalResponse)),
@@ -314,6 +314,7 @@ func (d *Deps) responseEmail(c domain.PqrCase, company, remitterName string) not
 				fmtDeadline(c.ConformityDeadline))
 		}
 	}
+	footer += "\nNotificación transaccional obligatoria sobre su PQR (Ley 1755 de 2015). Para ejercer derechos de Habeas Data (Ley 1581 de 2012), contacte directamente a " + safeCompany + "."
 	text := strings.ReplaceAll(notify.MarkdownToText(c.FinalResponse), ai.RemitterPlaceholder, safeName)
 	for _, a := range actions {
 		text += "\n\n" + a.Label + ":\n" + a.URL

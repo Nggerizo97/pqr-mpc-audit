@@ -2,8 +2,10 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { Markdown } from "@/components/Markdown";
-import { Alert, Field, inputCls, Logo, Spinner } from "@/components/ui";
+import { Alert, Field, inputCls, Logo, Skeleton, Spinner } from "@/components/ui";
+import { SiteFooter } from "@/components/Footer";
 import { ApiError, errorText, publicApi } from "@/lib/api";
 import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 import type { PublicCase } from "@/lib/types";
@@ -26,25 +28,42 @@ const statusTone: Record<PublicCase["status"], string> = {
   NOT_PROCESSED: "bg-zinc-100 text-zinc-700 ring-zinc-200",
 };
 
+function ConsultaSkeleton({ label }: { label: string }) {
+  return (
+    <div aria-busy="true" aria-label={label} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-6 w-64" />
+          <Skeleton className="h-4 w-48" />
+        </div>
+        <Skeleton className="h-6 w-28 rounded-full" />
+      </div>
+      <Skeleton className="h-28 rounded-lg" />
+    </div>
+  );
+}
+
 export default function ConsultaPage() {
   const { t } = useI18n();
   return (
-    <main className="min-h-screen bg-slate-50">
+    <div className="flex min-h-screen flex-col bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
-          <Logo />
+          <Link href="/"><Logo /></Link>
           <span className="flex items-center gap-3">
-            <span className="hidden text-xs text-slate-500 sm:inline">{t.consulta.headerTag}</span>
+            <span className="hidden text-xs text-slate-600 sm:inline">{t.consulta.headerTag}</span>
             <LanguageToggle />
           </span>
         </div>
       </header>
-      <div className="mx-auto max-w-3xl px-4 py-8">
-        <Suspense fallback={<p className="text-sm text-slate-500">{t.common.loading}</p>}>
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8">
+        <Suspense fallback={<ConsultaSkeleton label={t.common.loading} />}>
           <Consulta />
         </Suspense>
-      </div>
-    </main>
+      </main>
+      <SiteFooter compact />
+    </div>
   );
 }
 
@@ -137,7 +156,7 @@ function Consulta() {
         </form>
       )}
 
-      {busy === "lookup" && initialToken && <p className="flex items-center gap-2 text-sm text-slate-500"><Spinner /> {C.looking}</p>}
+      {busy === "lookup" && !data && <ConsultaSkeleton label={C.looking} />}
       {/* Known outcomes are stored as keys so they follow a language switch. */}
       {err && <Alert>{err === "notFound" ? C.notFound : err === "badLink" ? C.badLink : err}</Alert>}
       {done && <Alert tone="success">{done === "confirmed" ? C.confirmed : C.objected}</Alert>}
@@ -213,7 +232,7 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
           {C.objectedA}{c.objectedAt ? ` (${fmtDateTime(c.objectedAt)})` : ""}{C.objectedB}
         </p>
       )}
-      {c.closureReason && <p className="text-sm text-emerald-800">✓ {C.closure[c.closureReason]}</p>}
+      {c.closureReason && <p className="text-sm font-medium text-emerald-800">{C.closure[c.closureReason]}</p>}
 
       {c.canGiveFeedback && (
         <section className="rounded-lg border border-sky-200 bg-sky-50 p-4">
@@ -224,10 +243,10 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
             <p className="mt-2 text-xs text-sky-900">{C.usePin}</p>
           ) : mode === null ? (
             <div className="mt-3 flex flex-wrap gap-2">
-              <button onClick={() => setMode("confirm")} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+              <button type="button" onClick={() => setMode("confirm")} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
                 {C.confirmBtn}
               </button>
-              <button onClick={() => setMode("object")} className="rounded-md border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50">
+              <button type="button" onClick={() => setMode("object")} className="rounded-md border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50">
                 {C.objectBtn}
               </button>
             </div>
@@ -235,11 +254,11 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
             <div className="mt-3 rounded-md bg-white p-3">
               <p className="text-sm text-slate-700">{C.confirmQ}</p>
               <div className="mt-2 flex gap-2">
-                <button onClick={() => onFeedback("CONFIRM")} disabled={!!busy}
+                <button type="button" onClick={() => onFeedback("CONFIRM")} disabled={!!busy}
                   className="flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                   {busy === "CONFIRM" && <Spinner />} {C.yes}
                 </button>
-                <button onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.back}</button>
+                <button type="button" onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.back}</button>
               </div>
             </div>
           ) : (
@@ -248,11 +267,11 @@ function CaseCard({ c, initialMode, busy, canAct, onFeedback }: {
                 <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={5} maxLength={4000} className={inputCls} />
               </Field>
               <div className="mt-2 flex gap-2">
-                <button onClick={() => onFeedback("OBJECT", reason)} disabled={!!busy || reason.trim().length < 15}
+                <button type="button" onClick={() => onFeedback("OBJECT", reason)} disabled={!!busy || reason.trim().length < 15}
                   className="flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                   {busy === "OBJECT" && <Spinner />} {C.sendObjection}
                 </button>
-                <button onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.back}</button>
+                <button type="button" onClick={() => setMode(null)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.back}</button>
               </div>
             </div>
           )}

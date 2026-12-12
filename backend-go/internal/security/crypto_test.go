@@ -44,7 +44,7 @@ func TestPasswords(t *testing.T) {
 func TestMasking(t *testing.T) {
 	cases := map[string]string{
 		"jorge.restrepo@example.co": "j***o@e******.co",
-		"elerizo@gmail.com":         "e***o@g****.com",
+		"camila.torres@empresa.co":  "c***s@e******.co",
 		"a@b.co":                    "a***@b*.co",
 		"not-an-email":              "***",
 	}
@@ -116,8 +116,8 @@ func TestKMSEnvelopeCipher(t *testing.T) {
 }
 
 func TestRedactEmails(t *testing.T) {
-	got := RedactEmails("Escríbanme a jorge.restrepo@example.co o a elerizo@gmail.com, gracias.")
-	if got != "Escríbanme a j***o@e******.co o a e***o@g****.com, gracias." {
+	got := RedactEmails("Escríbanme a jorge.restrepo@example.co o a camila.torres@empresa.co, gracias.")
+	if got != "Escríbanme a j***o@e******.co o a c***s@e******.co, gracias." {
 		t.Fatalf("got %q", got)
 	}
 }

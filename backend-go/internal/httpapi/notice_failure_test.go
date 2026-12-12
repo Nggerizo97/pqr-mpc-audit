@@ -15,7 +15,7 @@ import (
 func TestUnverifiedSenderIsRecordedOnceAndCanBeResent(t *testing.T) {
 	e := newEnv(t)
 	admin := e.signup("Conjunto SES", "900.333.444-1", "admin@ses.co")
-	e.mail.fail = &smithy.GenericAPIError{Code: "MessageRejected", Message: "Email address is not verified. The following identities failed the check in region US-EAST-1: x@hotmail.com"}
+	e.mail.fail = &smithy.GenericAPIError{Code: "MessageRejected", Message: "Email address is not verified. The following identities failed the check in region US-EAST-1: buzon@ejemplo.co"}
 
 	var ing service.IngestResult
 	e.call("POST", "/v1/pqr/ingest", "", mintKey(t, e, admin), multiArea, 202, &ing)

@@ -243,3 +243,56 @@ func TestBillingWebhookCanceledTenantAndObjectionEmailRedaction(t *testing.T) {
 		t.Fatalf("billing webhook on canceled tenant got %d, want 409", resp.StatusCode)
 	}
 }
+
+func TestConsoleListPaginationAndEmailNotices(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Paginacion", "900.444.888-1", "admin@paginacion.co")
+	key := mintKey(t, e, admin)
+
+	var ids []string
+	for i := 0; i < 3; i++ {
+		var ing service.IngestResult
+		e.call("POST", "/v1/pqr/ingest", "", key, multiArea, 202, &ing)
+		ids = append(ids, ing.CaseID)
+	}
+
+	var page1 struct {
+		Items   []CaseView `json:"items"`
+		Total   int        `json:"total"`
+		Limit   int        `json:"limit"`
+		Offset  int        `json:"offset"`
+		HasMore bool       `json:"hasMore"`
+	}
+	e.call("GET", "/v1/console/pqr?limit=2&offset=0", admin, "", nil, 200, &page1)
+	if len(page1.Items) != 2 || page1.Total != 3 || !page1.HasMore || page1.Limit != 2 || page1.Offset != 0 {
+		t.Fatalf("unexpected page1: %+v", page1)
+	}
+
+	var page2 struct {
+		Items   []CaseView `json:"items"`
+		Total   int        `json:"total"`
+		HasMore bool       `json:"hasMore"`
+	}
+	e.call("GET", "/v1/console/pqr?limit=2&offset=2", admin, "", nil, 200, &page2)
+	if len(page2.Items) != 1 || page2.Total != 3 || page2.HasMore {
+		t.Fatalf("unexpected page2: %+v", page2)
+	}
+	e.call("GET", "/v1/console/pqr?limit=0", admin, "", nil, 400, nil)
+	e.call("GET", "/v1/console/pqr?offset=-1", admin, "", nil, 400, nil)
+
+	// Verify statutory transactional notice on petitioner emails and preference note on specialist emails.
+	receipts := mailsOfKind(e, "REMITTER_RECEIPT")
+	if len(receipts) != 3 || !strings.Contains(receipts[0].Text, "Habeas Data (Ley 1581 de 2012)") {
+		t.Fatalf("receipt missing statutory Habeas Data note: %+v", receipts)
+	}
+
+	e.call("POST", "/v1/pqr/"+ids[0]+"/approve", admin, "", map[string]string{"finalResponse": markdownResponse}, 200, nil)
+	responses := mailsOfKind(e, "REMITTER_RESPONSE")
+	if len(responses) != 1 || !strings.Contains(responses[0].Text, "Notificación transaccional obligatoria") {
+		t.Fatalf("response email missing transactional notice: %+v", responses)
+	}
+	audits := mailsOfKind(e, "SPECIALIST_AUDIT")
+	if len(audits) != 1 || !strings.Contains(audits[0].Text, "Preferencias de notificación") {
+		t.Fatalf("specialist audit email missing preference management note: %+v", audits)
+	}
+}

@@ -54,7 +54,7 @@ func TestMockAnalyzerEmulatesGuardrail(t *testing.T) {
 
 func TestMockAnalyzerFlagsIrrelevantContent(t *testing.T) {
 	a, err := MockAnalyzer{}.Analyze(context.Background(), AnalyzeInput{Subject: "FW: jajaja mira esto",
-		Body: "Cuando por fin es viernes y el jefe dice una cosita más 😂😂 Envíalo a tu amigo que siempre llega tarde #memes"})
+		Body: "Cuando por fin es viernes y el jefe dice una cosita más jajaja Envíalo a tu amigo que siempre llega tarde #memes"})
 	if err != nil || a.Valid() || a.RejectionReason == "" {
 		t.Fatalf("meme should be invalid: %+v %v", a, err)
 	}

@@ -58,7 +58,7 @@ func TestSanitizePIIKeepsLegalContext(t *testing.T) {
 
 func TestMaskEmail(t *testing.T) {
 	for in, want := range map[string]string{
-		"ni_c_o1997@hotmail.com": "n***7@h******.com",
+		"carlos.mora97@empresa.co": "c***7@e******.co",
 		"ana.gomez@example.co":   "a***z@e******.co",
 		"a@b.co":                 "a***@b*.co",
 		"not-an-email":           "***",
@@ -72,14 +72,14 @@ func TestMaskEmail(t *testing.T) {
 func TestRedactingLogger(t *testing.T) {
 	var buf bytes.Buffer
 	l := log.New(NewRedactingWriter(&buf), "", 0)
-	l.Printf("close-notifier: case=6c25eae8-5fc6-48c0-a9ad-d0d783811246 radicado=PQR-2026-00001 status=FAILED err=MessageRejected: Email address is not verified: ni_c_o1997@hotmail.com, cel 3001234567, C.C. 52345678")
+	l.Printf("close-notifier: case=6c25eae8-5fc6-48c0-a9ad-d0d783811246 radicado=PQR-2026-00001 status=FAILED err=MessageRejected: Email address is not verified: carlos.mora97@empresa.co, cel 3001234567, C.C. 52345678")
 	out := buf.String()
-	for _, leak := range []string{"ni_c_o1997@hotmail.com", "3001234567", "52345678"} {
+	for _, leak := range []string{"carlos.mora97@empresa.co", "3001234567", "52345678"} {
 		if strings.Contains(out, leak) {
 			t.Fatalf("log leaked %q: %s", leak, out)
 		}
 	}
-	for _, keep := range []string{"n***7@h******.com", "case=6c25eae8-5fc6-48c0-a9ad-d0d783811246", "radicado=PQR-2026-00001", "status=FAILED"} {
+	for _, keep := range []string{"c***7@e******.co", "case=6c25eae8-5fc6-48c0-a9ad-d0d783811246", "radicado=PQR-2026-00001", "status=FAILED"} {
 		if !strings.Contains(out, keep) {
 			t.Fatalf("log lost %q: %s", keep, out)
 		}

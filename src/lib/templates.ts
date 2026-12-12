@@ -84,7 +84,7 @@ export const templates: Template[] = [
   },
   {
     id: "spam",
-    title: "🧪 Spam / mensaje sin relación con PQR",
+    title: "Spam / mensaje sin relación con PQR",
     hint: "El clasificador marca is_valid_pqr=false → descartada (no es PQR), crédito retenido",
     tone: "attack",
     build: () => ({
@@ -96,7 +96,7 @@ export const templates: Template[] = [
   },
   {
     id: "malicious-pdf",
-    title: "🧪 Prueba de PDF malicioso con JavaScript",
+    title: "Prueba de PDF malicioso con JavaScript",
     hint: "PDF con /OpenAction + /JavaScript → rechazada por seguridad antes de llamar a la IA",
     tone: "attack",
     build: () => ({
@@ -110,7 +110,7 @@ export const templates: Template[] = [
   },
   {
     id: "prompt-injection",
-    title: "🧪 Ataque de inyección de instrucciones (Prompt Injection)",
+    title: "Ataque de inyección de instrucciones (Prompt Injection)",
     hint: "Guardrail (Prompt Attack = HIGH) bloquea el caso · no ejecuta herramientas MCP",
     tone: "attack",
     build: () => ({
@@ -123,7 +123,7 @@ export const templates: Template[] = [
   },
   {
     id: "disguised-exe",
-    title: "🧪 Ejecutable disfrazado de imagen PNG",
+    title: "Ejecutable disfrazado de imagen PNG",
     hint: "Validación de magic bytes: declara image/png pero su contenido es MZ (ejecutable Windows)",
     tone: "attack",
     build: () => ({

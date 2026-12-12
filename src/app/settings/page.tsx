@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
-import { Alert, Field, inputCls, Spinner } from "@/components/ui";
+import { Alert, Field, inputCls, Skeleton, Spinner } from "@/components/ui";
 import { api, authApi, errorText, session } from "@/lib/api";
 import type { ApiKey, AreaKind, AuditEntry, DepartmentArea, Role, UserView } from "@/lib/types";
 import { cx, fmtDateTime, maskKey } from "@/lib/format";
@@ -49,12 +49,13 @@ function ApiKeys({ report }: { report: Report }) {
   const { t } = useI18n();
   const K = t.settings.keys;
   const [keys, setKeys] = useState<ApiKey[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [revealed, setRevealed] = useState<{ raw: string; prefix: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const load = useCallback(() => api.listKeys().then((r) => setKeys(r.items)), []);
+  const load = useCallback(() => api.listKeys().then((r) => setKeys(r.items)).finally(() => setLoaded(true)), []);
   useEffect(() => {
     load().catch((e) => report(false, errorText(e)));
   }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -82,30 +83,33 @@ function ApiKeys({ report }: { report: Report }) {
   return (
     <Card title={K.title} actions={<span className="text-xs text-slate-500">{K.hint}</span>}>
       <div className="mb-3 flex gap-2">
-        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={K.labelPh} className={inputCls} />
-        <button onClick={mint} disabled={busy} className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-60">
+        <input value={label} aria-label={K.cols.name} onChange={(e) => setLabel(e.target.value)} placeholder={K.labelPh} className={inputCls} />
+        <button type="button" onClick={mint} disabled={busy} className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-60">
           {busy && <Spinner />} {K.create}
         </button>
       </div>
       <div className="-mx-4 -mb-4 overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600">
             <tr><th className="px-4 py-2">{K.cols.key}</th><th className="px-4 py-2">{K.cols.name}</th><th className="px-4 py-2">{K.cols.lastUsed}</th><th className="px-4 py-2">{K.cols.status}</th><th /></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {keys.length === 0 && <tr><td colSpan={5} className="px-4 py-4 text-sm text-slate-500">{K.empty}</td></tr>}
+            {!loaded && [0, 1].map((k) => (
+              <tr key={k}><td colSpan={5} className="px-4 py-2.5"><Skeleton className="h-4 w-full" /></td></tr>
+            ))}
+            {loaded && keys.length === 0 && <tr><td colSpan={5} className="px-4 py-4 text-sm text-slate-500">{K.empty}</td></tr>}
             {keys.map((k) => (
               <tr key={k.id}>
                 <td className="px-4 py-2 font-mono text-xs">{maskKey(k.keyPrefix)}</td>
                 <td className="px-4 py-2">{k.label}</td>
-                <td className="px-4 py-2 text-slate-500">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : t.common.never}</td>
-                <td className="px-4 py-2">{k.isActive ? <span className="text-emerald-700">{K.active}</span> : <span className="text-slate-400">{K.revoked}</span>}</td>
+                <td className="px-4 py-2 text-slate-600">{k.lastUsedAt ? fmtDateTime(k.lastUsedAt) : t.common.never}</td>
+                <td className="px-4 py-2">{k.isActive ? <span className="text-emerald-700">{K.active}</span> : <span className="text-slate-500">{K.revoked}</span>}</td>
                 <td className="px-4 py-2 text-right">
                   {k.isActive && (
-                    <button onClick={async () => {
+                    <button type="button" onClick={async () => {
                       if (!window.confirm(K.confirmRevoke(k.label))) return;
                       try { await api.revokeKey(k.id); await load(); report(true, K.revokedMsg); } catch (e) { report(false, errorText(e)); }
-                    }} className="text-xs text-rose-600 hover:underline">{K.revoke}</button>
+                    }} className="text-xs text-rose-700 hover:underline">{K.revoke}</button>
                   )}
                 </td>
               </tr>
@@ -120,10 +124,10 @@ function ApiKeys({ report }: { report: Report }) {
             <Alert tone="warning">{K.onlyOnce}</Alert>
             <div className="flex gap-2">
               <code className="flex-1 select-all overflow-x-auto whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs">{revealed.raw}</code>
-              <button onClick={async () => { await navigator.clipboard.writeText(revealed.raw); setCopied(true); }}
+              <button type="button" onClick={async () => { await navigator.clipboard.writeText(revealed.raw); setCopied(true); }}
                 className="rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white">{copied ? K.copied : K.copy}</button>
             </div>
-            <button onClick={closeReveal} className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white">{K.stored}</button>
+            <button type="button" onClick={closeReveal} className="w-full rounded-lg bg-slate-900 py-2 text-sm font-semibold text-white">{K.stored}</button>
           </div>
         )}
       </Modal>
@@ -136,10 +140,11 @@ function Team({ report }: { report: Report }) {
   const { t } = useI18n();
   const T = t.settings.team;
   const [users, setUsers] = useState<UserView[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const blank = { fullName: "", email: "", role: "SPECIALIST" as Role, areaId: "", temporaryPassword: "" };
   const [form, setForm] = useState(blank);
-  const load = useCallback(() => api.team().then((r) => setUsers(r.items)), []);
+  const load = useCallback(() => api.team().then((r) => setUsers(r.items)).finally(() => setLoaded(true)), []);
   useEffect(() => {
     load().catch((e) => report(false, errorText(e)));
   }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,27 +183,30 @@ function Team({ report }: { report: Report }) {
       </div>
       <div className="-mx-4 overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600">
             <tr><th className="px-4 py-2">{T.cols.name}</th><th className="px-4 py-2">{T.cols.email}</th><th className="px-4 py-2">{T.cols.role}</th><th className="px-4 py-2">{T.cols.lastLogin}</th><th /></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
+            {!loaded && [0, 1].map((k) => (
+              <tr key={k}><td colSpan={5} className="px-4 py-2.5"><Skeleton className="h-4 w-full" /></td></tr>
+            ))}
             {users.map((u) => (
               <tr key={u.id} className={cx(!u.isActive && "opacity-50")}>
-                <td className="px-4 py-2">{u.fullNameMasked} <span className="font-mono text-[11px] text-slate-400">{u.shortId}</span></td>
+                <td className="px-4 py-2">{u.fullNameMasked} <span className="font-mono text-[11px] text-slate-500">{u.shortId}</span></td>
                 <td className="px-4 py-2 font-mono text-xs">{u.emailMasked}</td>
                 <td className="px-4 py-2">
                   <span className={cx("rounded px-1.5 py-0.5 text-[11px] font-semibold", u.role === "ADMIN" ? "bg-indigo-100 text-indigo-700" : "bg-teal-100 text-teal-700")}>
                     {roleLabel(t, u.role, u.role === "SPECIALIST" ? u.areaName ?? "—" : undefined)}
                   </span>
                 </td>
-                <td className="px-4 py-2 text-slate-500">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : t.common.never}</td>
+                <td className="px-4 py-2 text-slate-600">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : t.common.never}</td>
                 <td className="px-4 py-2 text-right">
                   {u.isActive && u.id !== me?.user.id ? (
-                    <button onClick={async () => {
+                    <button type="button" onClick={async () => {
                       if (!window.confirm(T.confirmDeactivate)) return;
                       try { await api.deactivate(u.id); await load(); report(true, T.deactivated); } catch (e) { report(false, errorText(e)); }
-                    }} className="text-xs text-rose-600 hover:underline">{T.deactivate}</button>
-                  ) : !u.isActive ? <span className="text-xs text-slate-400">{T.deactivatedTag}</span> : <span className="text-xs text-slate-400">{T.you}</span>}
+                    }} className="text-xs text-rose-700 hover:underline">{T.deactivate}</button>
+                  ) : !u.isActive ? <span className="text-xs text-slate-500">{T.deactivatedTag}</span> : <span className="text-xs text-slate-500">{T.you}</span>}
                 </td>
               </tr>
             ))}
@@ -250,11 +258,11 @@ function Departments({ report }: { report: Report }) {
       <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
         <b>{Dp.noteTitle}</b> {Dp.note}
       </div>
-      <div aria-hidden="true" className={cx("hidden px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 md:grid", DEPT_GRID)}>
+      <div aria-hidden="true" className={cx("hidden px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 md:grid", DEPT_GRID)}>
         {cols.map(([label, hint]) => (
           <div key={label}>
             {label}
-            <span className="block font-normal normal-case tracking-normal text-slate-400">{hint}</span>
+            <span className="block font-normal normal-case tracking-normal text-slate-500">{hint}</span>
           </div>
         ))}
         <div className="text-right">{Dp.cols.actions}</div>
@@ -319,12 +327,12 @@ function AreaRow({ area, onSaved, report }: { area?: DepartmentArea; onSaved: ()
           value={a.slaBusinessDays} onChange={(e) => set({ slaBusinessDays: Number(e.target.value) })} />
       </div>
       <div className="flex justify-end gap-1">
-        <button disabled={!dirty} onClick={save} className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{area ? t.common.save : t.common.add}</button>
+        <button type="button" disabled={!dirty} onClick={save} className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40">{area ? t.common.save : t.common.add}</button>
         {area && (
-          <button onClick={async () => {
+          <button type="button" onClick={async () => {
             if (!window.confirm(Dp.confirmDelete(area.name))) return;
             try { await api.deleteArea(area.id); await onSaved(); report(true, Dp.deleted); } catch (e) { report(false, errorText(e)); }
-          }} className="rounded-md px-2 text-sm text-rose-600 hover:bg-rose-50" aria-label={Dp.deleteLabel}>✕</button>
+          }} className="rounded-md px-2 text-sm text-rose-700 hover:bg-rose-50" aria-label={Dp.deleteLabel}>✕</button>
         )}
       </div>
     </div>
@@ -357,18 +365,18 @@ function McpIntegration({ report }: { report: Report }) {
     <Card title={M.title}>
       <p className="text-sm text-slate-600">{M.intro}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-slate-500">{M.current}</span>
+        <span className="text-slate-600">{M.current}</span>
         {t.mcpConfigured
-          ? <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-xs text-emerald-800">🔒 {t.mcpEndpointMasked}</span>
+          ? <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-xs text-emerald-800">{t.mcpEndpointMasked}</span>
           : <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{M.demo}</span>}
         {t.mcpConfigured && (
-          <button disabled={busy} onClick={() => save({ mcpEndpointUrl: "", autoTopUpEnabled: t.autoTopUpEnabled }, M.disconnected)}
-            className="text-xs text-rose-600 hover:underline">{M.disconnect}</button>
+          <button type="button" disabled={busy} onClick={() => save({ mcpEndpointUrl: "", autoTopUpEnabled: t.autoTopUpEnabled }, M.disconnected)}
+            className="text-xs text-rose-700 hover:underline">{M.disconnect}</button>
         )}
       </div>
       <div className="mt-3 flex gap-2">
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://integraciones.tu-empresa.co/mcp" className={inputCls} aria-label={M.urlLabel} />
-        <button disabled={busy || !url.trim()} onClick={() => save({ mcpEndpointUrl: url.trim(), autoTopUpEnabled: t.autoTopUpEnabled }, M.saved)}
+        <button type="button" disabled={busy || !url.trim()} onClick={() => save({ mcpEndpointUrl: url.trim(), autoTopUpEnabled: t.autoTopUpEnabled }, M.saved)}
           className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50">
           {busy && <Spinner />} {t.mcpConfigured ? M.replace : M.connect}
         </button>
@@ -400,19 +408,23 @@ function AuditLog({ tick }: { tick: number }) {
   const { t } = useI18n();
   const Au = t.settings.audit;
   const [items, setItems] = useState<AuditEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    api.audit().then((r) => { setItems(r.items); setErr(null); }, (e) => setErr(errorText(e)));
+    api.audit().then((r) => { setItems(r.items); setErr(null); }, (e) => setErr(errorText(e))).finally(() => setLoaded(true));
   }, [tick]);
   return (
     <Card title={Au.title} actions={<span className="text-xs text-slate-500">{Au.hint}</span>}>
       {err && <Alert>{err}</Alert>}
       <div className="-mx-4 -mb-4 overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600">
             <tr><th className="px-4 py-2">{Au.cols.date}</th><th className="px-4 py-2">{Au.cols.action}</th><th className="px-4 py-2">{Au.cols.user}</th><th className="px-4 py-2">{Au.cols.resource}</th><th className="px-4 py-2">{Au.cols.source}</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
+            {!loaded && [0, 1, 2].map((k) => (
+              <tr key={k}><td colSpan={5} className="px-4 py-2.5"><Skeleton className="h-4 w-full" /></td></tr>
+            ))}
             {items.map((a) => (
               <tr key={a.id}>
                 <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmtDateTime(a.timestamp)}</td>
@@ -484,7 +496,7 @@ function DangerZone({ report }: { report: Report }) {
             <p className="font-medium text-slate-900">{Z.cancelTitle}</p>
             <p className="text-sm text-slate-600">{Z.cancelBody}</p>
           </div>
-          <button disabled={canceled} onClick={() => { setErr(null); setModal("cancel"); }}
+          <button type="button" disabled={canceled} onClick={() => { setErr(null); setModal("cancel"); }}
             className="rounded-lg border border-rose-300 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
             {canceled ? Z.canceled : Z.cancelTitle}
           </button>
@@ -494,7 +506,7 @@ function DangerZone({ report }: { report: Report }) {
             <p className="font-medium text-slate-900">{Z.deleteTitle}</p>
             <p className="text-sm text-slate-600">{Z.deleteBody}</p>
           </div>
-          <button onClick={() => { setErr(null); setConfirm(""); setModal("delete"); }}
+          <button type="button" onClick={() => { setErr(null); setConfirm(""); setModal("delete"); }}
             className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">
             {Z.deleteAccount}
           </button>
@@ -507,8 +519,8 @@ function DangerZone({ report }: { report: Report }) {
         </ul>
         {err && <div className="mt-3"><Alert>{err}</Alert></div>}
         <div className="mt-5 flex justify-end gap-2">
-          <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{Z.keep}</button>
-          <button onClick={cancelService} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+          <button type="button" onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{Z.keep}</button>
+          <button type="button" onClick={cancelService} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
             {busy && <Spinner />} {Z.cancelTitle}
           </button>
         </div>
@@ -524,8 +536,8 @@ function DangerZone({ report }: { report: Report }) {
           </Field>
           {err && <Alert>{err}</Alert>}
           <div className="flex justify-end gap-2">
-            <button onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{tr.common.cancel}</button>
-            <button onClick={deleteAccount} disabled={!matches || busy}
+            <button type="button" onClick={() => setModal(null)} disabled={busy} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{tr.common.cancel}</button>
+            <button type="button" onClick={deleteAccount} disabled={!matches || busy}
               className="inline-flex items-center gap-2 rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
               {busy ? <><Spinner /> {Z.deleting}</> : Z.deleteAll}
             </button>

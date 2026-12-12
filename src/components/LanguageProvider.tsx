@@ -67,7 +67,7 @@ export function LanguageToggle({ className }: { className?: string }) {
       {LANGS.map((l) => (
         <button key={l} type="button" onClick={() => setLang(l)} aria-pressed={lang === l} lang={l}
           title={l === "es" ? "Español" : "English"}
-          className={cx("rounded px-1.5 py-0.5 uppercase", lang === l ? "bg-slate-900 text-white" : "text-slate-500 hover:bg-slate-100")}>
+          className={cx("rounded px-1.5 py-0.5 uppercase", lang === l ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>
           {l}
         </button>
       ))}
