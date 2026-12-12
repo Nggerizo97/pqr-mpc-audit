@@ -60,7 +60,7 @@ const es: LegalBundle = {
         ],
         bullets: [
           "Cuentas empresariales: razón social, NIT, nombre corporativo, correo laboral, rol asignado y registros de autenticación y auditoría.",
-          "Trámite de PQR por cuenta del Responsable: asunto, contenido de la solicitud, archivos adjuntos permitidos, referencia de cliente y, cuando la radicación no es anónima (art. 15 Ley 1755 de 2015), nombre y correo del peticionario para entregar acuses y respuestas oficiales.",
+          "Trámite de PQR por cuenta del Responsable: asunto, contenido de la solicitud, archivos adjuntos permitidos, referencia de cliente y, cuando la radicación no es anónima (art. 16 núm. 2 Ley 1755 de 2015, Sentencia C-951 de 2014), nombre y correo del peticionario para entregar acuses y respuestas oficiales.",
           "Seguridad y facturación: huellas criptográficas irreversibles (HMAC-SHA3-512) para indexación, control antifraude de pruebas gratuitas y libro contable de consumo de créditos.",
         ],
       },
@@ -278,7 +278,7 @@ const en: LegalBundle = {
         ],
         bullets: [
           "Workspace accounts: company name, NIT/tax ID, corporate user name, work email, assigned role, and authentication/audit logs.",
-          "PQR case handling on behalf of the Controller: subject, request body, permitted attachments, customer reference, and—when the filing is not anonymous (Art. 15, Law 1755 of 2015)—petitioner name and email solely to deliver official receipts and responses.",
+          "PQR case handling on behalf of the Controller: subject, request body, permitted attachments, customer reference, and—when the filing is not anonymous (Art. 16(2), Law 1755 of 2015, ruling C-951 of 2014)—petitioner name and email solely to deliver official receipts and responses.",
           "Security and billing: irreversible cryptographic fingerprints (HMAC-SHA3-512) for indexing, single-trial enforcement, and the credit consumption ledger.",
         ],
       },

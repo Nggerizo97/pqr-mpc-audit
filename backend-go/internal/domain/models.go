@@ -312,6 +312,10 @@ type DepartmentArea struct {
 	SpecialistEmailEnc    string `json:"specialistEmailEnc" dynamodbav:"specialistEmail"`
 	SpecialistEmailMasked string `json:"specialistEmailMasked" dynamodbav:"specialistEmailMasked"`
 	SlaBusinessDays       int    `json:"slaBusinessDays" dynamodbav:"slaBusinessDays"`
+	// DisabledKpis lists the catalog KPIs (kpi.Catalog) this department hides.
+	// Stored as the exclusions so records written before KPIs existed (no
+	// attribute) keep every KPI active.
+	DisabledKpis []string `json:"disabledKpis,omitempty" dynamodbav:"disabledKpis,omitempty"`
 }
 
 // Area kinds used by the router to pick MCP tools deterministically.
@@ -364,7 +368,7 @@ type PqrCase struct {
 	NotifiedAt            *time.Time           `json:"notifiedAt,omitempty" dynamodbav:"notifiedAt,omitempty"`
 	Notices               []CaseNotice         `json:"notices" dynamodbav:"notices,omitempty"`
 	Clarifications        []ClarificationRound `json:"clarifications" dynamodbav:"clarifications,omitempty"`
-	// IsAnonymous: the petitioner withheld their identity (Ley 1755/2015 art. 15) or
+	// IsAnonymous: the petitioner withheld their identity (Ley 1755/2015 art. 16 núm. 2, C-951/2014) or
 	// gave no email. No placeholder address is ever stored; the petitioner follows the
 	// case on the public lookup portal with RadicadoNumber + LookupPin.
 	IsAnonymous bool `json:"isAnonymous" dynamodbav:"isAnonymous,omitempty"`
@@ -382,6 +386,10 @@ type PqrCase struct {
 	ObjectionReview       *ObjectionReview `json:"objectionReview,omitempty" dynamodbav:"objectionReview,omitempty"`
 	PriorResponses        []IssuedResponse `json:"priorResponses" dynamodbav:"priorResponses,omitempty"`
 	ClosureReason         string           `json:"closureReason,omitempty" dynamodbav:"closureReason,omitempty"`
+	// PiiRedactions counts the identifiers (emails, phones, national IDs, account and
+	// card numbers) masked by privacy.SanitizePII before the text reached the AI.
+	// A count only: it feeds the pii_redaction_events KPI and holds no personal data.
+	PiiRedactions int `json:"piiRedactions,omitempty" dynamodbav:"piiRedactions,omitempty"`
 	// ExpiresAt is the DynamoDB TTL (Unix epoch seconds): set when the case reaches a
 	// terminal state, CASE_RETENTION_DAYS later; DynamoDB then deletes the item.
 	ExpiresAt int64 `json:"expiresAt,omitempty" dynamodbav:"expiresAt,omitempty"`
@@ -390,6 +398,42 @@ type PqrCase struct {
 	Version   int        `json:"-" dynamodbav:"version"`
 	CreatedAt time.Time  `json:"createdAt" dynamodbav:"createdAt"`
 	ClosedAt  *time.Time `json:"closedAt,omitempty" dynamodbav:"closedAt,omitempty"`
+}
+
+// CaseFacts is the PII-free projection of a case that the KPI engine reads. In
+// DynamoDB it is served by the byTenantKpi index, which projects only these
+// attributes, so aggregating thousands of cases reads a few hundred bytes per
+// case instead of the full item (body, responses, notices).
+type CaseFacts struct {
+	ID                    string     `dynamodbav:"id"`
+	Status                CaseStatus `dynamodbav:"status"`
+	LegalType             LegalType  `dynamodbav:"legalType,omitempty"`
+	PrimaryAreaID         string     `dynamodbav:"primaryAreaId,omitempty"`
+	IsAnonymous           bool       `dynamodbav:"isAnonymous,omitempty"`
+	CreatedAt             time.Time  `dynamodbav:"createdAt"`
+	SlaDeadline           *time.Time `dynamodbav:"slaDeadline,omitempty"`
+	ProposedAt            *time.Time `dynamodbav:"proposedAt,omitempty"`
+	ConformityDeadline    *time.Time `dynamodbav:"conformityDeadline,omitempty"`
+	ClosedAt              *time.Time `dynamodbav:"closedAt,omitempty"`
+	ReopenCount           int        `dynamodbav:"reopenCount,omitempty"`
+	SecondReviewCompleted bool       `dynamodbav:"secondReviewCompleted,omitempty"`
+	PiiRedactions         int        `dynamodbav:"piiRedactions,omitempty"`
+}
+
+// CaseFactsAttributes are the DynamoDB attribute names of CaseFacts (the
+// byTenantKpi projection, besides the id and tenantId keys).
+var CaseFactsAttributes = []string{
+	"status", "legalType", "primaryAreaId", "isAnonymous", "createdAt", "slaDeadline", "proposedAt",
+	"conformityDeadline", "closedAt", "reopenCount", "secondReviewCompleted", "piiRedactions",
+}
+
+// Facts returns the KPI projection of a case.
+func (c PqrCase) Facts() CaseFacts {
+	return CaseFacts{
+		ID: c.ID, Status: c.Status, LegalType: c.LegalType, PrimaryAreaID: c.PrimaryAreaID, IsAnonymous: c.IsAnonymous,
+		CreatedAt: c.CreatedAt, SlaDeadline: c.SlaDeadline, ProposedAt: c.ProposedAt, ConformityDeadline: c.ConformityDeadline,
+		ClosedAt: c.ClosedAt, ReopenCount: c.ReopenCount, SecondReviewCompleted: c.SecondReviewCompleted, PiiRedactions: c.PiiRedactions,
+	}
 }
 
 // TraceStatus is the outcome of one MCP tool call.
@@ -452,7 +496,7 @@ type Attachment struct {
 
 // IngestRequest is the body of POST /v1/pqr/ingest.
 type IngestRequest struct {
-	// IsAnonymous withholds the petitioner's identity (Ley 1755/2015 art. 15): name
+	// IsAnonymous withholds the petitioner's identity (Ley 1755/2015 art. 16 núm. 2, C-951/2014): name
 	// and email are discarded even if sent. Only subject and body are required.
 	IsAnonymous   bool         `json:"isAnonymous"`
 	RemitterName  string       `json:"remitterName"`

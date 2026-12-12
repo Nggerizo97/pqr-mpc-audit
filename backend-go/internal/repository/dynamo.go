@@ -42,6 +42,9 @@ const (
 	IndexByTenant  = "byTenant"
 	IndexByKeyHash = "byKeyHash"
 	IndexByCase    = "byPqrCase"
+	// IndexByTenantKpi projects only domain.CaseFactsAttributes (INCLUDE), so KPI
+	// aggregation does not pay for case bodies, responses and notices.
+	IndexByTenantKpi = "byTenantKpi"
 )
 
 // DynamoStore implements Store on the DynamoDB tables provisioned by Amplify Data.
@@ -559,6 +562,81 @@ func (s *DynamoStore) ListPqrCases(ctx context.Context, tenantID string) ([]doma
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (s *DynamoStore) queryFacts(ctx context.Context, index string) func(tenantID string) ([]domain.CaseFacts, error) {
+	return func(tenantID string) ([]domain.CaseFacts, error) {
+		names := map[string]string{"#k": "tenantId", "#id": "id"}
+		proj := []string{"#id"}
+		for i, a := range domain.CaseFactsAttributes {
+			ph := fmt.Sprintf("#a%d", i) // status and others are reserved words
+			names[ph] = a
+			proj = append(proj, ph)
+		}
+		var items []map[string]types.AttributeValue
+		p := dynamodb.NewQueryPaginator(s.db, &dynamodb.QueryInput{
+			TableName: &s.t.PqrCase, IndexName: aws.String(index),
+			KeyConditionExpression:    aws.String("#k = :v"),
+			ProjectionExpression:      aws.String(strings.Join(proj, ", ")),
+			ExpressionAttributeNames:  names,
+			ExpressionAttributeValues: map[string]types.AttributeValue{":v": &types.AttributeValueMemberS{Value: tenantID}},
+		})
+		for p.HasMorePages() {
+			page, err := p.NextPage(ctx)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, page.Items...)
+		}
+		var out []domain.CaseFacts
+		return out, attributevalue.UnmarshalListOfMaps(items, &out)
+	}
+}
+
+// ListCaseFacts reads the lean byTenantKpi index. While that index is being
+// created or backfilled (first deploy) the query fails, and it falls back to the
+// byTenant index with the same projection: correct, only more read units.
+func (s *DynamoStore) ListCaseFacts(ctx context.Context, tenantID string) ([]domain.CaseFacts, error) {
+	out, err := s.queryFacts(ctx, IndexByTenantKpi)(tenantID)
+	if err != nil {
+		return s.queryFacts(ctx, IndexByTenant)(tenantID)
+	}
+	return out, nil
+}
+
+// KPI snapshots live in the Tenant table as KPI#<tenantId> items (no tenantId
+// attribute, like the other markers); expiresAt lets DynamoDB drop abandoned ones.
+func kpiSnapshotID(tenantID string) string { return "KPI#" + tenantID }
+
+func (s *DynamoStore) GetKpiSnapshot(ctx context.Context, tenantID string) ([]byte, time.Time, error) {
+	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{ // eventually consistent: half the read cost, staleness is fine
+		TableName: &s.t.Tenant, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: kpiSnapshotID(tenantID)}},
+	})
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var row struct {
+		Payload     []byte    `dynamodbav:"payload"`
+		GeneratedAt time.Time `dynamodbav:"generatedAt"`
+	}
+	if len(out.Item) == 0 {
+		return nil, time.Time{}, ErrNotFound
+	}
+	if err := attributevalue.UnmarshalMap(out.Item, &row); err != nil {
+		return nil, time.Time{}, err
+	}
+	return row.Payload, row.GeneratedAt, nil
+}
+
+func (s *DynamoStore) PutKpiSnapshot(ctx context.Context, tenantID string, payload []byte, generatedAt time.Time) error {
+	_, err := s.db.PutItem(ctx, &dynamodb.PutItemInput{TableName: &s.t.Tenant, Item: map[string]types.AttributeValue{
+		"id":          &types.AttributeValueMemberS{Value: kpiSnapshotID(tenantID)},
+		"__typename":  &types.AttributeValueMemberS{Value: "KpiSnapshot"},
+		"payload":     &types.AttributeValueMemberB{Value: payload},
+		"generatedAt": &types.AttributeValueMemberS{Value: generatedAt.UTC().Format(time.RFC3339Nano)},
+		"expiresAt":   &types.AttributeValueMemberN{Value: strconv.FormatInt(generatedAt.Add(7*24*time.Hour).Unix(), 10)},
+	}})
+	return err
 }
 
 func (s *DynamoStore) AppendMcpTrace(ctx context.Context, t domain.McpTraceLog) error {

@@ -5,6 +5,7 @@ import type {
   PurgeReport,
   UploadStatus,
   ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, PublicCase, Role, UserView,
+  JurisdictionCatalog, KpiMetric, KpiView, KpiWindow,
 } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
@@ -298,6 +299,11 @@ export const api = {
   saveArea: (id: string | undefined, a: { name: string; kind: string; specialistName: string; specialistEmail: string; slaBusinessDays: number }) =>
     id ? call<{ area: DepartmentArea }>("PUT", `/v1/console/areas/${id}`, a) : call<{ area: DepartmentArea }>("POST", "/v1/console/areas", a),
   deleteArea: (id: string) => call<{ deleted: boolean }>("DELETE", `/v1/console/areas/${id}`),
+  saveAreaKpis: (id: string, activeKpis: KpiMetric[]) => call<{ area: DepartmentArea }>("PUT", `/v1/console/areas/${id}/kpis`, { activeKpis }),
+  /** Served from a per-tenant snapshot (refreshed every few minutes); refresh forces a rebuild at most every 30 s. */
+  kpis: (window: KpiWindow, refresh = false) =>
+    call<KpiView>("GET", `/v1/console/kpis?window=${encodeURIComponent(window)}${refresh ? "&refresh=1" : ""}`),
+  jurisdictions: () => call<JurisdictionCatalog>("GET", "/v1/console/jurisdictions"),
   saveSettings: (body: { mcpEndpointUrl?: string; autoTopUpEnabled: boolean }) => call<{ tenant: Me["tenant"] }>("PUT", "/v1/console/settings", body),
 
   team: () => call<{ items: UserView[] }>("GET", "/v1/console/team"),

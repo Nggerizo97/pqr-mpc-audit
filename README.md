@@ -59,13 +59,15 @@ backend-go/
   internal/security       size limits, MIME allowlist + magic bytes, PDF active-content scanner,
                           XML isolation, prompt-injection pre-filter, SSRF-safe HTTP client
   internal/sla            Colombian holiday calendar (Ley Emiliani + Easter) and business-day math
+  internal/jurisdiction   Country Pack catalog (packs/*.json, validated); CO-LEGAL-001 drives the SLA terms
+  internal/kpi            hierarchical KPI engine (organization → department → procedure) + compressed snapshot
   internal/mcp            JSON-RPC 2.0 MCP server (4 tools) + concurrent client with tenant binding
   internal/repository     Store port + MemoryStore (JSON file) + DynamoStore
   internal/ai             Analyzer port + Bedrock (guardContent) + deterministic mock
   internal/service        ingest, worker, close-out, billing, provisioning
   internal/ingest         pqr-doc-extractor: magic-byte detection, .pdf/.docx/.xlsx/.txt strategies,
                           zip-bomb/XXE limits, field parsing, S3/EventBridge handling, signed forwarding
-src/                      Next.js app: landing, dashboard, playground, billing, settings
+src/                      Next.js app: landing, dashboard, analytics, playground, billing, settings
 scripts/test-local-e2e.sh offline E2E: ingest → MCP → 402 → signed top-up → approve
 ```
 
@@ -186,7 +188,7 @@ Content-Type: application/json
 | `413` | Body larger than 5 MB |
 | `422` | Attachment failed security inspection; case stored as `REJECTED_SECURITY` |
 
-Only `subject` and `body` are required. **Anonymous PQRs** (Ley 1755 de 2015, art. 15): send `"isAnonymous": true`
+Only `subject` and `body` are required. **Anonymous PQRs** (Ley 1755 de 2015, art. 16 núm. 2, as conditioned by ruling C-951 de 2014): send `"isAnonymous": true`
 (name and email are then discarded even if present) or simply omit `remitterEmail`. A malformed email is rejected
 with `400`; no placeholder address is ever stored, so SES never records bounces for it. The response carries a
 6-character `lookupPin` (no 0/O/1/I/L): show it with the `radicadoNumber` in your intake channel. The petitioner
@@ -385,8 +387,13 @@ change, the workflow starts a fresh deployment of `main` and waits for it.
 
 ## Legal basis for SLAs
 
-- Ley 1755 de 2015, art. 14 — 15 business days to answer petitions.
-- Ley 142 de 1994, art. 158 — 15 business days for PQR in public utilities, otherwise *silencio administrativo positivo*.
+The statutory terms live in the approved Country Pack `CO-LEGAL-001`
+(`backend-go/internal/jurisdiction/packs/co-legal-001.json`), the single source of the deadline engine. See
+[docs/ANALYTICS_AND_JURISDICTIONS.md](docs/ANALYTICS_AND_JURISDICTIONS.md).
+
+- Ley 1755 de 2015, art. 14 — 15 business days to answer petitions; 10 for documents and information; 30 for consultations.
+- Ley 142 de 1994, art. 158 (subrogated by Decreto 2150 de 1995, art. 123) — 15 business days for PQR in public
+  utilities, otherwise *silencio administrativo positivo*.
 - Ley 51 de 1983 (Ley Emiliani) — holidays moved to Monday; Easter-based holidays computed per year.
 - A department's internal SLA can only make the deadline stricter than the legal term, never looser.
 

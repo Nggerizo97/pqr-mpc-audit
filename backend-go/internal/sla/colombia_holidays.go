@@ -9,27 +9,23 @@ import (
 	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/jurisdiction"
 )
 
 // Bogota is Colombia's time zone. Colombia has not observed DST since 1993, so a
 // fixed offset is exact and avoids depending on tzdata inside the Lambda image.
 var Bogota = time.FixedZone("COT", -5*60*60)
 
-// LegalBusinessDays is the statutory response term per legal type.
-// Ley 1755 de 2015 art. 14:
-//   - Petición general: 15 días hábiles
-//   - Petición de documentos y de información (art. 14 núm. 1): 10 días hábiles
-//   - Consulta a autoridades/entidades (art. 14 núm. 2): 30 días hábiles
-// Ley 142 de 1994 art. 158 (peticiones, quejas, reclamos y recursos en servicios
-// públicos: 15 días hábiles, after which silencio administrativo positivo applies).
-var LegalBusinessDays = map[domain.LegalType]int{
-	domain.LegalPeticion:           15,
-	domain.LegalPeticionDocumentos: 10,
-	domain.LegalConsulta:           30,
-	domain.LegalQueja:              15,
-	domain.LegalReclamo:            15,
-	domain.LegalRecurso:            15,
-}
+// LegalBusinessDays is the statutory response term per legal type, taken from
+// the approved default Country Pack (jurisdiction.DefaultPackID, CO-LEGAL-001):
+//   - Petición general: 15 días hábiles (Ley 1755 de 2015 art. 14)
+//   - Petición de documentos y de información: 10 días hábiles (art. 14 núm. 1)
+//   - Consulta: 30 días hábiles (art. 14 núm. 2)
+//   - Queja, reclamo y recurso: 15 días hábiles (Ley 142 de 1994 art. 158,
+//     subrogado por el Decreto 2150 de 1995 art. 123, in public utilities)
+//
+// The pack is the single source of truth; this map is derived from it at start-up.
+var LegalBusinessDays = jurisdiction.Default().BusinessDaysByLegalType()
 
 // Holiday is one Colombian public holiday.
 type Holiday struct {
@@ -202,12 +198,9 @@ func ComputeDeadline(filed time.Time, lt domain.LegalType, areaSLA int) Deadline
 	if !ok {
 		legal = 15
 	}
-	basis := "Ley 1755/2015 art. 14 y Ley 142/1994 art. 158"
-	switch lt {
-	case domain.LegalPeticionDocumentos:
-		basis = "Ley 1755/2015 art. 14 núm. 1 (petición de documentos e información: 10 días hábiles)"
-	case domain.LegalConsulta:
-		basis = "Ley 1755/2015 art. 14 núm. 2 (consulta: 30 días hábiles)"
+	basis := "Ley 1755/2015 art. 14"
+	if pr, ok := jurisdiction.Default().ProcedureFor(lt); ok {
+		basis = pr.LegalBasis
 	}
 	days := legal
 	if areaSLA > 0 && areaSLA < legal {

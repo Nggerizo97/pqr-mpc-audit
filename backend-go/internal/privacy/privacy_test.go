@@ -111,3 +111,32 @@ func TestSanitizePIIAuditEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+// Petitioners usually write "mi cédula es …": a connector word between the label
+// and the number must not let the identifier through to the AI.
+func TestSanitizePIIConnectorWords(t *testing.T) {
+	for _, in := range []string{
+		"Mi cédula es 1.020.345.678, gracias.",
+		"mi número de cédula es 1020345678",
+		"cédula número: 52 123 456",
+		"mi cuenta de ahorros es 0012 3456 7890",
+		"mi teléfono es 345 6789",
+		"my passport is AB1234567",
+	} {
+		out := SanitizePII(in)
+		if strings.ContainsAny(strings.Map(func(r rune) rune {
+			if r == '[' || r == ']' {
+				return -1
+			}
+			return r
+		}, strings.NewReplacer(IDPlaceholder, "", AccountPlaceholder, "", PhonePlaceholder, "").Replace(out)), "0123456789") {
+			t.Errorf("%q -> %q: digits of an identifier survived", in, out)
+		}
+		if CountPII(in) != 1 {
+			t.Errorf("CountPII(%q) = %d, want 1", in, CountPII(in))
+		}
+	}
+	if got := SanitizePII("El paquete PQR-2026-00001 llegó el 12 de diciembre de 2026, es 3 veces el pedido."); strings.Contains(got, "REDACTED") {
+		t.Errorf("ordinary text was redacted: %q", got)
+	}
+}

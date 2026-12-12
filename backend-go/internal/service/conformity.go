@@ -24,7 +24,7 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
 )
 
-// ---- Public lookup PIN (anonymous petitions, Ley 1755/2015 art. 15) ------------------------------
+// ---- Public lookup PIN (anonymous petitions, Ley 1755/2015 art. 16 núm. 2) ------------------------------
 
 // pinAlphabet has no 0/O/1/I/L, so a PIN read aloud or from paper is unambiguous
 // (31^6 ≈ 887 million combinations per radicado).

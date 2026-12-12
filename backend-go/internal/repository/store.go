@@ -84,6 +84,13 @@ type Store interface {
 	UpdatePqrCase(ctx context.Context, c *domain.PqrCase, expected domain.CaseStatus) error
 	GetPqrCase(ctx context.Context, tenantID, caseID string) (domain.PqrCase, error)
 	ListPqrCases(ctx context.Context, tenantID string) ([]domain.PqrCase, error)
+	// ListCaseFacts returns the PII-free KPI projection of every case of a tenant
+	// (DynamoDB: the byTenantKpi index, a few hundred bytes per case).
+	ListCaseFacts(ctx context.Context, tenantID string) ([]domain.CaseFacts, error)
+	// GetKpiSnapshot / PutKpiSnapshot keep one precomputed, compressed KPI report
+	// per tenant (counts only). GetKpiSnapshot returns ErrNotFound when none exists.
+	GetKpiSnapshot(ctx context.Context, tenantID string) (payload []byte, generatedAt time.Time, err error)
+	PutKpiSnapshot(ctx context.Context, tenantID string, payload []byte, generatedAt time.Time) error
 
 	// PutLookupMarker reserves the public lookup key (keyed hash of radicado+PIN)
 	// for a case; ErrConflict if the key is taken. GetLookupMarker resolves it.

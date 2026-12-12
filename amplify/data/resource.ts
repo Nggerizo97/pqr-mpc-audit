@@ -77,6 +77,7 @@ const schema = a
         specialistEmail: a.string(), // ciphertext
         specialistEmailMasked: a.string(),
         slaBusinessDays: a.integer().default(15),
+        disabledKpis: a.string().array(), // KPI catalog ids this department hides (absent = all active)
       })
       .secondaryIndexes((index) => [index("tenantId").name("byTenant")]),
 
@@ -112,7 +113,7 @@ const schema = a
         notificationStatus: a.string(),
         notifiedAt: a.datetime(),
         closedAt: a.datetime(),
-        // Anonymous petitions (Ley 1755/2015 art. 15) and the conformity/objection window. Written by Go;
+        // Anonymous petitions (Ley 1755/2015 art. 16 núm. 2, C-951/2014) and the conformity/objection window. Written by Go;
         // lookupPin/lookupKey, notices, clarifications and the objection review are stored too but not exposed here.
         isAnonymous: a.boolean(),
         proposedAt: a.datetime(),
@@ -122,8 +123,20 @@ const schema = a
         objectedAt: a.datetime(),
         secondReviewCompleted: a.boolean(),
         closureReason: a.string(), // CITIZEN_CONFIRMED | WINDOW_EXPIRED | SECOND_REVIEW
+        piiRedactions: a.integer(), // identifiers masked before the AI (count only; KPI pii_redaction_events)
       })
-      .secondaryIndexes((index) => [index("tenantId").name("byTenant")]),
+      .secondaryIndexes((index) => [
+        index("tenantId").name("byTenant"),
+        // KPI engine read path: only the small PII-free attributes of domain.CaseFacts (keep both lists in sync),
+        // so aggregating a tenant reads a few hundred bytes per case instead of the full item. No AppSync query field.
+        index("tenantId")
+          .name("byTenantKpi")
+          .queryField(null)
+          .projection("INCLUDE", [
+            "status", "legalType", "primaryAreaId", "isAnonymous", "createdAt", "slaDeadline", "proposedAt",
+            "conformityDeadline", "closedAt", "reopenCount", "secondReviewCompleted", "piiRedactions",
+          ]),
+      ]),
 
     McpTraceLog: a
       .model({

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/kpi"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
@@ -63,16 +64,17 @@ func tenantView(t domain.Tenant, admin bool) TenantView {
 }
 
 type AreaView struct {
-	ID                    string `json:"id"`
-	Name                  string `json:"name"`
-	Kind                  string `json:"kind"`
-	SpecialistName        string `json:"specialistName"`
-	SpecialistEmailMasked string `json:"specialistEmailMasked"`
-	SlaBusinessDays       int    `json:"slaBusinessDays"`
+	ID                    string       `json:"id"`
+	Name                  string       `json:"name"`
+	Kind                  string       `json:"kind"`
+	SpecialistName        string       `json:"specialistName"`
+	SpecialistEmailMasked string       `json:"specialistEmailMasked"`
+	SlaBusinessDays       int          `json:"slaBusinessDays"`
+	ActiveKpis            []kpi.Metric `json:"activeKpis"`
 }
 
 func areaView(a domain.DepartmentArea) AreaView {
-	return AreaView{a.ID, a.Name, a.Kind, a.SpecialistName, a.SpecialistEmailMasked, a.SlaBusinessDays}
+	return AreaView{a.ID, a.Name, a.Kind, a.SpecialistName, a.SpecialistEmailMasked, a.SlaBusinessDays, kpi.ActiveFor(a.DisabledKpis)}
 }
 
 func areaViews(as []domain.DepartmentArea) []AreaView {

@@ -57,7 +57,7 @@ func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) 
 	req.Subject = security.RedactEmails(security.CleanSingleLine(req.Subject, 200))
 	// Habeas Data: addresses typed inside the free text are masked before storage.
 	req.Body = security.RedactEmails(security.CleanText(req.Body, 20000))
-	if req.IsAnonymous { // Ley 1755/2015 art. 15: identity withheld; nothing identifying is kept
+	if req.IsAnonymous { // Ley 1755/2015 art. 16 núm. 2 (C-951/2014): identity withheld; nothing identifying is kept
 		req.RemitterName, req.RemitterEmail = "", ""
 	}
 	// Only subject and body are required. The email is optional, but if one is

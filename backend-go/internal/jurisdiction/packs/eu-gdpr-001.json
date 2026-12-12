@@ -1,0 +1,36 @@
+{
+  "pack_id": "EU-GDPR-001",
+  "country": "EU",
+  "country_name": "European Union",
+  "language": "en",
+  "version": "0.2.0",
+  "status": "under_review",
+  "summary": "Data subject requests under the GDPR. Under legal review; it computes no deadlines.",
+  "summary_en": "Data subject requests under the GDPR. Under legal review; it computes no deadlines.",
+  "procedures": [
+    {
+      "id": "DATA_SUBJECT_REQUEST",
+      "name": "Data subject request (access, rectification, erasure, portability)",
+      "name_en": "Data subject request (access, rectification, erasure, portability)",
+      "statutory_business_days": 0,
+      "term_note": "One calendar month from receipt, extendable by two further months (GDPR art. 12(3)). Calendar-month terms are not supported by the business-day engine yet, so no deadline is computed.",
+      "legal_basis": "Regulation (EU) 2016/679 (GDPR), arts. 12, 15-20",
+      "workflow_states": ["RECEIVED", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "CLOSED_CONFIRMED"],
+      "ai_assignment": { "mode": "manual", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pii_redaction_events"]
+    }
+  ],
+  "legal_sources": [
+    {
+      "name": "Regulation (EU) 2016/679 — General Data Protection Regulation",
+      "reference_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+      "articles": ["art. 12(3)", "arts. 15-20"],
+      "verified": false
+    }
+  ],
+  "governance": {
+    "submitted_by": "Platform example template (awaiting an EU legal contributor)",
+    "technical_validation": { "status": "pending", "notes": "Needs calendar-month terms in the deadline engine." },
+    "legal_validation": { "status": "pending", "notes": "Needs review by qualified EU data-protection counsel." }
+  }
+}

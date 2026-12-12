@@ -144,9 +144,10 @@ addDynamoPolicy(consoleFn, ["dynamodb:DeleteItem", "dynamodb:BatchWriteItem"], [
 addDynamoPolicy(consoleFn, ["dynamodb:UpdateItem"], [tableArn("BillingLedger"), tableArn("SecurityAuditLog")]);
 addDynamoPolicy(consoleFn, ["dynamodb:Query"], [
   indexArn("UserAccount", "byTenant"), indexArn("ApiKey", "byTenant"), indexArn("ApiKey", "byKeyHash"), indexArn("DepartmentArea", "byTenant"),
-  indexArn("PqrCase", "byTenant"), indexArn("McpTraceLog", "byPqrCase"), indexArn("BillingLedger", "byTenant"),
-  indexArn("SecurityAuditLog", "byTenant"),
+  indexArn("PqrCase", "byTenant"), indexArn("PqrCase", "byTenantKpi"), indexArn("McpTraceLog", "byPqrCase"),
+  indexArn("BillingLedger", "byTenant"), indexArn("SecurityAuditLog", "byTenant"),
 ]);
+// KPI snapshots (KPI#<tenantId> in Tenant) use the GetItem/PutItem grants above; expiresAt TTL clears stale ones.
 
 
 // ---- Storage --------------------------------------------------------------------------

@@ -37,6 +37,7 @@ export function useSession() {
 
 const nav = [
   { href: "/dashboard", key: "dashboard", admin: false },
+  { href: "/analytics", key: "analytics", admin: false },
   { href: "/playground", key: "playground", admin: true },
   { href: "/billing", key: "billing", admin: true },
   { href: "/settings", key: "settings", admin: true },

@@ -1,0 +1,51 @@
+{
+  "pack_id": "MX-LEGAL-001",
+  "country": "MX",
+  "country_name": "México",
+  "language": "es-MX",
+  "version": "0.1.0",
+  "status": "draft",
+  "summary": "Plantilla en borrador: derechos ARCO sobre datos personales y quejas de consumo. Los términos legales aún no se han investigado ni validado; no calcula plazos.",
+  "summary_en": "Draft template: ARCO data-protection rights and consumer complaints. Statutory terms have not been researched or validated yet; it computes no deadlines.",
+  "procedures": [
+    {
+      "id": "DERECHOS_ARCO",
+      "name": "Solicitud de derechos ARCO",
+      "name_en": "ARCO rights request",
+      "statutory_business_days": 0,
+      "term_note": "Plazo pendiente de investigación legal. No usar para cálculo de términos.",
+      "legal_basis": "Ley Federal de Protección de Datos Personales en Posesión de los Particulares (pendiente de revisión)",
+      "workflow_states": ["RECEIVED", "READY_FOR_REVIEW", "PROPOSED_RESOLUTION", "CLOSED_CONFIRMED"],
+      "ai_assignment": { "mode": "manual", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pii_redaction_events"]
+    },
+    {
+      "id": "QUEJA_CONSUMIDOR",
+      "name": "Queja de consumidor",
+      "name_en": "Consumer complaint",
+      "statutory_business_days": 0,
+      "term_note": "Plazo pendiente de investigación legal. No usar para cálculo de términos.",
+      "legal_basis": "Ley Federal de Protección al Consumidor (pendiente de revisión)",
+      "workflow_states": ["RECEIVED", "READY_FOR_REVIEW", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED"],
+      "ai_assignment": { "mode": "manual", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "objection_rate"]
+    }
+  ],
+  "legal_sources": [
+    {
+      "name": "Ley Federal de Protección de Datos Personales en Posesión de los Particulares",
+      "reference_url": "https://www.diputados.gob.mx/LeyesBiblio/pdf/LFPDPPP.pdf",
+      "verified": false
+    },
+    {
+      "name": "Ley Federal de Protección al Consumidor",
+      "reference_url": "https://www.diputados.gob.mx/LeyesBiblio/pdf/LFPC.pdf",
+      "verified": false
+    }
+  ],
+  "governance": {
+    "submitted_by": "Plantilla de ejemplo de la plataforma (a la espera de un colaborador legal en México)",
+    "technical_validation": { "status": "pending", "notes": "Sin términos definidos." },
+    "legal_validation": { "status": "pending", "notes": "Requiere revisión de un abogado habilitado en México." }
+  }
+}

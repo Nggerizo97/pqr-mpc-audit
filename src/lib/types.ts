@@ -99,6 +99,8 @@ export interface DepartmentArea {
   specialistName: string;
   specialistEmailMasked: string;
   slaBusinessDays: number;
+  /** KPI catalog entries this department shows (all of them unless an admin turned some off). */
+  activeKpis: KpiMetric[];
 }
 
 export interface AreaWeight {
@@ -138,7 +140,7 @@ export interface PqrCase {
   clarifications: ClarificationRound[];
   /** Last day a clarification may still be requested (only while ready for review). */
   clarificationOpenUntil?: string;
-  /** Anonymous petition or no email (Ley 1755 art. 15): followed on the public portal with radicado + PIN. */
+  /** Anonymous petition or no email (Ley 1755 art. 16 núm. 2, C-951/2014): followed on the public portal with radicado + PIN. */
   isAnonymous: boolean;
   lookupPin?: string;
   proposedAt?: string;
@@ -267,4 +269,129 @@ export interface UploadStatus {
   radicadoNumber?: string;
   caseStatus?: string;
   rawDeleted?: boolean;
+}
+
+// ---- Executive Analytics (KPI engine) ------------------------------------------------
+
+export type KpiMetric =
+  | "deadline_compliance" | "resolution_time" | "pending_backlog" | "objection_rate" | "reopened_cases" | "pii_redaction_events";
+export type KpiWindow = "30d" | "90d" | "all";
+
+/** One slice of KPIs. Rates are null when their denominator is 0 (shown as "n/a"). */
+export interface KpiStats {
+  total: number;
+  rejected: number;
+  pending: number;
+  overdue: number;
+  awaitingInfo: number;
+  inConformity: number;
+  secondReviewPending: number;
+  answered: number;
+  answeredOnTime: number;
+  complianceBase: number;
+  complianceRate: number | null;
+  avgResolutionDays: number | null;
+  medianResolutionDays: number | null;
+  proposed: number;
+  objected: number;
+  objectionRate: number | null;
+  reopenEvents: number;
+  piiRedactions: number;
+  casesWithPii: number;
+}
+
+export interface KpiProcedureRow {
+  procedureId: string; // pack procedure id, or UNCLASSIFIED
+  legalType?: LegalType;
+  statutoryDays: number;
+  stats: KpiStats;
+}
+
+export interface KpiTrackRow {
+  track: "ANONYMOUS" | "SECOND_REVIEW";
+  stats: KpiStats;
+}
+
+export interface KpiDepartment {
+  areaId: string; // "" = never routed
+  name: string;
+  kind?: AreaKind;
+  status: "ACTIVE" | "DELETED" | "UNROUTED";
+  activeKpis: KpiMetric[];
+  stats: KpiStats;
+  procedures: KpiProcedureRow[];
+  tracks: KpiTrackRow[];
+}
+
+export interface KpiView {
+  generatedAt: string;
+  nextRefreshAt: string;
+  packId: string;
+  window: KpiWindow;
+  scope: "organization" | "department";
+  catalog: KpiMetric[];
+  org?: KpiStats;
+  procedures: KpiProcedureRow[];
+  tracks: KpiTrackRow[];
+  departments: KpiDepartment[];
+}
+
+// ---- Jurisdiction / Country Pack catalog (mirrors backend-go/internal/jurisdiction) ----
+
+export type PackStatus = "approved" | "under_review" | "draft";
+
+export interface PackProcedure {
+  id: string;
+  name: string;
+  name_en?: string;
+  legal_type?: LegalType;
+  statutory_business_days: number;
+  max_extension_business_days?: number;
+  term_note?: string;
+  legal_basis: string;
+  workflow_states: string[];
+  ai_assignment: { mode: "ai_suggested" | "manual"; human_override: boolean };
+  default_metrics: KpiMetric[];
+}
+
+export interface PackLegalSource {
+  name: string;
+  reference_url: string;
+  articles?: string[];
+  verified: boolean;
+  reviewed_by?: string;
+  verified_on?: string;
+}
+
+export interface PackCheck {
+  status: "passed" | "pending";
+  by?: string;
+  on?: string;
+  notes?: string;
+}
+
+export interface CountryPack {
+  pack_id: string;
+  country: string;
+  country_name: string;
+  language: string;
+  version: string;
+  status: PackStatus;
+  summary: string;
+  summary_en?: string;
+  procedures: PackProcedure[];
+  legal_sources: PackLegalSource[];
+  governance: {
+    submitted_by: string;
+    technical_validation: PackCheck;
+    legal_validation: PackCheck;
+    approved_by?: string;
+    approved_on?: string;
+  };
+}
+
+export interface JurisdictionCatalog {
+  activePackId: string;
+  packs: CountryPack[];
+  kpiCatalog: KpiMetric[];
 }

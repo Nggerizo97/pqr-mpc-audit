@@ -9,6 +9,8 @@ import (
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/jurisdiction"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/kpi"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
@@ -116,6 +118,33 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			"limit":   limit,
 			"offset":  offset,
 			"hasMore": end < total,
+		})
+	})
+
+	// Executive Analytics. Admins: organization, departments, procedures.
+	// Specialists: their own department only. Served from a shared per-tenant
+	// snapshot (see service.KPIs), so this endpoint stays cheap as cases grow.
+	any_("GET /v1/console/kpis", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		q := r.URL.Query()
+		win := kpi.Window(q.Get("window"))
+		if win == "" {
+			win = kpi.Window30d
+		}
+		v, e := d.KPIs(r.Context(), p, win, q.Get("refresh") == "1")
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		writeJSON(w, 200, v)
+	})
+
+	// Jurisdiction / Country Pack catalog (read-only; packs change only through
+	// a reviewed release of the platform).
+	admin("GET /v1/console/jurisdictions", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		writeJSON(w, 200, map[string]any{
+			"activePackId": jurisdiction.DefaultPackID,
+			"packs":        jurisdiction.Builtin().Packs,
+			"kpiCatalog":   kpi.Catalog,
 		})
 	})
 
@@ -370,6 +399,33 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			return
 		}
 		saveArea(w, r, p, a)
+	})
+	// Department KPI configuration: which catalog KPIs the area shows.
+	admin("PUT /v1/console/areas/{id}/kpis", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var in struct {
+			ActiveKpis []string `json:"activeKpis"`
+		}
+		if e := decodeJSON(w, r, 4<<10, &in); e != nil {
+			writeErr(w, e)
+			return
+		}
+		disabled, err := kpi.DisabledFrom(in.ActiveKpis)
+		if err != nil {
+			writeErr(w, bad(400, "validation_error", err.Error()))
+			return
+		}
+		a := findArea(r.Context(), p.TenantID, r.PathValue("id"))
+		if a == nil {
+			writeErr(w, bad(404, "not_found", "department not found"))
+			return
+		}
+		a.DisabledKpis = disabled
+		if err := d.Store.PutArea(r.Context(), *a); err != nil {
+			storeErr(w, err)
+			return
+		}
+		d.AuditAs(r.Context(), p, domain.AuditAreaChanged, a.ID, clientSource(r, "console"))
+		writeJSON(w, 200, map[string]any{"area": areaView(*a)})
 	})
 	admin("DELETE /v1/console/areas/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 		if err := d.Store.DeleteArea(r.Context(), p.TenantID, r.PathValue("id")); err != nil {

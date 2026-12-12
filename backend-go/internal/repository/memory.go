@@ -33,6 +33,13 @@ type memoryDB struct {
 	LookupKeys map[string]string `json:"lookupKeys"`
 	// RateLimits: in-memory sliding failure timestamps (not persisted to db.json).
 	RateLimits map[string][]time.Time `json:"-"`
+	// KpiSnapshots: tenantId -> compressed KPI report (a cache: not persisted).
+	KpiSnapshots map[string]memKpiSnapshot `json:"-"`
+}
+
+type memKpiSnapshot struct {
+	payload     []byte
+	generatedAt time.Time
 }
 
 // MemoryStore is a thread-safe in-memory Store with optional JSON persistence,
@@ -463,6 +470,38 @@ func (s *MemoryStore) ListPqrCases(_ context.Context, tenantID string) ([]domain
 	return out, nil
 }
 
+func (s *MemoryStore) ListCaseFacts(_ context.Context, tenantID string) ([]domain.CaseFacts, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []domain.CaseFacts{}
+	for _, c := range s.db.Cases {
+		if c.TenantID == tenantID {
+			out = append(out, c.Facts())
+		}
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) GetKpiSnapshot(_ context.Context, tenantID string) ([]byte, time.Time, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	k, ok := s.db.KpiSnapshots[tenantID]
+	if !ok {
+		return nil, time.Time{}, ErrNotFound
+	}
+	return k.payload, k.generatedAt, nil
+}
+
+func (s *MemoryStore) PutKpiSnapshot(_ context.Context, tenantID string, payload []byte, generatedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db.KpiSnapshots == nil {
+		s.db.KpiSnapshots = map[string]memKpiSnapshot{}
+	}
+	s.db.KpiSnapshots[tenantID] = memKpiSnapshot{payload: payload, generatedAt: generatedAt}
+	return nil
+}
+
 func (s *MemoryStore) AppendMcpTrace(_ context.Context, t domain.McpTraceLog) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -501,6 +540,7 @@ func (s *MemoryStore) PurgeTenant(_ context.Context, tenantID, anonRef string) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var r domain.PurgeReport
+	delete(s.db.KpiSnapshots, tenantID)
 	for id, k := range s.db.ApiKeys {
 		if k.TenantID == tenantID {
 			delete(s.db.KeyHashes, k.KeyHash)

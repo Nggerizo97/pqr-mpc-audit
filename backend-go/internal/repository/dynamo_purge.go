@@ -188,7 +188,7 @@ func (s *DynamoStore) PurgeTenant(ctx context.Context, tenantID, anonRef string)
 
 	t, err := s.GetTenant(ctx, tenantID)
 	if err == nil {
-		if err := s.batchDelete(ctx, s.t.Tenant, []string{tenantID, "NIT#" + t.NitKey}); err != nil {
+		if err := s.batchDelete(ctx, s.t.Tenant, []string{tenantID, "NIT#" + t.NitKey, kpiSnapshotID(tenantID)}); err != nil {
 			return r, err
 		}
 	} else if err != ErrNotFound {

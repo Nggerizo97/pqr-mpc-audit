@@ -1,0 +1,165 @@
+{
+  "pack_id": "CO-LEGAL-001",
+  "country": "CO",
+  "country_name": "Colombia",
+  "language": "es-CO",
+  "version": "1.0.0",
+  "status": "approved",
+  "summary": "Derecho de petición (Ley 1755 de 2015), PQR de servicios públicos domiciliarios (Ley 142 de 1994 / Decreto 2150 de 1995) y protección de datos personales (Ley 1581 de 2012). Términos en días hábiles colombianos (sin fines de semana ni festivos).",
+  "summary_en": "Right of petition (Law 1755 of 2015), public-utility PQRs (Law 142 of 1994 / Decree 2150 of 1995) and personal data protection (Law 1581 of 2012). Terms in Colombian business days (weekends and public holidays excluded).",
+  "procedures": [
+    {
+      "id": "PETICION_GENERAL",
+      "name": "Petición general",
+      "name_en": "General petition",
+      "legal_type": "PETICION",
+      "statutory_business_days": 15,
+      "term_note": "Si no es posible responder a tiempo, se informa al peticionario antes del vencimiento; el nuevo plazo no puede exceder el doble del inicial (art. 14, parágrafo).",
+      "legal_basis": "Ley 1755 de 2015, art. 14 (inciso primero)",
+      "workflow_states": ["RECEIVED", "ANALYZING", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "ai_suggested", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pending_backlog", "objection_rate"]
+    },
+    {
+      "id": "PETICION_DOCUMENTOS",
+      "name": "Petición de documentos e información",
+      "name_en": "Request for documents and information",
+      "legal_type": "PETICION_DOCUMENTOS",
+      "statutory_business_days": 10,
+      "term_note": "Si no se responde en el término, la solicitud se entiende aceptada y las copias se entregan dentro de los 3 días siguientes (art. 14 núm. 1). Prórroga excepcional: art. 14, parágrafo.",
+      "legal_basis": "Ley 1755 de 2015, art. 14 núm. 1",
+      "workflow_states": ["RECEIVED", "ANALYZING", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "ai_suggested", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pending_backlog"]
+    },
+    {
+      "id": "CONSULTA",
+      "name": "Consulta",
+      "name_en": "Consultation",
+      "legal_type": "CONSULTA",
+      "statutory_business_days": 30,
+      "term_note": "Prórroga excepcional informada antes del vencimiento, sin exceder el doble del término inicial (art. 14, parágrafo).",
+      "legal_basis": "Ley 1755 de 2015, art. 14 núm. 2",
+      "workflow_states": ["RECEIVED", "ANALYZING", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "ai_suggested", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pending_backlog"]
+    },
+    {
+      "id": "QUEJA",
+      "name": "Queja",
+      "name_en": "Complaint",
+      "legal_type": "QUEJA",
+      "statutory_business_days": 15,
+      "legal_basis": "Ley 1755 de 2015, art. 14 (término general); en servicios públicos domiciliarios, Ley 142 de 1994 art. 158, subrogado por el Decreto 2150 de 1995 art. 123",
+      "workflow_states": ["RECEIVED", "ANALYZING", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "ai_suggested", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "objection_rate", "reopened_cases"]
+    },
+    {
+      "id": "RECLAMO",
+      "name": "Reclamo",
+      "name_en": "Claim",
+      "legal_type": "RECLAMO",
+      "statutory_business_days": 15,
+      "legal_basis": "Ley 1755 de 2015, art. 14 (término general); en servicios públicos domiciliarios, Ley 142 de 1994 art. 158, subrogado por el Decreto 2150 de 1995 art. 123",
+      "workflow_states": ["RECEIVED", "ANALYZING", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "ai_suggested", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "objection_rate", "reopened_cases"]
+    },
+    {
+      "id": "RECURSO",
+      "name": "Recurso",
+      "name_en": "Appeal",
+      "legal_type": "RECURSO",
+      "statutory_business_days": 15,
+      "term_note": "Término de los recursos ante prestadores de servicios públicos domiciliarios; vencido sin respuesta opera el silencio administrativo positivo.",
+      "legal_basis": "Ley 142 de 1994 art. 158, subrogado por el Decreto 2150 de 1995 art. 123",
+      "workflow_states": ["RECEIVED", "ANALYZING", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "OBJECTED", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "ai_suggested", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "objection_rate"]
+    },
+    {
+      "id": "HABEAS_DATA_CONSULTA",
+      "name": "Consulta de datos personales (Habeas Data)",
+      "name_en": "Personal data access request (Habeas Data)",
+      "statutory_business_days": 10,
+      "max_extension_business_days": 5,
+      "term_note": "Registrado en el catálogo; el clasificador aún no lo detecta automáticamente: se gestiona manualmente.",
+      "legal_basis": "Ley 1581 de 2012, art. 14",
+      "workflow_states": ["RECEIVED", "READY_FOR_REVIEW", "PROPOSED_RESOLUTION", "CLOSED_CONFIRMED", "CLOSED_EXPIRED"],
+      "ai_assignment": { "mode": "manual", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pii_redaction_events"]
+    },
+    {
+      "id": "HABEAS_DATA_RECLAMO",
+      "name": "Reclamo de datos personales (corrección, actualización o supresión)",
+      "name_en": "Personal data claim (correction, update or deletion)",
+      "statutory_business_days": 15,
+      "max_extension_business_days": 8,
+      "term_note": "Registrado en el catálogo; el clasificador aún no lo detecta automáticamente: se gestiona manualmente.",
+      "legal_basis": "Ley 1581 de 2012, art. 15 núm. 3",
+      "workflow_states": ["RECEIVED", "READY_FOR_REVIEW", "AWAITING_INFO", "PROPOSED_RESOLUTION", "CLOSED_CONFIRMED", "CLOSED_EXPIRED", "WITHDRAWN"],
+      "ai_assignment": { "mode": "manual", "human_override": true },
+      "default_metrics": ["deadline_compliance", "resolution_time", "pii_redaction_events"]
+    }
+  ],
+  "legal_sources": [
+    {
+      "name": "Ley 1755 de 2015 — Derecho fundamental de petición",
+      "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/ley_1755_2015.html",
+      "articles": ["art. 14", "art. 16 núm. 2", "art. 17"],
+      "verified": true,
+      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "verified_on": "2026-12-12"
+    },
+    {
+      "name": "Corte Constitucional, Sentencia C-951 de 2014 — peticiones anónimas (art. 16 núm. 2, exequibilidad condicionada)",
+      "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/c-951_2014.html",
+      "articles": ["resolutivo sexto"],
+      "verified": true,
+      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "verified_on": "2026-12-12"
+    },
+    {
+      "name": "Ley 1581 de 2012 — Protección de datos personales",
+      "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/ley_1581_2012.html",
+      "articles": ["art. 14", "art. 15"],
+      "verified": true,
+      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "verified_on": "2026-12-12"
+    },
+    {
+      "name": "Ley 142 de 1994 — Régimen de servicios públicos domiciliarios",
+      "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/ley_0142_1994_pr003.html",
+      "articles": ["art. 158"],
+      "verified": true,
+      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "verified_on": "2026-12-12"
+    },
+    {
+      "name": "Decreto 2150 de 1995 — art. 123 (término de 15 días hábiles y silencio administrativo positivo)",
+      "reference_url": "http://www.secretariasenado.gov.co/senado/basedoc/decreto_2150_1995.html",
+      "articles": ["art. 123"],
+      "verified": true,
+      "reviewed_by": "PQR Audit S.A.S. (revisión interna contra el texto oficial)",
+      "verified_on": "2026-12-12"
+    }
+  ],
+  "governance": {
+    "submitted_by": "PQR Audit S.A.S. — equipo de plataforma",
+    "technical_validation": {
+      "status": "passed",
+      "by": "Validación automática de la plataforma (go test ./internal/jurisdiction ./internal/sla ./internal/kpi)",
+      "on": "2026-12-12",
+      "notes": "Esquema válido; los términos de este paquete son la fuente única del motor de plazos (sla.LegalBusinessDays)."
+    },
+    "legal_validation": {
+      "status": "passed",
+      "by": "PQR Audit S.A.S. (revisión interna)",
+      "on": "2026-12-12",
+      "notes": "Términos y artículos contrastados con los textos oficiales de la Secretaría del Senado. Recomendado: firma de un abogado colombiano externo antes de ofrecerlo como garantía contractual. No constituye asesoría legal."
+    },
+    "approved_by": "PQR Audit S.A.S. — responsable de la plataforma",
+    "approved_on": "2026-12-12"
+  }
+}

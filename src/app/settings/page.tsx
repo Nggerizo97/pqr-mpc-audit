@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
 import { Alert, Field, inputCls, Skeleton, Spinner } from "@/components/ui";
 import { api, authApi, errorText, session } from "@/lib/api";
-import type { ApiKey, AreaKind, AuditEntry, DepartmentArea, Role, UserView } from "@/lib/types";
+import type { ApiKey, AreaKind, AuditEntry, CountryPack, DepartmentArea, JurisdictionCatalog, KpiMetric, PackCheck, Role, UserView } from "@/lib/types";
 import { cx, fmtDateTime, maskKey } from "@/lib/format";
 import { useI18n } from "@/components/LanguageProvider";
 import { areaKindLabel, roleLabel } from "@/lib/i18n";
@@ -38,6 +38,7 @@ function Settings() {
       <ApiKeys report={report} />
       <Team report={report} />
       <Departments report={report} />
+      <Jurisdictions />
       <McpIntegration report={report} />
       <AuditLog tick={auditTick} />
       <DangerZone report={report} />
@@ -335,6 +336,192 @@ function AreaRow({ area, onSaved, report }: { area?: DepartmentArea; onSaved: ()
           }} className="rounded-md px-2 text-sm text-rose-700 hover:bg-rose-50" aria-label={Dp.deleteLabel}>✕</button>
         )}
       </div>
+      {area && <AreaKpis area={area} onSaved={onSaved} report={report} />}
+    </div>
+  );
+}
+
+const KPI_CATALOG: KpiMetric[] = ["deadline_compliance", "resolution_time", "pending_backlog", "objection_rate", "reopened_cases", "pii_redaction_events"];
+
+/** Which catalog KPIs this department shows in Analytics (stored per department). */
+function AreaKpis({ area, onSaved, report }: { area: DepartmentArea; onSaved: () => Promise<void>; report: Report }) {
+  const { t } = useI18n();
+  const C = t.analytics.config;
+  const initial = area.activeKpis ?? KPI_CATALOG;
+  const [active, setActive] = useState<KpiMetric[]>(initial);
+  const [saving, setSaving] = useState(false);
+  const dirty = active.length !== initial.length || active.some((m) => !initial.includes(m));
+  const toggle = (m: KpiMetric) => setActive((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : KPI_CATALOG.filter((x) => x === m || cur.includes(x))));
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api.saveAreaKpis(area.id, active);
+      await onSaved();
+      report(true, C.saved(area.name));
+    } catch (e) {
+      report(false, errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 md:col-span-full">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500" title={C.hint}>
+        {C.label} <span className="font-normal normal-case tracking-normal">· {C.count(active.length, KPI_CATALOG.length)}</span>
+      </span>
+      <div role="group" aria-label={`${C.label}: ${area.name}`} className="flex flex-wrap gap-1.5">
+        {KPI_CATALOG.map((m) => {
+          const on = active.includes(m);
+          return (
+            <button key={m} type="button" aria-pressed={on} onClick={() => toggle(m)} title={t.analytics.defs[m]}
+              className={cx("rounded-full border px-2.5 py-0.5 text-xs", on ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-400 line-through")}>
+              {t.analytics.metrics[m]}
+            </button>
+          );
+        })}
+      </div>
+      {dirty && (
+        <button type="button" disabled={saving} onClick={save}
+          className="ml-auto rounded-md border border-indigo-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">
+          {C.save}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const PACK_TONE: Record<CountryPack["status"], string> = {
+  approved: "bg-emerald-100 text-emerald-800",
+  under_review: "bg-amber-100 text-amber-800",
+  draft: "bg-slate-100 text-slate-600",
+};
+
+/** Read-only view of the platform-governed Country Pack catalog. */
+function Jurisdictions() {
+  const { t, lang } = useI18n();
+  const J = t.jurisdiction;
+  const [cat, setCat] = useState<JurisdictionCatalog | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    api.jurisdictions().then(setCat, () => setError(true));
+  }, []);
+  const active = cat?.packs.find((p) => p.pack_id === cat.activePackId);
+  const others = cat?.packs.filter((p) => p.pack_id !== cat.activePackId) ?? [];
+  const summary = (p: CountryPack) => (lang === "en" && p.summary_en ? p.summary_en : p.summary);
+
+  return (
+    <Card title={J.title} actions={<span className="text-xs text-slate-500">{J.hint}</span>}>
+      <p className="mb-3 text-sm text-slate-600">{J.intro}</p>
+      {error && <Alert>{J.loadError}</Alert>}
+      {!cat && !error && <Skeleton className="h-40 rounded-lg" />}
+      {active && (
+        <div className="space-y-4 rounded-lg border border-emerald-200 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-sm font-semibold text-slate-900">{active.pack_id}</span>
+            <span className="text-sm text-slate-700">{active.country_name} · {active.language} · {J.version(active.version)}</span>
+            <span className={cx("rounded-full px-2 py-0.5 text-xs font-semibold", PACK_TONE[active.status])}>{J.statuses[active.status]}</span>
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">{J.active}</span>
+          </div>
+          <p className="text-sm text-slate-600">{summary(active)}</p>
+
+          <div>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{J.governance}</h3>
+            <div className="grid gap-2 md:grid-cols-3">
+              <CheckBadge label={J.technical} c={active.governance.technical_validation} />
+              <CheckBadge label={J.legal} c={active.governance.legal_validation} />
+              <div className="rounded-md border border-slate-200 px-3 py-2 text-xs">
+                <div className="font-semibold text-slate-700">{J.approvedBy}</div>
+                <div className="text-slate-600">{active.governance.approved_by ?? "—"}</div>
+                <div className="text-slate-400">{active.governance.approved_on}</div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{J.procedures}</h3>
+            <div className="-mx-4 overflow-x-auto">
+              <table className="w-full min-w-[44rem] text-sm">
+                <thead className="border-y border-slate-100 bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                  <tr><th scope="col" className="px-4 py-1.5">{J.procCols.name}</th><th scope="col" className="px-3 py-1.5">{J.procCols.term}</th><th scope="col" className="px-3 py-1.5">{J.procCols.basis}</th><th scope="col" className="px-3 py-1.5">{J.procCols.ai}</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {active.procedures.map((p) => (
+                    <tr key={p.id}>
+                      <th scope="row" className="px-4 py-2 text-left font-medium text-slate-800">
+                        {lang === "en" && p.name_en ? p.name_en : p.name}
+                        <span className="block font-mono text-[10px] font-normal text-slate-400">{p.id}</span>
+                      </th>
+                      <td className="whitespace-nowrap px-3 py-2 text-slate-700" title={p.term_note}>
+                        {t.analytics.termDays(p.statutory_business_days)}
+                        {p.max_extension_business_days ? <span className="block text-[11px] text-slate-500">{J.extension(p.max_extension_business_days)}</span> : null}
+                      </td>
+                      <td className="px-3 py-2 text-xs text-slate-600">{p.legal_basis}</td>
+                      <td className="px-3 py-2 text-xs text-slate-600">{J.aiModes[p.ai_assignment.mode]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{J.sources}</h3>
+            <ul className="space-y-1.5">
+              {active.legal_sources.map((s) => (
+                <li key={s.reference_url} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+                  <a href={s.reference_url} target="_blank" rel="noopener noreferrer" className="text-indigo-700 underline-offset-2 hover:underline" title={J.openSource}>{s.name}</a>
+                  {s.articles && s.articles.length > 0 && <span className="text-xs text-slate-500">({s.articles.join(", ")})</span>}
+                  <span className={cx("rounded-full px-2 py-0.5 text-[11px]", s.verified ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500")}>
+                    {s.verified ? J.verified(s.reviewed_by ?? "", s.verified_on ?? "") : J.unverified}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {others.length > 0 && (
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {others.map((p) => (
+            <div key={p.pack_id} className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-sm font-semibold text-slate-700">{p.pack_id}</span>
+                <span className="text-xs text-slate-600">{p.country_name} · {J.version(p.version)}</span>
+                <span className={cx("rounded-full px-2 py-0.5 text-[11px] font-semibold", PACK_TONE[p.status])}>{J.statuses[p.status]}</span>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500 ring-1 ring-slate-200">{J.comingSoon}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-600">{summary(p)}</p>
+              <p className="mt-1 text-[11px] text-slate-500">{J.notActivatable}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-4 rounded-lg border border-indigo-100 bg-indigo-50/50 p-3 text-sm">
+        <h3 className="font-semibold text-indigo-900">{J.contributeTitle}</h3>
+        <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs text-slate-700">
+          {J.contributeSteps.map((step) => <li key={step}>{step}</li>)}
+        </ol>
+        <p className="mt-2 text-xs text-slate-700">{J.contributeCta(t.footer.contactEmail)}</p>
+        <p className="mt-1 text-[11px] text-slate-500">{J.disclaimer}</p>
+      </div>
+    </Card>
+  );
+}
+
+function CheckBadge({ label, c }: { label: string; c: PackCheck }) {
+  const { t } = useI18n();
+  const passed = c.status === "passed";
+  return (
+    <div className={cx("rounded-md border px-3 py-2 text-xs", passed ? "border-emerald-200 bg-emerald-50/50" : "border-amber-200 bg-amber-50/50")}>
+      <div className="font-semibold text-slate-700">
+        {label}: <span className={passed ? "text-emerald-700" : "text-amber-700"}>{t.jurisdiction.checks[c.status]}</span>
+      </div>
+      {c.by && <div className="text-slate-600">{c.by}{c.on ? ` · ${c.on}` : ""}</div>}
+      {c.notes && <div className="mt-0.5 text-slate-500">{c.notes}</div>}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/ingest"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/mcp"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/privacy"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/repository"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
@@ -46,6 +47,10 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	if err != nil {
 		return err
 	}
+
+	// Identifiers masked before the text reaches the AI (count only, for the
+	// pii_redaction_events KPI; the text itself is never stored redacted or not).
+	c.PiiRedactions = privacy.CountPII(c.Subject + "\n" + c.RawBody)
 
 	// 1. Classification behind the guardrail.
 	analysis, err := w.Analyzer.Analyze(ctx, ai.AnalyzeInput{Subject: c.Subject, Body: c.RawBody, Areas: areas})

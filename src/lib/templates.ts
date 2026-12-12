@@ -71,7 +71,7 @@ export const templates: Template[] = [
   },
   {
     id: "anonymous",
-    title: "Queja anónima (sin correo · Art. 15)",
+    title: "Queja anónima (sin correo · Art. 16 núm. 2)",
     hint: "isAnonymous · sin correo · genera radicado + PIN para el portal de consulta pública",
     tone: "normal",
     build: () => ({

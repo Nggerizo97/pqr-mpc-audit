@@ -67,6 +67,10 @@ with `TlsPolicy: REQUIRE` can make it mandatory).
   presigned uploads.
 - API keys are stored only as HMAC-SHA3-512 digests; passwords are held by Amazon Cognito.
 
+**Analytics read no personal data.** The KPI engine reads cases through the `byTenantKpi` index, which projects only
+status, legal type, area, dates, counters and the anonymity flag; names, emails, subjects and bodies are never read to
+compute a dashboard. `pii_redaction_events` stores a count of the identifiers masked before the AI, never the values.
+
 ### 3. Retention
 
 | Data | Kept for | Mechanism |
@@ -76,6 +80,7 @@ with `TlsPolicy: REQUIRE` can make it mandatory).
 | Lambda logs (CloudWatch Logs) | 30 days | Log group retention `ONE_MONTH` on all 7 functions |
 | Cases in a terminal state (`CLOSED_CONFIRMED`, `CLOSED_EXPIRED`, `WITHDRAWN`, `REJECTED_*`, legacy `CLOSED`) | `CASE_RETENTION_DAYS` after closing (default 180) | DynamoDB TTL on `expiresAt`; DynamoDB deletes expired items, usually within a few days |
 | Open cases | Until they close | — |
+| KPI snapshot (`KPI#<tenant>`: counts and rates only, no case ids, names or text) | Rebuilt every 5 minutes while viewed; dropped 7 days after the last rebuild | DynamoDB TTL on `expiresAt`; deleted with the account |
 | Whole workspace | Until the tenant deletes the account | Account deletion purges cases, files, users and keys; the billing ledger and audit log are kept anonymized |
 
 Set `CASE_RETENTION_DAYS` as a GitHub Actions variable (0 keeps closed cases). The console shows the deletion date on
@@ -100,7 +105,7 @@ answer and archive PQRs on the tenant's instructions, and supports the duties of
   limits above.
 - Petitioners' rights (access, update, deletion): tenants handle requests through the console; account deletion purges
   the workspace.
-- Anonymous petitions (Ley 1755 de 2015, art. 15) are accepted without any identity; they are followed with a tracking
+- Anonymous petitions (Ley 1755 de 2015, art. 16 núm. 2, as conditioned by ruling C-951 de 2014) are accepted without any identity; they are followed with a tracking
   number and PIN.
 
 Data is hosted in AWS us-east-1 (United States), which is an international transmission of personal data. Tenants
@@ -178,6 +183,11 @@ configuration set de SES con `TlsPolicy: REQUIRE` lo vuelve obligatorio).
   navegadores solo reciben cargas prefirmadas de 60 segundos.
 - Las API keys se guardan solo como resúmenes HMAC-SHA3-512; las contraseñas las administra Amazon Cognito.
 
+**La analítica no lee datos personales.** El motor de KPIs lee los casos por el índice `byTenantKpi`, que solo proyecta
+estado, tipo legal, área, fechas, contadores y la marca de anonimato; nombres, correos, asuntos y cuerpos nunca se leen
+para calcular un tablero. `pii_redaction_events` guarda un conteo de los identificadores enmascarados antes de la IA,
+nunca sus valores.
+
 ### 3. Conservación
 
 | Dato | Se conserva | Mecanismo |
@@ -187,6 +197,7 @@ configuration set de SES con `TlsPolicy: REQUIRE` lo vuelve obligatorio).
 | Logs de Lambda (CloudWatch Logs) | 30 días | Retención `ONE_MONTH` en los 7 grupos de logs |
 | Casos en estado final (`CLOSED_CONFIRMED`, `CLOSED_EXPIRED`, `WITHDRAWN`, `REJECTED_*`, `CLOSED` heredado) | `CASE_RETENTION_DAYS` tras el cierre (por defecto 180) | TTL de DynamoDB sobre `expiresAt`; DynamoDB borra los ítems vencidos, normalmente en pocos días |
 | Casos abiertos | Hasta su cierre | — |
+| Instantánea de KPIs (`KPI#<empresa>`: solo conteos y tasas, sin ids, nombres ni texto de casos) | Se recalcula cada 5 minutos mientras se consulta; se borra 7 días después del último cálculo | TTL de DynamoDB sobre `expiresAt`; se elimina con la cuenta |
 | Espacio de trabajo completo | Hasta que la empresa elimine la cuenta | La eliminación borra casos, archivos, usuarios y llaves; el libro de facturación y la bitácora de auditoría se conservan anonimizados |
 
 Configure `CASE_RETENTION_DAYS` como variable de GitHub Actions (0 conserva los casos cerrados). La consola muestra la
@@ -212,7 +223,7 @@ instrucción de la empresa, y apoya los deberes del artículo 18:
   metadatos; plazos de conservación descritos arriba.
 - Derechos de los titulares (conocer, actualizar, suprimir): las empresas atienden las solicitudes desde la consola; la
   eliminación de la cuenta borra el espacio de trabajo.
-- Las peticiones anónimas (Ley 1755 de 2015, art. 15) se reciben sin identidad alguna y se consultan con radicado y PIN.
+- Las peticiones anónimas (Ley 1755 de 2015, art. 16 núm. 2, condicionado por la Sentencia C-951 de 2014) se reciben sin identidad alguna y se consultan con radicado y PIN.
 
 Los datos se alojan en AWS us-east-1 (Estados Unidos), lo que constituye una transmisión internacional de datos
 personales. Las empresas deben suscribir un contrato de transmisión de datos (Decreto 1074 de 2015, que compila el

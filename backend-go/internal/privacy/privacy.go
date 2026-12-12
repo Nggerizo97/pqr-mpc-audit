@@ -36,14 +36,16 @@ var (
 	// Keyword-anchored national IDs: C.C., cédula, NIT, T.I., C.E., NUIP, PEP, PPT,
 	// RUT, DNI, registro civil, pasaporte, documento/identificación (No./número/#),
 	// including Colombian apostrophe million separators (1'020.345.678).
-	idKeywordRe = regexp.MustCompile(`(?i)\b(c\.?\s?c\.?|c[eé]dula(?:\s+de\s+(?:ciudadan[ií]a|extranjer[ií]a))?|n\.?\s?i\.?\s?t\.?|t\.?\s?i\.?|c\.?\s?e\.?|n\.?\s?u\.?\s?i\.?\s?p\.?|p\.?\s?e\.?\s?p\.?|p\.?\s?p\.?\s?t\.?|r\.?\s?u\.?\s?t\.?|d\.?\s?n\.?\s?i\.?|registro\s+civil|pasaporte|documento(?:\s+de\s+identidad)?|identificaci[oó]n|doc\.?)` +
-		`(\s*(?:n[o°º]\.?|n[uú]mero|nro\.?|#|:|-)?\s*(?:n[o°º]\.?|#|:)?\s*)` +
+	idKeywordRe = regexp.MustCompile(`(?i)\b(c\.?\s?c\.?|c[eé]dula(?:\s+de\s+(?:ciudadan[ií]a|extranjer[ií]a))?|n\.?\s?i\.?\s?t\.?|t\.?\s?i\.?|c\.?\s?e\.?|n\.?\s?u\.?\s?i\.?\s?p\.?|p\.?\s?e\.?\s?p\.?|p\.?\s?p\.?\s?t\.?|r\.?\s?u\.?\s?t\.?|d\.?\s?n\.?\s?i\.?|registro\s+civil|pasaporte|passport|documento(?:\s+de\s+identidad)?|identificaci[oó]n|doc\.?)` +
+		// Up to three connectors between label and number: "No.", "número", "es", "son", "is", "#", ":", "-"
+		// ("mi cédula es 1.020.345.678", "cédula número: 52 123 456").
+		`(\s*(?:(?:n[o°º]\.?|n[uú]mero|nro\.?|es|son|is|#|:|-)\s*){0,3})` +
 		`([A-Z]{0,2}\d[\d.'’\s-]{4,18}\d(?:\s*-\s*\d)?|[A-Z]{1,2}\d{6,9})\b`)
 	// NIT with check digit (900.123.456-7 / 900 123 456 - 7 / 80.123.456-7) is unambiguous without a keyword.
 	nitRe = regexp.MustCompile(`\b\d{2,3}[.\s]?\d{3}[.\s]?\d{3}\s*-\s*\d\b`)
 	// Bank accounts: keyword-anchored (singular/plural ahorro(s), corriente, nómina, common Colombian banks, IBAN/CLABE).
 	accountKeywordRe = regexp.MustCompile(`(?i)\b(cuenta(?:\s+bancaria)?(?:\s+(?:de\s+ahorros?|corriente|bancaria|de\s+n[oó]mina|n[oó]mina))?(?:\s+(?:bancolombia|davivienda|bbva|banco\s+de\s+bogot[aá]|banco\s+de\s+occidente|banco\s+popular|av\s*villas|caja\s+social|scotiabank|colpatria|ita[uú]|falabella|nu(?:bank)?|lulo|nequi|daviplata))?|cta\.?(?:\s+(?:de\s+ahorros?|corriente))?|nequi|daviplata|iban|clabe|account|tarjeta(?:\s+de\s+cr[eé]dito|\s+d[eé]bito)?)` +
-		`(\s*(?:n[o°º]\.?|n[uú]mero|nro\.?|#|:)?\s*(?:n[o°º]\.?|#|:)?\s*)` +
+		`(\s*(?:(?:n[o°º]\.?|n[uú]mero|nro\.?|es|is|#|:)\s*){0,3})` +
 		`([A-Z]{0,2}\d[\d\s-]{5,26}\d)\b`)
 	// Card numbers: 13-19 digits, optionally grouped, Luhn-valid.
 	cardRe = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
@@ -51,7 +53,7 @@ var (
 	phoneRe = regexp.MustCompile(`(?:\(\+?\s?57\)\s*|\+\s?57(?:[\s.]+|\s*-\s*)?|57(?:[\s.]+|\s*-\s*))?(?:\((?:3\d{2}|60\d)\)|3\d{2}|60\d)(?:[\s.]+|\s*-\s*)?\d{3}(?:(?:[\s.]+|\s*-\s*)?\d{4}|(?:[\s.]+|\s*-\s*)\d{2}(?:[\s.]+|\s*-\s*)\d{2})\b`)
 	// (card, NIT and phone matches glued to a larger token are skipped: see replaceIsolated)
 	// Labelled phones in older 7-digit or international format: "Tel: 345 6789", "Tel/3001234567", "celular 3001234567".
-	phoneKeywordRe = regexp.MustCompile(`(?i)\b(tel[eé]fono|tel\.?|cel(?:ular)?\.?|m[oó]vil|whatsapp|phone)(\s*(?:n[o°º]\.?|#|:|/)?\s*)(\+?\(?\d[\d()\s.-]{5,20}\d)\b`)
+	phoneKeywordRe = regexp.MustCompile(`(?i)\b(tel[eé]fono|tel\.?|cel(?:ular)?\.?|m[oó]vil|whatsapp|phone)(\s*(?:(?:n[o°º]\.?|n[uú]mero|es|is|#|:|/)\s*){0,3})(\+?\(?\d[\d()\s.-]{5,20}\d)\b`)
 )
 
 func luhn(digits string) bool {
@@ -136,6 +138,19 @@ func SanitizePII(text string) string {
 	text = phoneKeywordRe.ReplaceAllString(text, "${1}${2}"+PhonePlaceholder)
 	text = replaceIsolated(phoneRe, text, PhonePlaceholder, nil)
 	return text
+}
+
+// CountPII returns how many identifiers SanitizePII masks in text (the
+// pii_redaction_events KPI). Placeholders already present are not counted.
+func CountPII(text string) int {
+	count := func(s string) int {
+		n := 0
+		for _, ph := range []string{EmailPlaceholder, PhonePlaceholder, IDPlaceholder, AccountPlaceholder} {
+			n += strings.Count(s, ph)
+		}
+		return n
+	}
+	return max(0, count(SanitizePII(text))-count(text))
 }
 
 // MaskEmail keeps the first and last character of the local part and the TLD:

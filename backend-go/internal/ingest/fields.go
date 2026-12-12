@@ -13,7 +13,7 @@ var (
 	// "Label: value" or "Label<TAB>value" (Excel rows), Spanish and English labels.
 	labelRe = regexp.MustCompile(`(?im)^\s*(nombre(?: completo)?(?: del remitente)?|remitente|solicitante|propietario|name|correo(?: electr[oó]nico)?|e-?mail|email|cliente|c[oó]digo(?: de cliente)?|unidad|apartamento|apto|inmueble|referencia|customer ?ref|ref|asunto|subject|motivo|descripci[oó]n|detalle|mensaje|body)\s*[:\t]\s*(.+?)\s*$`)
 	refRe   = regexp.MustCompile(`(?i)\b(APT|APTO|CASA|LOCAL|TORRE)[- ]?\d{1,5}\b`)
-	// Explicit anonymity (Ley 1755/2015 art. 15): "petición anónima", "de forma
+	// Explicit anonymity (Ley 1755/2015 art. 16 núm. 2, C-951/2014): "petición anónima", "de forma
 	// anónima", "reservo mi identidad", or a name field that just says "Anónimo".
 	anonPhraseRe = regexp.MustCompile(`(?i)\b(?:(?:petici[oó]n|queja|reclamo|denuncia|solicitud|pqrs?)\s+an[oó]nim[oa]s?|(?:de\s+(?:forma|manera)|en\s+forma)\s+an[oó]nima|reservo\s+mi\s+identidad|reserva\s+de\s+(?:mi\s+)?identidad)\b`)
 	anonNameRe   = regexp.MustCompile(`(?i)^\s*(?:an[oó]nim[oa]|n/?a|no\s+aplica|reservado|sin\s+nombre)\s*\.?\s*$`)
