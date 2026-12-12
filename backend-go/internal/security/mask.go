@@ -8,7 +8,7 @@ import (
 )
 
 // MaskEmail returns a deterministic, display-safe form of an email:
-// jorge.restrepo@example.co -> j***o@e******.co, elerizo@gmail.com -> e***o@g****.com.
+// jorge.restrepo@example.co -> j***o@e******.co, camila.torres@empresa.co -> c***s@e******.co.
 func MaskEmail(email string) string {
 	email = strings.TrimSpace(email)
 	at := strings.LastIndex(email, "@")

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { LanguageProvider } from "@/components/LanguageProvider";
+import { CookieBanner } from "@/components/Footer";
 
 export const metadata: Metadata = {
   title: "PQR Audit · Automatización y cumplimiento de PQR (Ley 1755)",
@@ -13,7 +14,12 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, them
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="es-CO" className="h-full antialiased">
-      <body className="min-h-full"><LanguageProvider>{children}</LanguageProvider></body>
+      <body className="min-h-full">
+        <LanguageProvider>
+          {children}
+          <CookieBanner />
+        </LanguageProvider>
+      </body>
     </html>
   );
 }

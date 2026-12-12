@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, AUTH_MODE, authApi, errorText, type SignUpInput } from "@/lib/api";
 import { useSession } from "@/components/AppShell";
 import { Alert, Field, inputCls, Logo, Spinner } from "@/components/ui";
+import { SiteFooter } from "@/components/Footer";
 import { cx } from "@/lib/format";
 import { LanguageToggle, useI18n } from "@/components/LanguageProvider";
 
@@ -42,6 +43,7 @@ export default function Landing() {
   const [needsNewPassword, setNeedsNewPassword] = useState(false);
   const [signin, setSignin] = useState({ email: "", password: "", newPassword: "" });
   const [signup, setSignup] = useState<SignUpInput>({ companyName: "", nitOrTaxId: "", fullName: "", email: "", password: "" });
+  const [acceptLegal, setAcceptLegal] = useState(false);
 
   const openForm = (t: Tab) => {
     setTab(t);
@@ -66,6 +68,10 @@ export default function Landing() {
 
   const doSignUp = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!acceptLegal) {
+      setErr(A.errConsent);
+      return;
+    }
     run("signup", async () => {
       const r = await authApi.signUp(signup);
       if ("needsNewPassword" in r) throw new Error(A.errFinishSetup);
@@ -144,8 +150,8 @@ export default function Landing() {
               <Link href="/dashboard" className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">{L.goInbox}</Link>
             ) : (
               <>
-                <button onClick={() => openForm("signin")} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">{L.signIn}</button>
-                <button onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700">{L.freeTrial}</button>
+                <button type="button" onClick={() => openForm("signin")} className="rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">{L.signIn}</button>
+                <button type="button" onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700">{L.freeTrial}</button>
               </>
             )}
           </div>
@@ -174,7 +180,7 @@ export default function Landing() {
             <ul className="mt-8 grid gap-4 sm:grid-cols-2">
               {L.outcomes.map((o) => (
                 <li key={o.t} className="flex gap-3">
-                  <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-700">✓</span>
+                  <span aria-hidden="true" className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-700">✓</span>
                   <div>
                     <p className="font-semibold text-slate-900">{o.t}</p>
                     <p className="mt-0.5 text-sm text-slate-600">{o.d}</p>
@@ -183,11 +189,11 @@ export default function Landing() {
               ))}
             </ul>
             <div className="mt-9 flex flex-wrap items-center gap-3">
-              <button onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white shadow-lg shadow-indigo-200 hover:bg-indigo-700">
+              <button type="button" onClick={() => openForm("signup")} className="rounded-lg bg-indigo-600 px-5 py-3 font-semibold text-white shadow-lg shadow-indigo-200 hover:bg-indigo-700">
                 {L.startFree}
               </button>
               {sandboxOn && (
-                <button onClick={() => sandbox("ADMIN")} disabled={!!busy}
+                <button type="button" onClick={() => sandbox("ADMIN")} disabled={!!busy}
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
                   {busy === "sandbox-ADMIN" && <Spinner />} {L.openSandbox}
                 </button>
@@ -198,7 +204,7 @@ export default function Landing() {
               {sandboxOn && (
                 <>
                   {" · "}
-                  <button onClick={() => sandbox("SPECIALIST")} disabled={!!busy} className="font-medium text-indigo-600 hover:underline disabled:opacity-60">
+                  <button type="button" onClick={() => sandbox("SPECIALIST")} disabled={!!busy} className="font-medium text-indigo-600 hover:underline disabled:opacity-60">
                     {busy === "sandbox-SPECIALIST" ? L.opening : L.sandboxSpecialist}
                   </button>
                 </>
@@ -212,8 +218,8 @@ export default function Landing() {
           <div ref={formRef} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-200/60">
             <div className="mb-5 grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-sm font-medium" role="tablist">
               {(["signin", "signup"] as Tab[]).map((tb) => (
-                <button key={tb} role="tab" aria-selected={tab === tb || (tb === "signin" && tab === "reset")} onClick={() => { setTab(tb); setErr(null); setErrCode(null); }}
-                  className={cx("rounded-md py-2", tab === tb || (tb === "signin" && tab === "reset") ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                <button key={tb} type="button" role="tab" aria-selected={tab === tb || (tb === "signin" && tab === "reset")} onClick={() => { setTab(tb); setErr(null); setErrCode(null); }}
+                  className={cx("rounded-md py-2", tab === tb || (tb === "signin" && tab === "reset") ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-800")}>
                   {tb === "signin" ? A.tabSignIn : A.tabSignUp}
                 </button>
               ))}
@@ -303,7 +309,27 @@ export default function Landing() {
                   <input required type="password" minLength={10} className={inputCls} autoComplete="new-password" value={signup.password}
                     onChange={(e) => setSignup({ ...signup, password: e.target.value })} />
                 </Field>
-                <button disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-2.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-70">
+                <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs leading-relaxed text-slate-600">
+                  <input
+                    required
+                    type="checkbox"
+                    checked={acceptLegal}
+                    onChange={(e) => setAcceptLegal(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-indigo-600"
+                  />
+                  <span>
+                    {A.consentA}
+                    <Link href="/legal/privacy" className="font-medium text-indigo-700 underline underline-offset-2 hover:text-indigo-800">
+                      {A.consentPrivacy}
+                    </Link>
+                    {A.consentB}
+                    <Link href="/legal/terms" className="font-medium text-indigo-700 underline underline-offset-2 hover:text-indigo-800">
+                      {A.consentTerms}
+                    </Link>
+                    {A.consentC}
+                  </span>
+                </label>
+                <button type="submit" disabled={!!busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-2.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-70">
                   {busy === "signup" ? <><Spinner /> {A.creating}</> : A.create}
                 </button>
                 <p className="text-center text-xs text-slate-500">{A.adminNote}</p>
@@ -378,7 +404,7 @@ export default function Landing() {
                 <p className="mt-2 text-3xl font-bold text-slate-900">{p.price}</p>
                 <p className="mt-1 text-sm text-slate-600">{p.unit}</p>
                 {p.cta && (
-                  <button onClick={() => openForm("signup")} className="mt-4 w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">{L.startFreeShort}</button>
+                  <button type="button" onClick={() => openForm("signup")} className="mt-4 w-full rounded-lg bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">{L.startFreeShort}</button>
                 )}
               </div>
             ))}
@@ -386,13 +412,7 @@ export default function Landing() {
         </div>
       </section>
 
-      <footer className="border-t border-slate-200 py-8">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-sm text-slate-500">
-          <Logo className="text-sm" />
-          <p>{L.footer}</p>
-          <a href="https://github.com/Nggerizo97/pqr-mpc-audit" className="text-slate-400 hover:text-slate-600">{L.openSource}</a>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

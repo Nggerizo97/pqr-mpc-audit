@@ -53,11 +53,10 @@ export function LegalBadge({ type }: { type?: LegalType }) {
 /** Conteo de días hábiles en Colombia hasta el vencimiento legal (Ley 1755/2015). */
 export function SlaBadge({ deadline, remaining, closed, paused, answered }: { deadline?: string; remaining: number; closed?: boolean; paused?: boolean; answered?: boolean }) {
   const { t } = useI18n();
-  if (!deadline) return <span className="text-xs text-slate-400">{t.sla.pending}</span>;
+  if (!deadline) return <span className="text-xs text-slate-500">{t.sla.pending}</span>;
   if (answered && !closed) {
     return (
       <span title={t.sla.answeredTitle} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-        <span aria-hidden>✓</span>
         {t.sla.answered(remaining, fmtDate(deadline))}
       </span>
     );
@@ -65,7 +64,6 @@ export function SlaBadge({ deadline, remaining, closed, paused, answered }: { de
   if (paused && !closed) {
     return (
       <span title={t.sla.pausedTitle} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-        <span aria-hidden>⏸</span>
         {t.sla.paused(remaining)}
       </span>
     );
@@ -86,7 +84,6 @@ export function SlaBadge({ deadline, remaining, closed, paused, answered }: { de
       : t.sla.left(remaining, fmtDate(deadline));
   return (
     <span title={t.sla.title} className={cx("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", tone)}>
-      <span aria-hidden>⏱</span>
       {label}
     </span>
   );
@@ -97,7 +94,7 @@ const pillColors = ["bg-indigo-500", "bg-teal-500", "bg-amber-500", "bg-rose-500
 /** Pastillas ponderadas de enrutamiento multiárea y barra apilada. */
 export function RoutingPills({ routing }: { routing: AreaWeight[] | null }) {
   const { t } = useI18n();
-  if (!routing?.length) return <span className="text-xs text-slate-400">{t.badges.notRouted}</span>;
+  if (!routing?.length) return <span className="text-xs text-slate-500">{t.badges.notRouted}</span>;
   return (
     <div className="space-y-1.5">
       <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
@@ -124,7 +121,7 @@ export function SecurityStatusBadge({ flags }: { flags: string[] }) {
   return (
     <div className="flex flex-wrap gap-1">
       {flags.map((f) => (
-        <span key={f} className="rounded-md bg-rose-50 px-2 py-0.5 font-mono text-[11px] text-rose-700 ring-1 ring-rose-200">⚠ {f}</span>
+        <span key={f} className="rounded-md bg-rose-50 px-2 py-0.5 font-mono text-[11px] font-medium text-rose-800 ring-1 ring-rose-200">{f}</span>
       ))}
     </div>
   );

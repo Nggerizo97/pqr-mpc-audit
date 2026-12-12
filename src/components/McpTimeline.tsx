@@ -37,17 +37,17 @@ export function McpTimeline({ traces }: { traces: McpTraceLog[] }) {
           const isOpen = open === t.id;
           return (
             <li key={t.id} className="rounded-lg border border-slate-200 bg-white">
-              <button onClick={() => setOpen(isOpen ? null : t.id)} className="flex w-full items-center gap-3 px-3 py-2 text-left">
-                <span className="w-5 shrink-0 text-xs font-semibold text-slate-400">{t.stepOrder}</span>
+              <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : t.id)} className="flex w-full items-center gap-3 px-3 py-2 text-left">
+                <span className="w-5 shrink-0 text-xs font-semibold text-slate-500">{t.stepOrder}</span>
                 <span className="w-56 shrink-0 truncate font-mono text-xs text-slate-800">{t.toolName}</span>
-                <span className="relative h-2.5 flex-1 rounded bg-slate-100">
+                <span aria-hidden="true" className="relative h-2.5 flex-1 rounded bg-slate-100">
                   <span
                     className={cx("absolute top-0 h-2.5 rounded", t.status === "SUCCESS" ? "bg-indigo-500" : "bg-rose-500")}
                     style={{ left: `${left}%`, width: `${width}%` }}
                   />
                 </span>
                 <span className="w-16 shrink-0 text-right font-mono text-xs text-slate-600">{t.latencyMs} ms</span>
-                <span className={cx("w-16 shrink-0 text-right text-[11px] font-semibold", t.status === "SUCCESS" ? "text-emerald-600" : "text-rose-600")}>
+                <span className={cx("w-16 shrink-0 text-right text-[11px] font-semibold", t.status === "SUCCESS" ? "text-emerald-700" : "text-rose-700")}>
                   {t.status === "SUCCESS" ? "OK" : "ERROR"}
                 </span>
               </button>

@@ -139,7 +139,7 @@ func SanitizePII(text string) string {
 }
 
 // MaskEmail keeps the first and last character of the local part and the TLD:
-// "ni_c_o1997@hotmail.com" -> "n***7@h******.com".
+// "carlos.mora97@empresa.co" -> "c***7@e******.co".
 func MaskEmail(email string) string {
 	local, domain, ok := strings.Cut(email, "@")
 	if !ok || local == "" || domain == "" {

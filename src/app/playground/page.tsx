@@ -20,26 +20,74 @@ export default function PlaygroundPage() {
   );
 }
 
+const INTAKE_CONSENT_KEY = "pqr.intakeConsent.v1";
+
 function TestConsole() {
   const { t } = useI18n();
   const P = t.playground;
   const [tab, setTab] = useState<"webhook" | "documents">("webhook");
+  const [consent, setConsent] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(INTAKE_CONSENT_KEY) === "1") {
+        setConsent(true); // eslint-disable-line react-hooks/set-state-in-effect
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
+  function updateConsent(checked: boolean) {
+    setConsent(checked);
+    try {
+      if (checked) window.sessionStorage.setItem(INTAKE_CONSENT_KEY, "1");
+      else window.sessionStorage.removeItem(INTAKE_CONSENT_KEY);
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">{P.title}</h1>
-          <p className="text-sm text-slate-500">{P.sub}</p>
+          <p className="text-sm text-slate-600">{P.sub}</p>
         </div>
         <div className="inline-flex rounded-lg bg-slate-100 p-1 text-sm font-medium" role="tablist">
           {([["webhook", P.tabWebhook], ["documents", P.tabDocs]] as const).map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-              className={cx("rounded-md px-3 py-1.5", tab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700")}>{l}</button>
+            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+              className={cx("rounded-md px-3 py-1.5", tab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-800")}>{l}</button>
           ))}
         </div>
       </div>
-      {tab === "webhook" ? <Playground /> : <DocumentUpload />}
+      {tab === "webhook"
+        ? <Playground consent={consent} onConsent={updateConsent} />
+        : <DocumentUpload consent={consent} onConsent={updateConsent} />}
     </div>
+  );
+}
+
+function IntakeConsentBox({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  const { t } = useI18n();
+  const P = t.playground;
+  return (
+    <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 h-4 w-4 shrink-0 accent-indigo-600"
+      />
+      <span>
+        {P.consentA}
+        <Link href="/legal/privacy" className="font-medium text-indigo-700 underline underline-offset-2 hover:text-indigo-800">
+          {P.consentLink}
+        </Link>
+        {P.consentB}
+      </span>
+    </label>
   );
 }
 
@@ -51,7 +99,7 @@ interface Shot {
   body: unknown;
 }
 
-function Playground() {
+function Playground({ consent, onConsent }: { consent: boolean; onConsent: (v: boolean) => void }) {
   const { t } = useI18n();
   const P = t.playground;
   const [tpl, setTpl] = useState(templates[0].id);
@@ -103,6 +151,10 @@ function Playground() {
 
   async function fire() {
     setErr(null);
+    if (!consent) {
+      setErr(P.errConsent);
+      return;
+    }
     let body: unknown;
     try {
       body = JSON.parse(payload);
@@ -134,12 +186,12 @@ function Playground() {
           <p className="text-sm text-slate-600">{P.simIntro}</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {templates.map((x) => (
-              <button key={x.id} onClick={() => pick(x.id)}
+              <button key={x.id} type="button" onClick={() => pick(x.id)}
                 className={cx("rounded-lg border p-3 text-left text-sm transition",
                   tpl === x.id ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-100" : "border-slate-200 hover:border-slate-300",
                   x.tone === "attack" && tpl !== x.id && "border-rose-200 bg-rose-50/40")}>
                 <p className="font-medium text-slate-900">{P.templates[x.id]?.title ?? x.title}</p>
-                <p className="mt-1 text-xs text-slate-500">{P.templates[x.id]?.hint ?? x.hint}</p>
+                <p className="mt-1 text-xs text-slate-600">{P.templates[x.id]?.hint ?? x.hint}</p>
               </button>
             ))}
           </div>
@@ -166,7 +218,7 @@ function Playground() {
 
       <div className="space-y-4">
         <Card title={P.requestTitle} actions={
-          <button onClick={fire} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+          <button type="button" onClick={fire} disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
             {busy ? <><Spinner /> {t.common.sending}</> : P.fire}
           </button>
         }>
@@ -179,7 +231,10 @@ function Playground() {
               className="h-4 w-4 shrink-0 accent-violet-600" />
           </label>
           <textarea value={payload} onChange={(e) => setPayload(e.target.value)} spellCheck={false} aria-label={P.payloadLabel}
-            className="h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[11px] leading-relaxed outline-none focus:border-indigo-500" />
+            className="h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[11px] leading-relaxed outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" />
+          <div className="mt-3">
+            <IntakeConsentBox checked={consent} onChange={(v) => { onConsent(v); if (v) setErr(null); }} />
+          </div>
           {err && <div className="mt-2"><Alert>{err}</Alert></div>}
         </Card>
 
@@ -233,16 +288,22 @@ interface UploadItem {
   phase: "signing" | "uploading" | "tracking" | "finished";
 }
 
-function DocumentUpload() {
+function DocumentUpload({ consent, onConsent }: { consent: boolean; onConsent: (v: boolean) => void }) {
   const { t } = useI18n();
   const P = t.playground;
   const [items, setItems] = useState<UploadItem[]>([]);
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const update = (name: string, patch: Partial<UploadItem>) =>
     setItems((xs) => xs.map((x) => (x.name === name && x.phase !== "finished" ? { ...x, ...patch } : x)));
 
   async function send(file: File) {
+    if (!consent) {
+      setErr(P.errConsent);
+      return;
+    }
+    setErr(null);
     const name = `${file.name} · ${fmtTime(new Date())}`;
     setItems((xs) => [{ name, size: file.size, phase: "signing" as const }, ...xs].slice(0, 10));
     if (file.size === 0 || file.size > MAX_BYTES) {
@@ -290,10 +351,19 @@ function DocumentUpload() {
             className={cx("flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition",
               drag ? "border-indigo-500 bg-indigo-50" : "border-slate-300 bg-slate-50 hover:border-slate-400")}>
             <input type="file" accept={ACCEPT} multiple className="sr-only" onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
-            <span className="text-3xl" aria-hidden>📄</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-8 w-8 text-slate-500" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="12" y1="18" x2="12" y2="12" />
+              <polyline points="9 15 12 12 15 15" />
+            </svg>
             <span className="mt-2 font-medium text-slate-800">{P.drop}</span>
-            <span className="mt-1 text-xs text-slate-500">{P.dropHint}</span>
+            <span className="mt-1 text-xs text-slate-600">{P.dropHint}</span>
           </label>
+          <div className="mt-3">
+            <IntakeConsentBox checked={consent} onChange={(v) => { onConsent(v); if (v) setErr(null); }} />
+          </div>
+          {err && <div className="mt-2"><Alert>{err}</Alert></div>}
           <p className="mt-3 text-xs text-slate-500">{P.uploadNote}</p>
         </Card>
 
@@ -302,12 +372,12 @@ function DocumentUpload() {
             {samples.map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div>
-                  <p className="text-sm font-medium text-slate-900">{s.label} <span className="font-mono text-xs text-slate-400">{s.ext}</span></p>
-                  <p className="text-xs text-slate-500">{s.id === "meme" ? P.sampleMemeHint : s.id === "blank" ? P.sampleBlankHint : P.sampleHint}</p>
+                  <p className="text-sm font-medium text-slate-900">{s.label} <span className="font-mono text-xs text-slate-500">{s.ext}</span></p>
+                  <p className="text-xs text-slate-600">{s.id === "meme" ? P.sampleMemeHint : s.id === "blank" ? P.sampleBlankHint : P.sampleHint}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <button onClick={async () => download(await s.make())} className="rounded-md border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-50">{t.common.download}</button>
-                  <button disabled={!!busy} onClick={async () => { setBusy(s.id); try { await send(await s.make()); } finally { setBusy(null); } }}
+                  <button type="button" onClick={async () => download(await s.make())} className="rounded-md border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-50">{t.common.download}</button>
+                  <button type="button" disabled={!!busy} onClick={async () => { setBusy(s.id); try { await send(await s.make()); } finally { setBusy(null); } }}
                     className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-60">
                     {busy === s.id && <Spinner className="h-3 w-3" />} {t.common.send}
                   </button>
@@ -345,8 +415,8 @@ function UploadRow({ item }: { item: UploadItem }) {
         {steps.map((s) => (
           <li key={s.key} className={cx("flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium",
             s.state === "done" ? "bg-emerald-50 text-emerald-800" : s.state === "active" ? "bg-indigo-50 text-indigo-700"
-              : s.state === "failed" ? "bg-rose-50 text-rose-700" : "bg-slate-50 text-slate-400")}>
-            <span aria-hidden>{s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "active" ? "…" : "○"}</span>
+              : s.state === "failed" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-600")}>
+            <span aria-hidden="true">{s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "active" ? "…" : "○"}</span>
             {stepLabel(t, s.key)}
           </li>
         ))}

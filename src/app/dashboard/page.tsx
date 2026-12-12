@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AppShell, Card, Modal, useMe } from "@/components/AppShell";
 import { LegalBadge, RoutingPills, SecurityStatusBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { McpTimeline } from "@/components/McpTimeline";
-import { Alert } from "@/components/ui";
+import { Alert, inputCls, Skeleton } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { FINAL_STATUSES, RESPONSE_ISSUED } from "@/lib/types";
 import type { CaseNotice, CaseStatus, McpTraceLog, Notification, PqrCase } from "@/lib/types";
@@ -30,6 +30,16 @@ const filters: { k: FilterKey; match: (s: CaseStatus) => boolean }[] = [
 
 const isFinal = (s: CaseStatus) => FINAL_STATUSES.includes(s);
 const answered = (s: CaseStatus) => s === "PROPOSED_RESOLUTION" || s === "OBJECTED";
+const PAGE_SIZE = 20;
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(id);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 export default function DashboardPage() {
   return (
@@ -47,27 +57,55 @@ function Inbox() {
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKey>("ALL");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const debouncedQuery = useDebouncedValue(query, 300);
+  const inFlight = useRef(false);
 
   const load = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
-      const r = await api.listCases();
+      const r = await api.listCases({ limit: 200 });
       setCases(r.items);
       setSelected((cur) => cur ?? r.items[0]?.id ?? null);
     } finally {
+      inFlight.current = false;
       setLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    load();
-    const timer = setInterval(() => load().catch(() => {}), 3000);
+    void load().catch(() => {});
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load().catch(() => {});
+    }, 3000);
     return () => clearInterval(timer);
   }, [load]);
 
   const visible = useMemo(() => {
     const f = filters.find((x) => x.k === filter) ?? filters[0];
-    return cases.filter((c) => f.match(c.status));
-  }, [cases, filter]);
+    const q = debouncedQuery.trim().toLowerCase();
+    return cases.filter((c) => {
+      if (!f.match(c.status)) return false;
+      if (!q) return true;
+      const areas = (c.areaRouting ?? []).map((r) => r.area.toLowerCase()).join(" ");
+      return (
+        c.radicadoNumber.toLowerCase().includes(q) ||
+        c.subject.toLowerCase().includes(q) ||
+        (c.customerRef ?? "").toLowerCase().includes(q) ||
+        (c.remitterNameMasked ?? "").toLowerCase().includes(q) ||
+        areas.includes(q)
+      );
+    });
+  }, [cases, filter, debouncedQuery]);
+
+  const maxPage = Math.max(0, Math.ceil(visible.length / PAGE_SIZE) - 1);
+  const safePage = Math.min(page, maxPage);
+  const pageItems = useMemo(
+    () => visible.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
+    [visible, safePage],
+  );
   const counts = useMemo(() => {
     const m: Record<string, number> = {};
     filters.forEach((f) => (m[f.k] = cases.filter((c) => f.match(c.status)).length));
@@ -79,36 +117,71 @@ function Inbox() {
     <div className="space-y-4">
       <WelcomeBanner company={me?.tenant.companyName} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={D.statOpen} value={cases.filter((c) => !isFinal(c.status)).length} />
-        <Stat label={D.statReview} value={(counts.READY_FOR_REVIEW ?? 0) + (counts.OBJECTED ?? 0)} tone={counts.OBJECTED ? "amber" : "indigo"} />
-        <Stat label={D.statRisk} value={atRisk} tone={atRisk ? "rose" : undefined} />
+        <Stat label={D.statOpen} value={cases.filter((c) => !isFinal(c.status)).length} loading={!loaded} />
+        <Stat label={D.statReview} value={(counts.READY_FOR_REVIEW ?? 0) + (counts.OBJECTED ?? 0)} tone={counts.OBJECTED ? "amber" : "indigo"} loading={!loaded} />
+        <Stat label={D.statRisk} value={atRisk} tone={atRisk ? "rose" : undefined} loading={!loaded} />
         <Stat label={D.statRejected} value={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0)}
-          tone={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0) ? "amber" : undefined} />
+          tone={(counts.REJECTED_SECURITY ?? 0) + (counts.REJECTED_IRRELEVANT ?? 0) ? "amber" : undefined} loading={!loaded} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
         <Card title={isAdmin ? D.queue : D.myArea(me?.user.areaName)}
           actions={isAdmin ? <Link href="/playground" className="text-xs font-medium text-indigo-600 hover:underline">{D.sendTest}</Link> : undefined} className="lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)] lg:overflow-hidden">
-          <div className="-mx-4 -mt-4 mb-3 flex gap-1 overflow-x-auto border-b border-slate-100 px-3 py-2">
-            {filters.map((f) => (
-              <button key={f.k} onClick={() => setFilter(f.k)}
-                className={cx("whitespace-nowrap rounded-full px-2.5 py-1 text-xs", filter === f.k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>
-                {D.filters[f.k]} <span className="opacity-60">{counts[f.k] ?? 0}</span>
-              </button>
-            ))}
+          <div className="-mx-4 -mt-4 border-b border-slate-100 px-3 py-2">
+            <div className="relative mb-2">
+              <input
+                type="search"
+                value={query}
+                aria-label={D.searchAria}
+                placeholder={D.searchPh}
+                onChange={(e) => { setQuery(e.target.value); setPage(0); }}
+                className={cx(inputCls, "py-1.5 pr-16 text-xs")}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => { setQuery(""); setPage(0); }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  {D.clearSearch}
+                </button>
+              )}
+            </div>
+            <div className="flex gap-1 overflow-x-auto pb-0.5">
+              {filters.map((f) => (
+                <button key={f.k} type="button" onClick={() => { setFilter(f.k); setPage(0); }}
+                  className={cx("whitespace-nowrap rounded-full px-2.5 py-1 text-xs", filter === f.k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>
+                  {D.filters[f.k]} <span className="opacity-70">{counts[f.k] ?? 0}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <ul className="-mx-4 -mb-4 max-h-[60vh] divide-y divide-slate-100 overflow-y-auto lg:max-h-[calc(100%-2.5rem)]">
-            {!loaded && <li className="p-4 text-sm text-slate-500">{t.common.loading}</li>}
+          <ul aria-busy={!loaded} className="-mx-4 max-h-[55vh] divide-y divide-slate-100 overflow-y-auto lg:max-h-[calc(100%-7.5rem)]">
+            {!loaded && [0, 1, 2, 3, 4].map((k) => (
+              <li key={k} className="space-y-2 px-4 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton className="h-3.5 w-28" />
+                  <Skeleton className="h-5 w-24 rounded-full" />
+                </div>
+                <Skeleton className="h-4 w-4/5" />
+                <div className="flex gap-2">
+                  <Skeleton className="h-4 w-16" />
+                  <Skeleton className="h-4 w-24" />
+                </div>
+              </li>
+            ))}
             {loaded && visible.length === 0 && (
               <li className="p-6 text-center text-sm text-slate-500">
-                {isAdmin
-                  ? <>{D.emptyAdminA}<Link className="text-indigo-600 underline" href="/playground">{D.emptyAdminLink}</Link>{D.emptyAdminB}</>
-                  : D.emptySpecialist}
+                {debouncedQuery.trim()
+                  ? D.noSearchMatches
+                  : isAdmin
+                    ? <>{D.emptyAdminA}<Link className="text-indigo-600 underline" href="/playground">{D.emptyAdminLink}</Link>{D.emptyAdminB}</>
+                    : D.emptySpecialist}
               </li>
             )}
-            {visible.map((c) => (
+            {pageItems.map((c) => (
               <li key={c.id}>
-                <button onClick={() => setSelected(c.id)} className={cx("w-full px-4 py-3 text-left hover:bg-slate-50", selected === c.id && "bg-indigo-50/60")}>
+                <button type="button" onClick={() => setSelected(c.id)} className={cx("w-full px-4 py-3 text-left hover:bg-slate-50", selected === c.id && "bg-indigo-50/60")}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs text-slate-500">{c.radicadoNumber}</span>
                     <StatusBadge status={c.status} />
@@ -127,20 +200,71 @@ function Inbox() {
               </li>
             ))}
           </ul>
+          {visible.length > PAGE_SIZE && (
+            <div className="-mx-4 -mb-4 mt-2 flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-3 py-2 text-xs text-slate-600">
+              <span>{D.pageInfo(safePage * PAGE_SIZE + 1, Math.min((safePage + 1) * PAGE_SIZE, visible.length), visible.length)}</span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage === 0}
+                  onClick={() => setPage((p) => Math.max(0, Math.min(p, maxPage) - 1))}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {D.prevPage}
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= maxPage}
+                  onClick={() => setPage((p) => Math.min(maxPage, p + 1))}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  {D.nextPage}
+                </button>
+              </div>
+            </div>
+          )}
         </Card>
 
-        {selected ? <CaseDetail key={selected} id={selected} onChanged={load} /> : <Card><p className="text-sm text-slate-500">{D.selectCase}</p></Card>}
+        {!loaded && !selected ? <CaseDetailSkeleton label={D.loadingCase} /> : selected ? <CaseDetail key={selected} id={selected} onChanged={load} /> : <Card><p className="text-sm text-slate-500">{D.selectCase}</p></Card>}
       </div>
     </div>
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone?: "indigo" | "rose" | "amber" }) {
+function Stat({ label, value, tone, loading }: { label: string; value: number; tone?: "indigo" | "rose" | "amber"; loading?: boolean }) {
   const c = tone === "indigo" ? "text-indigo-700" : tone === "rose" ? "text-rose-700" : tone === "amber" ? "text-amber-700" : "text-slate-900";
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className={cx("mt-1 text-2xl font-semibold", c)}>{value}</p>
+      <p className="text-xs text-slate-600">{label}</p>
+      {loading ? <Skeleton className="mt-2 h-7 w-12" /> : <p className={cx("mt-1 text-2xl font-semibold tabular-nums", c)}>{value}</p>}
+    </div>
+  );
+}
+
+function CaseDetailSkeleton({ label }: { label: string }) {
+  return (
+    <div aria-busy="true" aria-label={label} className="min-w-0 space-y-4">
+      <Card>
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-5 w-28 rounded-full" />
+          </div>
+          <Skeleton className="h-6 w-3/4" />
+          <Skeleton className="h-4 w-1/2" />
+          <div className="grid gap-4 pt-2 md:grid-cols-2">
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+          </div>
+          <Skeleton className="h-16 rounded-lg" />
+        </div>
+      </Card>
+      <Card>
+        <div className="space-y-2.5">
+          <Skeleton className="h-4 w-44" />
+          <Skeleton className="h-64 rounded-lg" />
+        </div>
+      </Card>
     </div>
   );
 }
@@ -153,6 +277,11 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
   const [traces, setTraces] = useState<McpTraceLog[]>([]);
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  const markDirty = (v: boolean) => {
+    dirtyRef.current = v;
+    setDirty(v);
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -163,34 +292,39 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       api.getCase(id).then((r) => {
         setC(r.case);
         setTraces(r.traces);
-        // Mientras sea editable (primera respuesta o respuesta complementaria de 2.ª revisión) muestra el borrador de trabajo.
         const editing = r.case.status === "READY_FOR_REVIEW" || (r.case.status === "OBJECTED" && !r.case.secondReviewCompleted);
-        setDraft((d) => (dirty ? d : editing ? r.case.draftResponse || r.case.finalResponse || "" : r.case.finalResponse || r.case.draftResponse || ""));
+        setDraft((d) => (dirtyRef.current ? d : editing ? r.case.draftResponse || r.case.finalResponse || "" : r.case.finalResponse || r.case.draftResponse || ""));
       }),
-    [id, dirty],
+    [id],
   );
 
   useEffect(() => {
-    load().catch(() => {});
+    void load().catch(() => {});
   }, [load]);
   useEffect(() => {
     if (c && (c.status === "RECEIVED" || c.status === "ANALYZING")) {
-      const timer = setInterval(() => load().catch(() => {}), 1000);
+      const timer = setInterval(() => {
+        if (document.visibilityState === "visible") void load().catch(() => {});
+      }, 1000);
       return () => clearInterval(timer);
     }
     if (c && c.status === "OBJECTED" && !c.objectionReview) {
-      const t = setInterval(() => load().catch(() => {}), 3000);
+      const t = setInterval(() => {
+        if (document.visibilityState === "visible") void load().catch(() => {});
+      }, 3000);
       const stop = setTimeout(() => clearInterval(t), 120_000);
       return () => { clearInterval(t); clearTimeout(stop); };
     }
     if (c && RESPONSE_ISSUED.includes(c.status) && c.notificationStatus === "QUEUED") {
-      const t = setInterval(() => load().catch(() => {}), 3000);
+      const t = setInterval(() => {
+        if (document.visibilityState === "visible") void load().catch(() => {});
+      }, 3000);
       const stop = setTimeout(() => clearInterval(t), 120_000);
       return () => { clearInterval(t); clearTimeout(stop); };
     }
   }, [c, load]);
 
-  if (!c) return <Card><p className="text-sm text-slate-500">{D.loadingCase}</p></Card>;
+  if (!c) return <CaseDetailSkeleton label={D.loadingCase} />;
 
   const routed = (c.areaRouting ?? []).map((r) => ({ r, area: areas.find((a) => a.id === r.areaId) }));
   const flags = c.securityFlags ?? [];
@@ -202,7 +336,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
     setBusy("save");
     try {
       await api.saveDraft(id, draft);
-      setDirty(false);
+      markDirty(false);
       setMsg({ ok: true, t: D.draftSaved });
     } catch (e) {
       setMsg({ ok: false, t: errorText(e) });
@@ -217,7 +351,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       if (secondReview) {
         const r = await api.secondReview(id, draft);
         setC(r.case);
-        setDirty(false);
+        markDirty(false);
         setConfirm(false);
         setMsg({ ok: true, t: D.secondReviewDone });
         onChanged();
@@ -226,7 +360,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       const r = await api.approve(id, draft);
       setC(r.case);
       setNotification(r.notification);
-      setDirty(false);
+      markDirty(false);
       setConfirm(false);
       const n = r.notification;
       const errs = n.errors ?? [];
@@ -259,13 +393,13 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
               <LegalBadge type={c.legalType} />
             </div>
             <h1 className="mt-1 text-lg font-semibold text-slate-900">{c.subject}</h1>
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-slate-600">
               {c.isAnonymous ? (
                 <span title={D.anonTitle}>
-                  🕶 {c.remitterNameMasked && c.remitterNameMasked !== D.anonymousName ? D.anonNoEmail(c.remitterNameMasked) : D.anonPetition}
+                  {c.remitterNameMasked && c.remitterNameMasked !== D.anonymousName ? D.anonNoEmail(c.remitterNameMasked) : D.anonPetition}
                 </span>
               ) : (
-                <span title={D.piiTitle}>🔒 {c.remitterNameMasked} &lt;{c.remitterEmailMasked}&gt;</span>
+                <span title={D.piiTitle}>{c.remitterNameMasked} &lt;{c.remitterEmailMasked}&gt;</span>
               )}{" "}
               {c.customerRef && <>· {D.customer} <span className="font-mono">{c.customerRef}</span></>} · {D.filedOn(fmtDateTime(c.createdAt))}
             </p>
@@ -299,9 +433,9 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
           </div>
         )}
         <details className="mt-3">
-          <summary className="cursor-pointer text-xs font-medium text-slate-500">{D.originalMessage}{attachments.length ? ` · ${D.attachments(attachments.length)}` : ""}</summary>
+          <summary className="cursor-pointer text-xs font-medium text-slate-600">{D.originalMessage}{attachments.length ? ` · ${D.attachments(attachments.length)}` : ""}</summary>
           <p className="mt-2 whitespace-pre-wrap rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-700">{c.rawBody}</p>
-          {attachments.map((k) => <p key={k} className="mt-1 font-mono text-[11px] text-slate-500">📎 {k}</p>)}
+          {attachments.map((k) => <p key={k} className="mt-1 font-mono text-[11px] text-slate-600">{k}</p>)}
         </details>
       </Card>
 
@@ -339,8 +473,8 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
               {c.closureReason === "SECOND_REVIEW" ? D.issuedBy(fmtDateTime(c.closedAt!), c.closedByLabel) : D.approvedBy(fmtDateTime(c.proposedAt ?? c.closedAt!), c.closedByLabel)}
             </span>
           )}>
-          <textarea value={draft} readOnly={!editable} onChange={(e) => { setDraft(e.target.value); setDirty(true); }}
-            className={cx("h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[13px] leading-relaxed outline-none focus:border-indigo-500", !editable && "bg-slate-50")} />
+          <textarea value={draft} readOnly={!editable} aria-label={D.draftEditable} onChange={(e) => { setDraft(e.target.value); markDirty(true); }}
+            className={cx("h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[13px] leading-relaxed outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100", !editable && "bg-slate-50")} />
           {editable && (
             <p className="mt-2 text-xs text-slate-500">
               <code className="rounded bg-slate-100 px-1">[[REMITENTE]]</code>{D.placeholderNote}
@@ -348,10 +482,10 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
           )}
           {editable && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button onClick={saveDraft} disabled={!!busy || !dirty} className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50">
+              <button type="button" onClick={saveDraft} disabled={!!busy || !dirty} className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50">
                 {busy === "save" ? t.common.saving : D.saveDraft}
               </button>
-              <button onClick={() => setConfirm(true)} disabled={!!busy || draft.trim().length < (secondReview ? 40 : 20)}
+              <button type="button" onClick={() => setConfirm(true)} disabled={!!busy || draft.trim().length < (secondReview ? 40 : 20)}
                 className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
                 {secondReview ? D.issueSupplemental : D.approveSend}
               </button>
@@ -381,13 +515,13 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
         <p className="text-sm text-slate-600">
           {secondReview ? D.confirmSecondBody(c.radicadoNumber) : D.confirmApproveBody(c.radicadoNumber)}
         </p>
-        <ul className="mt-3 space-y-1 text-sm">
-          <li>📨 {D.petitioner} {c.isAnonymous ? <b>{D.petitionerAnon}</b> : <b>{c.remitterEmailMasked}</b>}</li>
-          {routed.map(({ r, area }) => <li key={r.areaId}>🗂 {r.area}{area ? <>: <b>{area.specialistEmailMasked}</b></> : D.areaMailbox}</li>)}
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-700">
+          <li>{D.petitioner} {c.isAnonymous ? <b>{D.petitionerAnon}</b> : <b>{c.remitterEmailMasked}</b>}</li>
+          {routed.map(({ r, area }) => <li key={r.areaId}>{r.area}{area ? <>: <b>{area.specialistEmailMasked}</b></> : D.areaMailbox}</li>)}
         </ul>
         <div className="mt-5 flex justify-end gap-2">
-          <button onClick={() => setConfirm(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
-          <button onClick={approve} disabled={busy === "approve"} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+          <button type="button" onClick={() => setConfirm(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
+          <button type="button" onClick={approve} disabled={busy === "approve"} className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
             {busy === "approve" ? t.common.sending : secondReview ? D.issueAndClose : D.approveAndSend}
           </button>
         </div>
@@ -410,7 +544,7 @@ function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: 
         <span className={cx("text-xs", tone)}>
           {label} · {fmtDateTime(n.at)}{attempts > 1 ? D.attempts(attempts) : ""}
           {onResend && (
-            <button onClick={onResend} disabled={busy} className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">
+            <button type="button" onClick={onResend} disabled={busy} className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">
               {busy ? t.common.sending : t.common.resend}
             </button>
           )}
@@ -475,7 +609,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
                 <span className={cx("text-xs", c.notificationStatus === "SENT" ? "text-emerald-700" : c.notificationStatus === "FAILED" ? "text-rose-700" : "text-amber-700")}>
                   {c.notificationStatus === "SENT" ? D.emailed : c.notificationStatus === "FAILED" ? D.failed : c.notificationStatus === "PARTIAL" ? D.partial : t.common.sending}
                   {(c.notificationStatus === "FAILED" || (c.notificationStatus === "QUEUED" && !!issuedAt && now - new Date(issuedAt).getTime() > 120_000)) && (
-                    <button onClick={() => act("resend-close", () => api.resendCloseEmails(c.id))} disabled={busy === "resend-close"}
+                    <button type="button" onClick={() => act("resend-close", () => api.resendCloseEmails(c.id))} disabled={busy === "resend-close"}
                       className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">{busy === "resend-close" ? t.common.sending : t.common.resend}</button>
                   )}
                 </span>
@@ -500,12 +634,12 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
               className="mt-1 w-full rounded-md border border-amber-300 bg-white p-2 text-sm text-slate-800 outline-none focus:border-indigo-500" />
           </label>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button onClick={() => act("received", () => api.clarificationReceived(c.id, info))} disabled={!!busy || info.trim().length < 5}
+            <button type="button" onClick={() => act("received", () => api.clarificationReceived(c.id, info))} disabled={!!busy || info.trim().length < 5}
               className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
               {busy === "received" ? t.common.saving : D.recordInfo}
             </button>
             {respondByPassed ? (
-              <button onClick={() => setConfirmWithdraw(true)} disabled={!!busy}
+              <button type="button" onClick={() => setConfirmWithdraw(true)} disabled={!!busy}
                 className="rounded-md border border-rose-300 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50">
                 {D.closeWithdrawn}
               </button>
@@ -520,7 +654,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
         windowOpen ? (
           !asking ? (
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button onClick={() => setAsking(true)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              <button type="button" onClick={() => setAsking(true)} className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50">
                 {D.requestClarification}
               </button>
               <span className="text-xs text-slate-500">{D.clarifyAvailable(fmtDate(c.clarificationOpenUntil!))}</span>
@@ -533,11 +667,11 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
                   className="mt-1 w-full rounded-md border border-slate-300 p-2 text-sm outline-none focus:border-indigo-500" />
               </label>
               <div className="mt-2 flex gap-2">
-                <button onClick={() => act("ask", () => api.requestClarification(c.id, message))} disabled={!!busy || message.trim().length < 20}
+                <button type="button" onClick={() => act("ask", () => api.requestClarification(c.id, message))} disabled={!!busy || message.trim().length < 20}
                   className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
                   {busy === "ask" ? t.common.sending : D.sendRequest}
                 </button>
-                <button onClick={() => setAsking(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
+                <button type="button" onClick={() => setAsking(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
               </div>
             </div>
           )
@@ -562,8 +696,8 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
       <Modal open={confirmWithdraw} onClose={() => setConfirmWithdraw(false)} title={D.withdrawTitle}>
         <p className="text-sm text-slate-600">{D.withdrawBody(c.radicadoNumber)}</p>
         <div className="mt-5 flex justify-end gap-2">
-          <button onClick={() => setConfirmWithdraw(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
-          <button onClick={() => act("withdraw", () => api.withdraw(c.id))} disabled={busy === "withdraw"}
+          <button type="button" onClick={() => setConfirmWithdraw(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
+          <button type="button" onClick={() => act("withdraw", () => api.withdraw(c.id))} disabled={busy === "withdraw"}
             className="rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
             {busy === "withdraw" ? D.closing : D.closeAsWithdrawn}
           </button>
@@ -607,7 +741,7 @@ function ConformityPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
             <b>{c.conformityDeadline ? fmtDateTime(c.conformityDeadline) : "—"}</b>{D.conformityAuto}
           </p>
           {expired && (
-            <button onClick={finalize} disabled={busy} className="mt-2 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+            <button type="button" onClick={finalize} disabled={busy} className="mt-2 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
               {busy ? D.closing : D.closeNow}
             </button>
           )}
@@ -639,7 +773,7 @@ function ConformityPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
         </div>
       )}
 
-      {c.closureReason && <p className="mt-3 text-sm text-emerald-800">✓ {D.closure[c.closureReason]} {c.closedAt && <span className="text-xs text-slate-500">({fmtDateTime(c.closedAt)})</span>}</p>}
+      {c.closureReason && <p className="mt-3 text-sm font-medium text-emerald-800">{D.closure[c.closureReason]} {c.closedAt && <span className="font-normal text-xs text-slate-500">({fmtDateTime(c.closedAt)})</span>}</p>}
 
       {prior.length > 0 && (
         <details className="mt-3">
@@ -682,7 +816,7 @@ function WelcomeBanner({ company }: { company?: string }) {
           <p className="mt-0.5">{D.welcomeNoTrialA}<Link href="/billing" className="underline">{t.shell.nav.billing}</Link>.</p>
         )}
       </div>
-      <button onClick={() => setKind(null)} aria-label={t.common.close} className="text-lg leading-none opacity-60 hover:opacity-100">×</button>
+      <button type="button" onClick={() => setKind(null)} aria-label={t.common.close} className="rounded px-1 text-lg leading-none opacity-70 hover:opacity-100">×</button>
     </div>
   );
 }
