@@ -505,7 +505,7 @@ function Jurisdictions() {
         <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs text-slate-700">
           {J.contributeSteps.map((step) => <li key={step}>{step}</li>)}
         </ol>
-        <p className="mt-2 text-xs text-slate-700">{J.contributeCta(t.footer.contactEmail)}</p>
+        <p className="mt-2 text-xs text-slate-700">{J.contributeCta}</p>
         <p className="mt-1 text-[11px] text-slate-500">{J.disclaimer}</p>
       </div>
     </Card>
