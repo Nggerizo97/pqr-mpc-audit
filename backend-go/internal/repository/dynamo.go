@@ -593,6 +593,7 @@ func (s *DynamoStore) queryFacts(ctx context.Context, index string) func(tenantI
 	}
 }
 
+// shortcut: the projection list is duplicated in amplify/data/resource.ts; a new KPI attribute means recreating the index.
 // ListCaseFacts reads the lean byTenantKpi index. While that index is being
 // created or backfilled (first deploy) the query fails, and it falls back to the
 // byTenant index with the same projection: correct, only more read units.

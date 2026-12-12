@@ -31,7 +31,7 @@ function ago(iso: string, now: number): string {
 
 /** Compliance colour: legal terms are a hard obligation, so anything under 90 % is a warning. */
 const complianceTone = (r: number | null) =>
-  r === null ? "text-slate-400" : r >= 0.9 ? "text-emerald-700" : r >= 0.75 ? "text-amber-700" : "text-rose-700";
+  r === null ? "text-slate-500" : r >= 0.9 ? "text-emerald-700" : r >= 0.75 ? "text-amber-700" : "text-rose-700";
 
 function Analytics() {
   const { t } = useI18n();
@@ -115,10 +115,10 @@ function Analytics() {
 
 /** Objections: lower is better (0 % is good news, above 20 % deserves attention). */
 const objectionTone = (r: number | null) =>
-  r === null ? "text-slate-400" : r <= 0.1 ? "text-emerald-700" : r <= 0.2 ? "text-amber-700" : "text-rose-700";
+  r === null ? "text-slate-500" : r <= 0.1 ? "text-emerald-700" : r <= 0.2 ? "text-amber-700" : "text-rose-700";
 
 function Rate({ t, r, n, d, tone = complianceTone }: { t: Dict; r: number | null; n: number; d: number; tone?: (r: number | null) => string }) {
-  if (r === null) return <span className="text-slate-400" title={t.analytics.naTitle}>{t.analytics.na}</span>;
+  if (r === null) return <span className="text-slate-500" title={t.analytics.naTitle}>{t.analytics.na}</span>;
   return (
     <span className="whitespace-nowrap">
       <span className={cx("font-semibold", tone(r))}>{pct(r)}</span>
@@ -152,12 +152,12 @@ function Overview({ t, s }: { t: Dict; s: KpiStats }) {
           value={s.complianceRate === null ? <span title={A.naTitle}>{A.na}</span> : pct(s.complianceRate)}
           sub={T.complianceSub(s.answeredOnTime, s.complianceBase)} />
         <Tile label={T.resolution}
-          value={s.avgResolutionDays === null ? <span className="text-slate-400" title={A.naTitle}>{A.na}</span> : A.days(num(s.avgResolutionDays))}
+          value={s.avgResolutionDays === null ? <span className="text-slate-500" title={A.naTitle}>{A.na}</span> : A.days(num(s.avgResolutionDays))}
           sub={s.medianResolutionDays === null ? undefined : T.resolutionSub(A.days(num(s.medianResolutionDays)))} />
         <Tile label={T.pending} value={s.pending} sub={T.pendingSub(s.awaitingInfo, s.secondReviewPending)} />
         <Tile label={T.overdue} value={s.overdue} tone={s.overdue > 0 ? "text-rose-700" : undefined} sub={T.overdueSub} />
         <Tile label={T.objection} tone={s.objectionRate === null ? undefined : objectionTone(s.objectionRate)}
-          value={s.objectionRate === null ? <span className="text-slate-400" title={A.naTitle}>{A.na}</span> : pct(s.objectionRate)}
+          value={s.objectionRate === null ? <span className="text-slate-500" title={A.naTitle}>{A.na}</span> : pct(s.objectionRate)}
           sub={T.objectionSub(s.objected, s.proposed)} />
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600">
@@ -176,15 +176,15 @@ const td = "px-3 py-2 align-top";
 function MetricCells({ t, s, active, pii = true }: { t: Dict; s: KpiStats; active: KpiMetric[]; pii?: boolean }) {
   const A = t.analytics;
   const on = (m: KpiMetric) => active.includes(m);
-  const off = <span className="text-slate-300" title={A.disabledTitle}>{A.disabled}</span>;
+  const off = <span className="text-slate-500" title={A.disabledTitle}>{A.disabled}</span>;
   return (
     <>
       <td className={td}>{on("deadline_compliance") ? <Rate t={t} r={s.complianceRate} n={s.answeredOnTime} d={s.complianceBase} /> : off}</td>
       <td className={cx(td, "whitespace-nowrap")}>
-        {on("resolution_time") ? (s.avgResolutionDays === null ? <span className="text-slate-400" title={A.naTitle}>{A.na}</span> : A.days(num(s.avgResolutionDays))) : off}
+        {on("resolution_time") ? (s.avgResolutionDays === null ? <span className="text-slate-500" title={A.naTitle}>{A.na}</span> : A.days(num(s.avgResolutionDays))) : off}
       </td>
       <td className={cx(td, "whitespace-nowrap")}>
-        {on("pending_backlog") ? <>{s.pending} <span className={cx("text-xs", s.overdue > 0 ? "font-semibold text-rose-700" : "text-slate-400")}>({s.overdue})</span></> : off}
+        {on("pending_backlog") ? <>{s.pending} <span className={cx("text-xs", s.overdue > 0 ? "font-semibold text-rose-700" : "text-slate-500")}>({s.overdue})</span></> : off}
       </td>
       <td className={td}>{on("objection_rate") ? <Rate t={t} r={s.objectionRate} n={s.objected} d={s.proposed} tone={objectionTone} /> : off}</td>
       <td className={td}>{on("reopened_cases") ? s.reopenEvents : off}</td>
@@ -234,7 +234,7 @@ function Departments({ t, view }: { t: Dict; view: KpiView }) {
                 </th>
                 <td className={td}>
                   <span className="font-semibold">{d.stats.total}</span>
-                  {d.stats.rejected > 0 && <span className="ml-1 text-[11px] text-slate-400">+{d.stats.rejected}</span>}
+                  {d.stats.rejected > 0 && <span className="ml-1 text-[11px] text-slate-500">+{d.stats.rejected}</span>}
                 </td>
                 <MetricCells t={t} s={d.stats} active={d.activeKpis} />
               </tr>
@@ -326,7 +326,7 @@ function Definitions({ t, packId }: { t: Dict; packId: string }) {
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-xs text-slate-400">{A.pack(packId)} · {A.refreshHint}</p>
+      <p className="mt-3 text-xs text-slate-500">{A.pack(packId)} · {A.refreshHint}</p>
     </details>
   );
 }

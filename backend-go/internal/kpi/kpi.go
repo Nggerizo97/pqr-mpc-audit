@@ -79,7 +79,8 @@ type Window string
 const (
 	Window30d Window = "30d"
 	Window90d Window = "90d"
-	WindowAll Window = "all" // every case still retained (closed cases expire after CASE_RETENTION_DAYS)
+	// shortcut: "all" reaches back only as far as CASE_RETENTION_DAYS; add monthly count rollups if trends must outlive cases.
+	WindowAll Window = "all"
 )
 
 // Windows lists the supported periods.

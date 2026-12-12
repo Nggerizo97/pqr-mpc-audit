@@ -376,7 +376,7 @@ function AreaKpis({ area, onSaved, report }: { area: DepartmentArea; onSaved: ()
           const on = active.includes(m);
           return (
             <button key={m} type="button" aria-pressed={on} onClick={() => toggle(m)} title={t.analytics.defs[m]}
-              className={cx("rounded-full border px-2.5 py-0.5 text-xs", on ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-400 line-through")}>
+              className={cx("rounded-full border px-2.5 py-0.5 text-xs", on ? "border-indigo-200 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-500 line-through")}>
               {t.analytics.metrics[m]}
             </button>
           );
@@ -434,7 +434,7 @@ function Jurisdictions() {
               <div className="rounded-md border border-slate-200 px-3 py-2 text-xs">
                 <div className="font-semibold text-slate-700">{J.approvedBy}</div>
                 <div className="text-slate-600">{active.governance.approved_by ?? "—"}</div>
-                <div className="text-slate-400">{active.governance.approved_on}</div>
+                <div className="text-slate-500">{active.governance.approved_on}</div>
               </div>
             </div>
           </div>
@@ -451,7 +451,7 @@ function Jurisdictions() {
                     <tr key={p.id}>
                       <th scope="row" className="px-4 py-2 text-left font-medium text-slate-800">
                         {lang === "en" && p.name_en ? p.name_en : p.name}
-                        <span className="block font-mono text-[10px] font-normal text-slate-400">{p.id}</span>
+                        <span className="block font-mono text-[10px] font-normal text-slate-500">{p.id}</span>
                       </th>
                       <td className="whitespace-nowrap px-3 py-2 text-slate-700" title={p.term_note}>
                         {t.analytics.termDays(p.statutory_business_days)}
