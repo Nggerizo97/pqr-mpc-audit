@@ -56,7 +56,7 @@ This document codifies the engineering, security, legal-compliance, and UI/UX ru
 4. **XSS, Header Injection & Email Compliance:**
    - Render Markdown through `src/components/Markdown.tsx` (React elements only, never `dangerouslySetInnerHTML`; allowlist `http:` and `https:` URLs only).
    - Strip CR/LF and control characters (`security.CleanSingleLine`) on email subjects/names, and substitute HTML-escaped `remitterName` **after** Markdown-to-HTML rendering.
-   - Keep statutory transactional + Habeas Data footers on petitioner PQR emails and admin inbox-preference notes on internal department alert emails (`SPECIALIST_AUDIT`, `SPECIALIST_OBJECTION`).
+   - Keep statutory transactional + Habeas Data footers on petitioner PQR emails and admin inbox-preference notes on internal department alert emails (`SPECIALIST_AUDIT`, `SPECIALIST_OBJECTION`, `SPECIALIST_SLA_ALERT`).
 5. **Optimistic Concurrency & Least-Privilege Infra:**
    - Guard all DynamoDB state transitions and notification claims (`SENDING`) with conditional writes (`expectedStatus` / version checks) so concurrent clicks or retries are idempotent.
    - Scope IAM policies in `amplify/` to explicit table, bucket, KMS key, SSM parameter, Bedrock model/guardrail, and SES ARNs—avoid wildcard `Resource: "*"` grants.

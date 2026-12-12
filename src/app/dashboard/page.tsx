@@ -68,7 +68,9 @@ function Inbox() {
     try {
       const r = await api.listCases({ limit: 200 });
       setCases(r.items);
-      setSelected((cur) => cur ?? r.items[0]?.id ?? null);
+      // Deep link from the SLA reminder email: /dashboard?case=<id> (only cases this user can see).
+      const linked = new URLSearchParams(window.location.search).get("case");
+      setSelected((cur) => cur ?? (r.items.some((c) => c.id === linked) ? linked : r.items[0]?.id) ?? null);
     } finally {
       inFlight.current = false;
       setLoaded(true);
@@ -535,8 +537,8 @@ function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: 
   const { t } = useI18n();
   const D = t.dashboard;
   const tone = n.status === "SENT" ? "text-emerald-700" : n.status === "FAILED" ? "text-rose-700" : "text-amber-700";
-  const label = n.status === "SENT" ? D.emailed : n.status === "FAILED" ? D.failed
-    : n.kind === "OBJECTION_ALERT" ? D.skippedArea : D.skippedPetitioner;
+  const label = n.status === "SENT" ? D.emailed : n.status === "FAILED" ? D.failed : n.status === "SKIPPED_SANDBOX" ? D.skippedSandbox
+    : n.kind === "OBJECTION_ALERT" || n.kind.startsWith("SLA_") ? D.skippedArea : D.skippedPetitioner;
   return (
     <li className="text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">

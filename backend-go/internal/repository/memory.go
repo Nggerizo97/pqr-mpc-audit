@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -480,6 +481,35 @@ func (s *MemoryStore) ListCaseFacts(_ context.Context, tenantID string) ([]domai
 		}
 	}
 	return out, nil
+}
+
+func (s *MemoryStore) ListSlaCandidates(_ context.Context) ([]domain.SlaCandidate, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := []domain.SlaCandidate{}
+	for _, c := range s.db.Cases {
+		if c.Status.SlaActionable() {
+			out = append(out, c.SlaCandidate())
+		}
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) ClaimSlaAlert(_ context.Context, tenantID, caseID string, status domain.CaseStatus, key string, blockers []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.db.Cases[caseID]
+	if !ok || c.TenantID != tenantID || c.Status != status {
+		return ErrConflict
+	}
+	for _, b := range append([]string{key}, blockers...) {
+		if slices.Contains(c.SlaAlertsSent, b) {
+			return ErrConflict
+		}
+	}
+	c.SlaAlertsSent = append(c.SlaAlertsSent, key)
+	c.Version++
+	return s.persist()
 }
 
 func (s *MemoryStore) GetKpiSnapshot(_ context.Context, tenantID string) ([]byte, time.Time, error) {

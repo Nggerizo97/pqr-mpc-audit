@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
@@ -134,6 +135,9 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 		return nil
 	}
 	tenant, _ := d.Store.GetTenant(ctx, tenantID)
+	if strings.HasPrefix(kind, NoticeSlaPrefix) {
+		return d.sendSlaAlert(ctx, c, tenant, kind)
+	}
 	if kind == domain.NoticeObjectionAlert {
 		return d.sendObjectionAlert(ctx, c, tenant.CompanyName)
 	}
@@ -203,8 +207,13 @@ func (d *Deps) ResendNotice(ctx context.Context, p auth.Principal, caseID, kind 
 	if e != nil {
 		return c, e
 	}
-	switch kind {
-	case domain.NoticeReceipt, domain.NoticeClarification, domain.NoticeWithdrawn, domain.NoticeObjectionAlert:
+	_, isSla := slaLevelOf(kind)
+	switch {
+	case kind == domain.NoticeReceipt, kind == domain.NoticeClarification, kind == domain.NoticeWithdrawn, kind == domain.NoticeObjectionAlert:
+	case isSla && strings.HasPrefix(kind, NoticeSlaPrefix):
+		if !c.Status.SlaActionable() {
+			return c, apiErr(409, "invalid_state", "the SLA reminder no longer applies: the case was answered, paused or closed")
+		}
 	default:
 		return c, apiErr(400, "validation_error", "unknown notice")
 	}
@@ -215,7 +224,7 @@ func (d *Deps) ResendNotice(ctx context.Context, p auth.Principal, caseID, kind 
 		if c.Status != domain.StatusObjected {
 			return c, apiErr(409, "invalid_state", "the objection alert applies only while the case is objected")
 		}
-	} else if _, ok := noticeEmail(kind, c, "", ""); !ok {
+	} else if _, ok := noticeEmail(kind, c, "", ""); !ok && !isSla {
 		return c, apiErr(409, "invalid_state", "this email does not apply to the case in its current state")
 	}
 	if d.Notifier == nil {

@@ -390,6 +390,10 @@ type PqrCase struct {
 	// card numbers) masked by privacy.SanitizePII before the text reached the AI.
 	// A count only: it feeds the pii_redaction_events KPI and holds no personal data.
 	PiiRedactions int `json:"piiRedactions,omitempty" dynamodbav:"piiRedactions,omitempty"`
+	// SlaAlertsSent holds the SLA reminder thresholds already claimed for this case
+	// (WARNING_3D, URGENT_1D, OVERDUE; "R<n>_" prefix for objection round n). A
+	// string set, so pqr-sla-alerter can claim a threshold atomically (ADD + contains).
+	SlaAlertsSent []string `json:"slaAlertsSent,omitempty" dynamodbav:"slaAlertsSent,stringset,omitempty"`
 	// ExpiresAt is the DynamoDB TTL (Unix epoch seconds): set when the case reaches a
 	// terminal state, CASE_RETENTION_DAYS later; DynamoDB then deletes the item.
 	ExpiresAt int64 `json:"expiresAt,omitempty" dynamodbav:"expiresAt,omitempty"`
@@ -425,6 +429,46 @@ type CaseFacts struct {
 var CaseFactsAttributes = []string{
 	"status", "legalType", "primaryAreaId", "isAnonymous", "createdAt", "slaDeadline", "proposedAt",
 	"conformityDeadline", "closedAt", "reopenCount", "secondReviewCompleted", "piiRedactions",
+}
+
+// SlaCandidate is the projection pqr-sla-alerter reads to decide reminders (no PII).
+type SlaCandidate struct {
+	ID             string     `dynamodbav:"id"`
+	TenantID       string     `dynamodbav:"tenantId"`
+	RadicadoNumber string     `dynamodbav:"radicadoNumber"`
+	Status         CaseStatus `dynamodbav:"status"`
+	LegalType      LegalType  `dynamodbav:"legalType,omitempty"`
+	PrimaryAreaID  string     `dynamodbav:"primaryAreaId,omitempty"`
+	CreatedAt      time.Time  `dynamodbav:"createdAt"`
+	SlaDeadline    *time.Time `dynamodbav:"slaDeadline,omitempty"`
+	ObjectedAt     *time.Time `dynamodbav:"objectedAt,omitempty"`
+	ReopenCount    int        `dynamodbav:"reopenCount,omitempty"`
+	SlaAlertsSent  []string   `dynamodbav:"slaAlertsSent,stringset,omitempty"`
+}
+
+// SlaCandidateAttributes are the DynamoDB attributes of SlaCandidate.
+var SlaCandidateAttributes = []string{
+	"id", "tenantId", "radicadoNumber", "status", "legalType", "primaryAreaId", "createdAt", "slaDeadline", "objectedAt", "reopenCount", "slaAlertsSent",
+}
+
+// SlaActionable reports whether the legal term is running and the team owes
+// work: AWAITING_INFO is paused (Ley 1755 art. 17), PROPOSED_RESOLUTION waits
+// for the petitioner, and final states are done.
+func (s CaseStatus) SlaActionable() bool {
+	switch s {
+	case StatusReceived, StatusAnalyzing, StatusReadyForReview, StatusObjected:
+		return true
+	}
+	return false
+}
+
+// SlaCandidate returns the SLA reminder projection of a case.
+func (c PqrCase) SlaCandidate() SlaCandidate {
+	return SlaCandidate{
+		ID: c.ID, TenantID: c.TenantID, RadicadoNumber: c.RadicadoNumber, Status: c.Status, LegalType: c.LegalType,
+		PrimaryAreaID: c.PrimaryAreaID, CreatedAt: c.CreatedAt, SlaDeadline: c.SlaDeadline, ObjectedAt: c.ObjectedAt,
+		ReopenCount: c.ReopenCount, SlaAlertsSent: c.SlaAlertsSent,
+	}
 }
 
 // Facts returns the KPI projection of a case.
@@ -507,8 +551,13 @@ type IngestRequest struct {
 	Attachments   []Attachment `json:"attachments"`
 }
 
-// SyncRoutingJSON copies AreaRouting into the AWSJSON string field persisted in DynamoDB.
+// SyncRoutingJSON copies AreaRouting into the AWSJSON string field persisted in
+// DynamoDB, and drops an empty slaAlertsSent (it would marshal as NULL, on which
+// the alerter's ADD fails). Every case write calls it.
 func (c *PqrCase) SyncRoutingJSON() {
+	if len(c.SlaAlertsSent) == 0 {
+		c.SlaAlertsSent = nil
+	}
 	if len(c.AreaRouting) == 0 {
 		c.AreaRoutingJSON = ""
 		return

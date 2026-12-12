@@ -31,8 +31,9 @@ export interface IssuedResponse {
 
 /** An email to the petitioner other than the final response (OBJECTION_ALERT goes to the department). */
 export interface CaseNotice {
-  kind: "RECEIPT" | "CLARIFICATION" | "WITHDRAWN" | "OBJECTION_ALERT";
-  status: "SENT" | "FAILED" | "SKIPPED_NO_EMAIL";
+  /** SLA_<threshold> (or SLA_R<n>_<threshold> in objection round n): reminder to the department inbox. */
+  kind: "RECEIPT" | "CLARIFICATION" | "WITHDRAWN" | "OBJECTION_ALERT" | `SLA_${string}`;
+  status: "SENT" | "FAILED" | "SKIPPED_NO_EMAIL" | "SKIPPED_SANDBOX";
   at: string;
   detail?: string;
 }

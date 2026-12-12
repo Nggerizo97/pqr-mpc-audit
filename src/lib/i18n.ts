@@ -201,7 +201,10 @@ const es = {
     notices: {
       RECEIPT: "Constancia de radicación", CLARIFICATION: "Solicitud de aclaración / complementación (art. 17)",
       WITHDRAWN: "Notificación de cierre por desistimiento tácito", OBJECTION_ALERT: "Alerta de objeción al área responsable",
-    },
+    } as Record<string, string>,
+    slaLevels: { WARNING_3D: "quedan 3 días hábiles o menos", URGENT_1D: "vence en 1 día hábil o menos", OVERDUE: "término vencido" } as Record<string, string>,
+    slaNotice: (level: string, round: number) => `Recordatorio de vencimiento al área: ${level}${round > 0 ? ` (2.ª revisión, objeción ${round})` : ""}`,
+    skippedSandbox: "No enviado (espacio de demostración)",
     emailed: "Enviado por correo", failed: "Falló el envío", partial: "Entrega parcial",
     skippedArea: "No enviado (sin correo de alertas configurado en el área)", skippedPetitioner: "No enviado (sin correo del peticionario · ver portal de consulta)",
     attempts: (n: number) => ` · ${n} intentos`,
@@ -741,7 +744,10 @@ const en: Dict = {
     notices: {
       RECEIPT: "Filing receipt", CLARIFICATION: "Request to complete the petition (art. 17)",
       WITHDRAWN: "Closure notice (tacit withdrawal)", OBJECTION_ALERT: "Objection alert to the department",
-    },
+    } as Record<string, string>,
+    slaLevels: { WARNING_3D: "3 business days or less left", URGENT_1D: "due within 1 business day", OVERDUE: "deadline passed" } as Record<string, string>,
+    slaNotice: (level: string, round: number) => `Deadline reminder to the department: ${level}${round > 0 ? ` (second review, objection ${round})` : ""}`,
+    skippedSandbox: "Not sent (demo workspace)",
     emailed: "Emailed", failed: "Failed", partial: "Partly delivered",
     skippedArea: "Not sent (no alert inbox configured for the department)", skippedPetitioner: "Not sent (no petitioner email · see the lookup page)",
     attempts: (n: number) => ` · ${n} attempts`,
@@ -1120,6 +1126,8 @@ export function legalTypeLabel(t: Dict, type: LegalType | string): string {
 }
 
 export function noticeLabel(t: Dict, kind: CaseNotice["kind"]): string {
+  const sla = /^SLA_(?:R(\d+)_)?(WARNING_3D|URGENT_1D|OVERDUE)$/.exec(kind);
+  if (sla) return t.dashboard.slaNotice(t.dashboard.slaLevels[sla[2]], Number(sla[1] ?? 0));
   return t.dashboard.notices[kind] ?? kind;
 }
 

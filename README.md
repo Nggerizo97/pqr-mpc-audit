@@ -54,7 +54,7 @@ amplify/                  Amplify Gen 2 backend (auth, data, storage, functions,
   functions/*/resource.ts   one per Lambda; the Go sources live in backend-go/cmd/lambda/<name>
 backend-go/
   cmd/local-server/       every Lambda on http://localhost:8080 for offline E2E
-  cmd/lambda/<name>/      the 6 Lambda entrypoints (incl. console-api)
+  cmd/lambda/<name>/      the Lambda entrypoints (incl. console-api and the scheduled pqr-sla-alerter)
   internal/domain         shared models (mirror the Amplify schema)
   internal/security       size limits, MIME allowlist + magic bytes, PDF active-content scanner,
                           XML isolation, prompt-injection pre-filter, SSRF-safe HTTP client
@@ -277,6 +277,26 @@ RECEIVED → ANALYZING → READY_FOR_REVIEW ──approve──▶ PROPOSED_RESO
   objections are refused with `window_closed`. Cases closed before this change keep the legacy `CLOSED` status.
 - Anonymous cases skip the petitioner email without counting it as a failure (`notice=ANONYMOUS_SKIP_REMITTER_EMAIL`
   in the close-notifier log); the departments still get their copy and the response is published on `/consulta`.
+
+## SLA expiration reminders (department inboxes)
+
+`pqr-sla-alerter` runs Monday to Friday at 08:00 Bogotá (EventBridge `cron(0 13 ? * MON-FRI *)`) and does nothing on
+Colombian holidays. It scans the open cases whose legal term is running (`RECEIVED`, `ANALYZING`, `READY_FOR_REVIEW`,
+`OBJECTED`) and reminds the primary department at three thresholds: `WARNING_3D` (3 business days or less left),
+`URGENT_1D` (1 or less, including due today) and `OVERDUE`. `AWAITING_INFO` is skipped because its term is paused
+(art. 17); `PROPOSED_RESOLUTION` and closed cases are skipped because the response was already issued. An objected
+case is tracked per objection round, against its procedure's term counted again from the objection.
+
+- **Exactly once per threshold.** The alerter claims a threshold with one conditional `UpdateItem` (`ADD` to the
+  `slaAlertsSent` string set if neither it nor a more severe threshold of the same round is there, and only while the
+  status is unchanged) before asking for the email. Overlapping runs and retries cannot send it twice, and the claim
+  bumps `version`, so a staff edit based on an older read conflicts and retries instead of erasing it.
+- **Privacy.** The alerter cannot decrypt anything or send email. It asks `pqr-close-notifier`, the only PII reader,
+  which emails the primary department's alert inbox only (never the petitioner). The email holds the radicado,
+  procedure type, status, business days left, due date and a `/dashboard?case=<id>` link: no subject, body or
+  petitioner identity. The sandbox workspace and departments without an alert inbox are recorded as
+  `SKIPPED_SANDBOX` / `SKIPPED_NO_EMAIL` and never emailed.
+- Every reminder appears in the case's communications panel; a failed one can be resent while the case is still open.
 
 ## Petitioner communication (receipt and clarification)
 

@@ -89,6 +89,14 @@ type Store interface {
 	ListCaseFacts(ctx context.Context, tenantID string) ([]domain.CaseFacts, error)
 	// GetKpiSnapshot / PutKpiSnapshot keep one precomputed, compressed KPI report
 	// per tenant (counts only). GetKpiSnapshot returns ErrNotFound when none exists.
+	// ListSlaCandidates returns every case whose legal term is running
+	// (domain.CaseStatus.SlaActionable), across tenants, for pqr-sla-alerter.
+	ListSlaCandidates(ctx context.Context) ([]domain.SlaCandidate, error)
+	// ClaimSlaAlert atomically adds key to the case's slaAlertsSent while the case
+	// is still in status and none of keys (key and the more severe thresholds) was
+	// claimed; it bumps the version so stale full-item writes cannot drop the claim.
+	// ErrConflict when the claim is not granted.
+	ClaimSlaAlert(ctx context.Context, tenantID, caseID string, status domain.CaseStatus, key string, blockers []string) error
 	GetKpiSnapshot(ctx context.Context, tenantID string) (payload []byte, generatedAt time.Time, err error)
 	PutKpiSnapshot(ctx context.Context, tenantID string, payload []byte, generatedAt time.Time) error
 

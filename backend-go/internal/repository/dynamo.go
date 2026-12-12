@@ -605,6 +605,68 @@ func (s *DynamoStore) ListCaseFacts(ctx context.Context, tenantID string) ([]dom
 	return out, nil
 }
 
+// ListSlaCandidates scans the case table once (projected, filtered on the open
+// statuses).
+// shortcut: a daily Scan reads every case item; add a sparse open-cases index if the table outgrows that.
+func (s *DynamoStore) ListSlaCandidates(ctx context.Context) ([]domain.SlaCandidate, error) {
+	names := map[string]string{}
+	proj := make([]string, 0, len(domain.SlaCandidateAttributes))
+	for i, a := range domain.SlaCandidateAttributes {
+		ph := fmt.Sprintf("#a%d", i)
+		names[ph] = a
+		proj = append(proj, ph)
+	}
+	names["#s"] = "status"
+	values := map[string]types.AttributeValue{}
+	var in []string
+	for _, st := range []domain.CaseStatus{domain.StatusReceived, domain.StatusAnalyzing, domain.StatusReadyForReview, domain.StatusObjected} {
+		k := ":s" + strconv.Itoa(len(in))
+		values[k] = &types.AttributeValueMemberS{Value: string(st)}
+		in = append(in, k)
+	}
+	var items []map[string]types.AttributeValue
+	p := dynamodb.NewScanPaginator(s.db, &dynamodb.ScanInput{
+		TableName: &s.t.PqrCase, ProjectionExpression: aws.String(strings.Join(proj, ", ")),
+		FilterExpression:          aws.String("#s IN (" + strings.Join(in, ", ") + ")"),
+		ExpressionAttributeNames:  names,
+		ExpressionAttributeValues: values,
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, page.Items...)
+	}
+	var out []domain.SlaCandidate
+	return out, attributevalue.UnmarshalListOfMaps(items, &out)
+}
+
+func (s *DynamoStore) ClaimSlaAlert(ctx context.Context, tenantID, caseID string, status domain.CaseStatus, key string, blockers []string) error {
+	values := map[string]types.AttributeValue{
+		":t": &types.AttributeValueMemberS{Value: tenantID}, ":s": &types.AttributeValueMemberS{Value: string(status)},
+		":k":    &types.AttributeValueMemberSS{Value: []string{key}},
+		":zero": &types.AttributeValueMemberN{Value: "0"}, ":one": &types.AttributeValueMemberN{Value: "1"},
+	}
+	cond := []string{"tenantId = :t", "#s = :s"}
+	for i, b := range append([]string{key}, blockers...) {
+		ph := ":b" + strconv.Itoa(i)
+		values[ph] = &types.AttributeValueMemberS{Value: b}
+		cond = append(cond, "NOT contains(#a, "+ph+")")
+	}
+	_, err := s.db.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName: &s.t.PqrCase, Key: map[string]types.AttributeValue{"id": &types.AttributeValueMemberS{Value: caseID}},
+		UpdateExpression:          aws.String("ADD #a :k SET #v = if_not_exists(#v, :zero) + :one"),
+		ConditionExpression:       aws.String(strings.Join(cond, " AND ")),
+		ExpressionAttributeNames:  map[string]string{"#a": "slaAlertsSent", "#s": "status", "#v": "version"},
+		ExpressionAttributeValues: values,
+	})
+	if isCondFail(err) {
+		return ErrConflict
+	}
+	return err
+}
+
 // KPI snapshots live in the Tenant table as KPI#<tenantId> items (no tenantId
 // attribute, like the other markers); expiresAt lets DynamoDB drop abandoned ones.
 func kpiSnapshotID(tenantID string) string { return "KPI#" + tenantID }

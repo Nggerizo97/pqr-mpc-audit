@@ -15,14 +15,15 @@ import { pqrCloseNotifier } from "./functions/pqr-close-notifier/resource";
 import { billingWebhookSim } from "./functions/billing-webhook-sim/resource";
 import { consoleApi } from "./functions/console-api/resource";
 import { pqrDocExtractor } from "./functions/pqr-doc-extractor/resource";
-import { Match, Rule } from "aws-cdk-lib/aws-events";
+import { pqrSlaAlerter } from "./functions/pqr-sla-alerter/resource";
+import { Match, Rule, Schedule } from "aws-cdk-lib/aws-events";
 import { LambdaFunction as LambdaTarget } from "aws-cdk-lib/aws-events-targets";
 import { AnyPrincipal } from "aws-cdk-lib/aws-iam";
 import { LogRetention, RetentionDays } from "aws-cdk-lib/aws-logs";
 
 const backend = defineBackend({
   auth, data, storage,
-  pqrIngestWebhook, pqrMcpAgentWorker, pqrMcpServerDemo, pqrCloseNotifier, billingWebhookSim, consoleApi, pqrDocExtractor,
+  pqrIngestWebhook, pqrMcpAgentWorker, pqrMcpServerDemo, pqrCloseNotifier, billingWebhookSim, consoleApi, pqrDocExtractor, pqrSlaAlerter,
 });
 
 const BEDROCK_MODEL_ID = process.env.BEDROCK_MODEL_ID ?? "amazon.nova-lite-v1:0";
@@ -47,13 +48,14 @@ const closer = fn(backend.pqrCloseNotifier);
 const billing = fn(backend.billingWebhookSim);
 const consoleFn = fn(backend.consoleApi);
 const extractor = fn(backend.pqrDocExtractor);
-const goFns = [ingest, worker, closer, billing, consoleFn];
+const alerter = fn(backend.pqrSlaAlerter);
+const goFns = [ingest, worker, closer, billing, consoleFn, alerter];
 const stack = Stack.of(consoleFn);
 
 // ---- Secrets (SSM; resolved at runtime by internal/bootstrap/secrets.go) ------
 // npx ampx sandbox secret set API_KEY_HMAC_PEPPER | BILLING_WEBHOOK_SECRET | MCP_SHARED_TOKEN | SANDBOX_PASSWORD
 for (const f of [backend.pqrIngestWebhook, backend.consoleApi]) f.addEnvironment("API_KEY_HMAC_PEPPER", secret("API_KEY_HMAC_PEPPER"));
-for (const f of [backend.pqrMcpAgentWorker, backend.pqrCloseNotifier, backend.billingWebhookSim]) {
+for (const f of [backend.pqrMcpAgentWorker, backend.pqrCloseNotifier, backend.billingWebhookSim, backend.pqrSlaAlerter]) {
   f.addEnvironment("API_KEY_HMAC_PEPPER", secret("API_KEY_HMAC_PEPPER")); // required by bootstrap; unused for hashing here
 }
 backend.billingWebhookSim.addEnvironment("BILLING_WEBHOOK_SECRET", secret("BILLING_WEBHOOK_SECRET"));
@@ -149,6 +151,10 @@ addDynamoPolicy(consoleFn, ["dynamodb:Query"], [
 ]);
 // KPI snapshots (KPI#<tenantId> in Tenant) use the GetItem/PutItem grants above; expiresAt TTL clears stale ones.
 
+// pqr-sla-alerter: one projected Scan of open cases and a conditional UpdateItem per claimed threshold. It holds
+// no KMS decrypt and no SES grant: the department email is sent by pqr-close-notifier (the only PII reader).
+addTableEnv(alerter, "Tenant", "PqrCase");
+addDynamoPolicy(alerter, ["dynamodb:Scan", "dynamodb:UpdateItem"], [tableArn("PqrCase")]);
 
 // ---- Storage --------------------------------------------------------------------------
 const bucket = backend.storage.resources.bucket;
@@ -270,6 +276,14 @@ consoleFn.addEnvironment("CLOSE_NOTIFIER_FUNCTION_NAME", closer.functionName);
 // The worker asks the notifier (the only PII reader) to email the receipt after classification.
 closer.grantInvoke(worker);
 worker.addEnvironment("CLOSE_NOTIFIER_FUNCTION_NAME", closer.functionName);
+closer.grantInvoke(alerter);
+alerter.addEnvironment("CLOSE_NOTIFIER_FUNCTION_NAME", closer.functionName);
+// SLA reminders: 13:00 UTC = 08:00 in Bogotá (UTC-5, no DST), Monday to Friday; the function skips Colombian holidays.
+new Rule(Stack.of(alerter), "PqrSlaAlerterSchedule", {
+  description: "Daily SLA expiration reminders to department inboxes (Ley 1755 deadlines)",
+  schedule: Schedule.expression("cron(0 13 ? * MON-FRI *)"),
+  targets: [new LambdaTarget(alerter, { retryAttempts: 2 })],
+});
 
 // ---- Cognito: admin-created users only + sandbox password auth ---------------------------
 const userPool = backend.auth.resources.userPool;
