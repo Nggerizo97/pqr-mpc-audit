@@ -83,6 +83,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 		SandboxEnabled:    Bool("SANDBOX_ENABLED", o.Local),
 		PublicIngestURL:   os.Getenv("PUBLIC_INGEST_URL"),
 		PublicSiteURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_SITE_URL")), "/"),
+		DemoWorkspaceNITs: demoNITs(os.Getenv("DEMO_WORKSPACE_NITS")),
 	}}
 	x := &Extras{}
 
@@ -280,6 +281,17 @@ func invokeAsync(ctx context.Context, c *lambda.Client, fn string, payload any) 
 	b, _ := json.Marshal(payload)
 	_, err := c.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(fn), InvocationType: types.InvocationTypeEvent, Payload: b})
 	return err
+}
+
+// demoNITs parses DEMO_WORKSPACE_NITS ("900.123.456-7, 901...") into digits-only NIT keys.
+func demoNITs(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if k := repository.NitKey(part); k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // retentionDays reads CASE_RETENTION_DAYS (default 180; 0 keeps terminal cases forever).

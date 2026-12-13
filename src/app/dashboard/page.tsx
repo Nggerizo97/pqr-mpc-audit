@@ -502,9 +502,12 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       {notification && (notification.emails ?? []).length > 0 && (
         <Card title={D.dispatched}>
           <ul className="space-y-2 text-sm">
-            {(notification.emails ?? []).map((e) => (
-              <li key={e.messageId} className="rounded-lg border border-slate-200 p-3">
-                <p className="text-xs font-semibold text-slate-500">{e.kind === "REMITTER_RESPONSE" ? D.toPetitioner : D.toAreas}</p>
+            {(notification.emails ?? []).map((e, i) => (
+              <li key={e.messageId || `${e.kind}-${i}`} className="rounded-lg border border-slate-200 p-3">
+                <p className="text-xs font-semibold text-slate-500">
+                  {e.kind === "REMITTER_RESPONSE" ? D.toPetitioner : D.toAreas}
+                  {e.transport === "suppressed-demo" && <span className="ml-2 font-normal text-amber-700">{D.skippedSandbox}</span>}
+                </p>
                 <p className="mt-1 font-medium">{e.subject}</p>
                 <p className="text-xs text-slate-500">→ {e.toMasked.join(", ")}</p>
               </li>
@@ -609,7 +612,8 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-slate-700">{c.isAnonymous ? D.copiesAnon : D.copies}</span>
                 <span className={cx("text-xs", c.notificationStatus === "SENT" ? "text-emerald-700" : c.notificationStatus === "FAILED" ? "text-rose-700" : "text-amber-700")}>
-                  {c.notificationStatus === "SENT" ? D.emailed : c.notificationStatus === "FAILED" ? D.failed : c.notificationStatus === "PARTIAL" ? D.partial : t.common.sending}
+                  {c.notificationStatus === "SENT" ? D.emailed : c.notificationStatus === "FAILED" ? D.failed : c.notificationStatus === "PARTIAL" ? D.partial
+                    : c.notificationStatus === "SKIPPED_SANDBOX" ? D.skippedSandbox : t.common.sending}
                   {(c.notificationStatus === "FAILED" || (c.notificationStatus === "QUEUED" && !!issuedAt && now - new Date(issuedAt).getTime() > 120_000)) && (
                     <button type="button" onClick={() => act("resend-close", () => api.resendCloseEmails(c.id))} disabled={busy === "resend-close"}
                       className="ml-2 font-semibold text-indigo-700 underline disabled:opacity-50">{busy === "resend-close" ? t.common.sending : t.common.resend}</button>

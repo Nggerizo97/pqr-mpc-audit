@@ -364,6 +364,10 @@ const billingUrl = billing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE }
 // ---- SES -----------------------------------------------------------------------------------------
 closer.addEnvironment("SES_FROM_EMAIL", SES_FROM_EMAIL);
 closer.addEnvironment("MAIL_MODE", SES_FROM_EMAIL ? "ses" : "outbox");
+// Public demo workspaces (NITs, comma-separated; set from the DEMO_WORKSPACE_NITS repository variable): their case
+// emails are built and recorded on the case but never handed to SES, so published judge credentials cannot spend
+// the production sender's reputation. The closer is the only function that sends email.
+closer.addEnvironment("DEMO_WORKSPACE_NITS", (process.env.DEMO_WORKSPACE_NITS ?? "").trim());
 if (SES_FROM_EMAIL) {
   closer.addToRolePolicy(new PolicyStatement({
     effect: Effect.ALLOW,

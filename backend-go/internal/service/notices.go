@@ -139,12 +139,16 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 		return d.sendSlaAlert(ctx, c, tenant, kind)
 	}
 	if kind == domain.NoticeObjectionAlert {
-		return d.sendObjectionAlert(ctx, c, tenant.CompanyName)
+		return d.sendObjectionAlert(ctx, c, tenant)
 	}
 	if _, ok := noticeEmail(kind, c, tenant.CompanyName, ""); !ok {
 		return nil // case moved on (or was rejected); nothing to tell the petitioner
 	}
 	notice := domain.CaseNotice{Kind: kind, At: d.now()}
+	if d.emailSuppressed(tenant) { // checked before anything is decrypted
+		notice.Status, notice.Detail = NoticeSkippedSandbox, "demo workspace: the email was prepared but not sent"
+		return d.recordNotice(ctx, c, notice, false)
+	}
 	if c.IsAnonymous || c.RemitterEmailEnc == "" {
 		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "the request has no valid petitioner email"
 		return d.recordNotice(ctx, c, notice, false)
@@ -269,10 +273,15 @@ func (d *Deps) ResendCloseNotifications(ctx context.Context, p auth.Principal, c
 
 // sendObjectionAlert tells the routed department(s) that the petitioner objected
 // to the proposed resolution and that a second review is required before closure.
-func (d *Deps) sendObjectionAlert(ctx context.Context, c domain.PqrCase, company string) error {
+func (d *Deps) sendObjectionAlert(ctx context.Context, c domain.PqrCase, tenant domain.Tenant) error {
 	notice := domain.CaseNotice{Kind: domain.NoticeObjectionAlert, At: d.now()}
+	company := tenant.CompanyName
 	if c.Status != domain.StatusObjected {
 		return nil
+	}
+	if d.emailSuppressed(tenant) {
+		notice.Status, notice.Detail = NoticeSkippedSandbox, "demo workspace: the alert was prepared but not sent"
+		return d.recordNotice(ctx, c, notice, false)
 	}
 	areas, _ := d.Store.ListAreas(ctx, c.TenantID)
 	var to []string

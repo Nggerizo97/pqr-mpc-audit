@@ -218,8 +218,9 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 				c.AuditReportKey, notify.MarkdownToText(c.FinalResponse)),
 		})
 	}
+	mailer, suppressed := d.mailerFor(tenant), d.emailSuppressed(tenant)
 	for _, e := range mails {
-		sent, err := d.Mailer.Send(ctx, e)
+		sent, err := mailer.Send(ctx, e)
 		if err != nil {
 			res.Errors = append(res.Errors, e.Kind+": "+notify.Describe(err))
 			continue
@@ -230,6 +231,8 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	remitterEmail, remitterName, specialists = "", "", nil
 
 	switch {
+	case suppressed && len(res.Errors) == 0:
+		res.Status = NoticeSkippedSandbox // built and archived for the audit, never handed to SES
 	case len(res.Emails) == len(mails) && len(res.Errors) == 0:
 		res.Status = "SENT"
 	case len(res.Emails) > 0:

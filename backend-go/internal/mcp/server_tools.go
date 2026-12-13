@@ -305,7 +305,7 @@ func garantia(customerID, componente string, now time.Time) (map[string]any, err
 		"garantiaHasta":    vence.Format("2006-01-02"),
 		"cubierto":         now.Before(vence),
 		"fundamento":       basis[componente],
-		"constructora":     "Constructora Demo Andina S.A.S.",
+		"constructora":     "Constructora (datos de demostración)",
 		"visitaTecnicaSLA": "5 días hábiles",
 	}, nil
 }

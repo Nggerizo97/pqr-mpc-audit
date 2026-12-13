@@ -30,8 +30,34 @@ var slaLevels = []string{SlaWarning3D, SlaUrgent1D, SlaOverdue}
 // NoticeSlaPrefix marks department SLA reminders among CaseNotice kinds ("SLA_URGENT_1D").
 const NoticeSlaPrefix = "SLA_"
 
-// Notice status for deliveries deliberately not made in the sandbox workspace.
+// NoticeSkippedSandbox records a delivery deliberately not made in a demo
+// workspace (the built-in sandbox or one listed in Config.DemoWorkspaceNITs).
+// The value keeps its original name so existing records still read correctly.
 const NoticeSkippedSandbox = "SKIPPED_SANDBOX"
+
+// emailSuppressed reports whether a workspace's case emails must never reach SES.
+func (d *Deps) emailSuppressed(t domain.Tenant) bool {
+	if t.NitKey == "" {
+		return false
+	}
+	if t.NitKey == repository.NitKey(SandboxNIT) {
+		return true
+	}
+	for _, k := range d.Config.DemoWorkspaceNITs { // configured with or without the DIAN check digit
+		if k == t.NitKey || k == t.NitKey[:len(t.NitKey)-1] {
+			return true
+		}
+	}
+	return false
+}
+
+// mailerFor returns the tenant's mailer: SuppressedMailer for demo workspaces.
+func (d *Deps) mailerFor(t domain.Tenant) notify.Mailer {
+	if d.emailSuppressed(t) {
+		return notify.SuppressedMailer{}
+	}
+	return d.Mailer
+}
 
 // SlaCheck is the reminder a case needs now.
 type SlaCheck struct {
@@ -242,7 +268,7 @@ func (d *Deps) sendSlaAlert(ctx context.Context, c domain.PqrCase, tenant domain
 	chk.Level = level // keep the claimed wording even if the case crossed another threshold meanwhile
 	notice := domain.CaseNotice{Kind: kind, At: d.now()}
 	var to string
-	if tenant.NitKey == repository.NitKey(SandboxNIT) {
+	if d.emailSuppressed(tenant) {
 		notice.Status, notice.Detail = NoticeSkippedSandbox, "demo workspace: reminders are recorded but never emailed"
 	} else if c.PrimaryAreaID != "" {
 		areas, _ := d.Store.ListAreas(ctx, c.TenantID)

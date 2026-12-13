@@ -76,6 +76,23 @@ type Mailer interface {
 	Send(ctx context.Context, e Email) (Sent, error)
 }
 
+// TransportSuppressed marks emails built but deliberately not sent (demo workspaces).
+const TransportSuppressed = "suppressed-demo"
+
+// SuppressedMailer never contacts a mail server: it returns the receipt of what
+// would have been sent (masked recipients), so demo workspaces keep a complete
+// delivery history without using the production sender's reputation.
+type SuppressedMailer struct{}
+
+func (SuppressedMailer) Send(_ context.Context, e Email) (Sent, error) {
+	to, err := cleanRecipients(e.To)
+	if err != nil {
+		return Sent{}, err
+	}
+	e.To, e.Subject = to, cleanHeader(e.Subject)
+	return receipt(e, "", TransportSuppressed), nil
+}
+
 // OutboxMailer logs emails and appends them to a JSONL outbox file (local
 // mode, or AWS without a verified SES sender). Recipients are written masked.
 type OutboxMailer struct {

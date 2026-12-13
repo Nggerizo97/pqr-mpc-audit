@@ -39,6 +39,9 @@ type Config struct {
 	KeyEnv string
 	// SandboxEnabled exposes the evaluator sandbox sign-in.
 	SandboxEnabled bool
+	// DemoWorkspaceNITs (digits-only NIT keys) name public demo workspaces whose case
+	// emails are recorded but never sent, like the built-in sandbox's.
+	DemoWorkspaceNITs []string
 	// SandboxPassword is the password of the seeded sandbox users.
 	SandboxPassword string
 	// PublicIngestURL is the full webhook endpoint customers POST PQRs to. In AWS it is

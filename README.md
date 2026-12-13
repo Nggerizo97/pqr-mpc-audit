@@ -28,7 +28,7 @@ Public lookup (/consulta)  radicado: [DEMO_RADICADO]  PIN: [DEMO_PIN]
 3. **Settings — `/settings`.** Per-department KPI toggles, `Admin` vs `Area Specialist` roles, and the read-only **Jurisdiction Catalog**: the approved Colombian pack `CO-LEGAL-001` with its procedures, terms and verified legal sources, next to draft packs that compute nothing.
 4. **Citizen portal — `/consulta`.** No login: enter the radicado and PIN above to see the case as an anonymous petitioner does. Once a response has been proposed, the petitioner can confirm it or object from the same page; an objection reopens the case for a second review.
 
-**About email in the demo.** Amazon SES is live on this deployment. To avoid emailing real people while you test, file PQRs from the **Test Console** with *Radicación anónima* on, or use an address you control. Every delivery attempt — receipts, clarification requests, responses, department alerts and SLA reminders — is recorded with its outcome on the case, so the whole flow can be checked from the console, and `npm run test:e2e` verifies it locally without AWS.
+**About email in the demo.** Outbound email is switched off for the judge workspace on the server side (`DEMO_WORKSPACE_NITS`), so published credentials cannot send mail from the production sender. Every email is still built and recorded on the case as *not sent (demo workspace)* in the communications panel (receipts, clarification requests, objection alerts, SLA reminders and the response itself), and the response emails, with subject and masked recipients, are kept in the case's archived audit report. Real workspaces on the same deployment send normally through Amazon SES, and `npm run test:e2e` exercises the complete flow locally without AWS.
 
 ---
 
@@ -137,7 +137,7 @@ npm run test:e2e
 ## Deploy your own
 
 1. Fork the repository and create an IAM role for GitHub OIDC (see [CI/CD deploy](#cicd-deploy-github-actions) for the trust policy and permissions).
-2. Add the repository secrets `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD` and `INTERNAL_SERVICE_SECRET`, and the variables `AWS_ROLE_ARN` and `SES_FROM_EMAIL` (a sender verified in SES).
+2. Add the repository secrets `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD` and `INTERNAL_SERVICE_SECRET`, and the variables `AWS_ROLE_ARN` and `SES_FROM_EMAIL` (a sender verified in SES). For a public demo account, also set `DEMO_WORKSPACE_NITS` to its NIT (comma-separated for several; the check digit is optional): that workspace's emails are recorded but never sent.
 3. Enable model access to `amazon.nova-lite-v1:0` in Amazon Bedrock (`us-east-1`).
 4. Push to `main`. `.github/workflows/deploy-prod.yml` verifies the code, deploys the backend with `ampx pipeline-deploy`, writes its outputs into the Amplify Hosting environment and rebuilds the website.
 
@@ -462,7 +462,7 @@ Amplify Gen 3 Hosting environment variables, and starts a website deployment whe
 | Variable | `AWS_ROLE_ARN` | IAM role for GitHub OIDC (preferred) |
 | Secrets (fallback) | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Only if you don't use `AWS_ROLE_ARN` |
 | Secrets | `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD`, `INTERNAL_SERVICE_SECRET` | Long random strings (`openssl rand -base64 48`). `FEEDBACK_TOKEN_SECRET` is optional: the deploy generates it once in SSM and keeps it. |
-| Variables (optional) | `AMPLIFY_APP_ID`, `ALLOWED_ORIGINS`, `SES_FROM_EMAIL`, `GEN3_APP_NAME` (default `pqr-mpc-audit`), `GEN3_ENVIRONMENTS` (default `all`: every environment, preview included), `FRONTEND_DEPLOY` (`on-change`, `always`, `never`) | |
+| Variables (optional) | `AMPLIFY_APP_ID`, `ALLOWED_ORIGINS`, `SES_FROM_EMAIL`, `DEMO_WORKSPACE_NITS` (public demo workspaces: emails recorded, never sent), `GEN3_APP_NAME` (default `pqr-mpc-audit`), `GEN3_ENVIRONMENTS` (default `all`: every environment, preview included), `FRONTEND_DEPLOY` (`on-change`, `always`, `never`) | |
 
 Never change `API_KEY_HMAC_PEPPER` after the first deploy: every API key and email lookup is derived from it.
 
