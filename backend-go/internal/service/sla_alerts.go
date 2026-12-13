@@ -43,8 +43,8 @@ func (d *Deps) emailSuppressed(t domain.Tenant) bool {
 	if t.NitKey == repository.NitKey(SandboxNIT) {
 		return true
 	}
-	for _, k := range d.Config.DemoWorkspaceNITs { // configured with or without the DIAN check digit
-		if k == t.NitKey || k == t.NitKey[:len(t.NitKey)-1] {
+	for _, k := range d.Config.DemoWorkspaceNITs { // either side may include the DIAN check digit
+		if k == t.NitKey || k == t.NitKey[:len(t.NitKey)-1] || (k != "" && k[:len(k)-1] == t.NitKey) {
 			return true
 		}
 	}

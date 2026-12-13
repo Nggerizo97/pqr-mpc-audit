@@ -282,3 +282,15 @@ func TestHolidayRunsDoNothing(t *testing.T) {
 		t.Fatalf("holiday: %+v err=%v", r, err)
 	}
 }
+
+func TestDemoWorkspaceMatchesTheNITHoweverItWasTyped(t *testing.T) {
+	d := &Deps{Config: Config{DemoWorkspaceNITs: []string{repository.NitKey("1234567890")}}}
+	for _, nit := range []string{"1234567890", "123.456.789-0", "123456789-0", "123456789"} {
+		if !d.emailSuppressed(domain.Tenant{NitKey: repository.NitKey(nit)}) {
+			t.Errorf("registered as %q: demo suppression must apply", nit)
+		}
+	}
+	if d.emailSuppressed(domain.Tenant{NitKey: repository.NitKey("900.111.222-3")}) || d.emailSuppressed(domain.Tenant{}) {
+		t.Error("other workspaces must keep sending")
+	}
+}

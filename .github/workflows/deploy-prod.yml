@@ -46,7 +46,7 @@ jobs:
       # Days a closed case stays in DynamoDB before its TTL deletes it (default 180; 0 keeps them).
       CASE_RETENTION_DAYS: ${{ vars.CASE_RETENTION_DAYS }}
       # NITs of public demo workspaces (comma-separated): their case emails are recorded but never sent.
-      DEMO_WORKSPACE_NITS: ${{ vars.DEMO_WORKSPACE_NITS }}
+      DEMO_WORKSPACE_NITS: ${{ vars.DEMO_WORKSPACE_NITS || secrets.DEMO_WORKSPACE_NITS }}
       SANDBOX_ENABLED: "false"
       BEDROCK_MODEL_ID: amazon.nova-lite-v1:0
       # Lambda concurrency caps; set the variable to true after raising the account limit above ~100.
