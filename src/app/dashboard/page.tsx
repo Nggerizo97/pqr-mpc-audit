@@ -61,6 +61,7 @@ function Inbox() {
   const [page, setPage] = useState(0);
   const debouncedQuery = useDebouncedValue(query, 300);
   const inFlight = useRef(false);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const load = useCallback(async () => {
     if (inFlight.current) return;
@@ -104,6 +105,9 @@ function Inbox() {
 
   const maxPage = Math.max(0, Math.ceil(visible.length / PAGE_SIZE) - 1);
   const safePage = Math.min(page, maxPage);
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 });
+  }, [safePage, filter, debouncedQuery]);
   const pageItems = useMemo(
     () => visible.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
     [visible, safePage],
@@ -128,8 +132,10 @@ function Inbox() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
         <Card title={isAdmin ? D.queue : D.myArea(me?.user.areaName)}
-          actions={isAdmin ? <Link href="/playground" className="text-xs font-medium text-indigo-600 hover:underline">{D.sendTest}</Link> : undefined} className="lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)] lg:overflow-hidden">
-          <div className="-mx-4 -mt-4 border-b border-slate-100 px-3 py-2">
+          actions={isAdmin ? <Link href="/playground" className="text-xs font-medium text-indigo-600 hover:underline">{D.sendTest}</Link> : undefined}
+          className="flex flex-col lg:sticky lg:top-20 lg:h-[calc(100vh-7rem)]"
+          bodyClassName="flex min-h-0 flex-1 flex-col">
+          <div className="-mx-4 -mt-4 shrink-0 border-b border-slate-100 px-3 py-2">
             <div className="relative mb-2">
               <input
                 type="search"
@@ -149,7 +155,7 @@ function Inbox() {
                 </button>
               )}
             </div>
-            <div className="flex gap-1 overflow-x-auto pb-0.5">
+            <div className="flex flex-wrap gap-1 pb-0.5">
               {filters.map((f) => (
                 <button key={f.k} type="button" onClick={() => { setFilter(f.k); setPage(0); }}
                   className={cx("whitespace-nowrap rounded-full px-2.5 py-1 text-xs", filter === f.k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>
@@ -158,7 +164,7 @@ function Inbox() {
               ))}
             </div>
           </div>
-          <ul aria-busy={!loaded} className="-mx-4 max-h-[55vh] divide-y divide-slate-100 overflow-y-auto lg:max-h-[calc(100%-7.5rem)]">
+          <ul ref={listRef} aria-busy={!loaded} className="-mx-4 min-h-0 max-h-[55vh] flex-1 divide-y divide-slate-100 overflow-y-auto lg:max-h-none">
             {!loaded && [0, 1, 2, 3, 4].map((k) => (
               <li key={k} className="space-y-2 px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
@@ -203,7 +209,7 @@ function Inbox() {
             ))}
           </ul>
           {visible.length > PAGE_SIZE && (
-            <div className="-mx-4 -mb-4 mt-2 flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-3 py-2 text-xs text-slate-600">
+            <div className="-mx-4 -mb-4 mt-2 flex shrink-0 items-center justify-between border-t border-slate-100 bg-slate-50/70 px-3 py-2 text-xs text-slate-600">
               <span>{D.pageInfo(safePage * PAGE_SIZE + 1, Math.min((safePage + 1) * PAGE_SIZE, visible.length), visible.length)}</span>
               <div className="flex gap-1.5">
                 <button

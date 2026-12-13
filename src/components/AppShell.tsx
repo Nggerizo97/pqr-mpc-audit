@@ -165,7 +165,7 @@ function Restricted() {
   );
 }
 
-export function Card({ title, actions, children, className }: { title?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Card({ title, actions, children, className, bodyClassName }: { title?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string; bodyClassName?: string }) {
   return (
     <section className={cx("min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm", className)}>
       {(title || actions) && (
@@ -174,7 +174,7 @@ export function Card({ title, actions, children, className }: { title?: React.Re
           {actions}
         </div>
       )}
-      <div className="p-4">{children}</div>
+      <div className={cx("p-4", bodyClassName)}>{children}</div>
     </section>
   );
 }

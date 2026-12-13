@@ -192,6 +192,44 @@ func TestSignUpUniquenessAndLogin(t *testing.T) {
 	e.call("POST", "/v1/auth/login", "", "", map[string]string{"email": "victim@altos.co", "password": "x"}, 429, nil)
 }
 
+func TestConsultaReportsStatutoryTermAlongsideInternalSLA(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Ejemplo", "900.555.123-4", "admin@example.co")
+	var mint struct {
+		RawAPIKey string `json:"rawApiKey"`
+	}
+	e.call("POST", "/v1/console/apikeys", admin, "", map[string]string{"label": "Formulario"}, 201, &mint)
+	var ing service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", mint.RawAPIKey, map[string]any{
+		"subject": "Consulta sobre interpretación del reglamento",
+		"body":    "Consulta sobre interpretación del reglamento de propiedad horizontal.",
+	}, 202, &ing)
+	tenant := mustTenant(t, e, admin)
+	stored, err := e.store.GetPqrCase(context.Background(), tenant, ing.CaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.SlaBusinessDays != 15 {
+		t.Fatalf("internal SLA = %d, want 15", stored.SlaBusinessDays)
+	}
+	traces, err := e.store.ListMcpTraces(context.Background(), tenant, ing.CaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trace := range traces {
+		if trace.ToolName == mcp.ToolDiasHabiles {
+			var out struct {
+				Days int `json:"diasHabiles"`
+			}
+			if err := json.Unmarshal([]byte(trace.OutputPayload), &out); err != nil || out.Days != 30 {
+				t.Fatalf("trace output=%s err=%v, want statutory 30 days", trace.OutputPayload, err)
+			}
+			return
+		}
+	}
+	t.Fatal("missing business-day MCP trace")
+}
+
 func TestRBACEncryptionAuditFlow(t *testing.T) {
 	e := newEnv(t)
 	admin := e.signup("Conjunto Altos del Río", "900.555.123-4", "admin@altos.co")
@@ -202,6 +240,7 @@ func TestRBACEncryptionAuditFlow(t *testing.T) {
 		} `json:"apiKey"`
 		RawAPIKey string `json:"rawApiKey"`
 	}
+
 	e.call("POST", "/v1/console/apikeys", admin, "", map[string]string{"label": "Formulario web"}, 201, &mint)
 	if !strings.HasPrefix(mint.RawAPIKey, "sk_live_") || !strings.HasPrefix(mint.APIKey.KeyPrefix, "sk_live_") {
 		t.Fatalf("%+v", mint)

@@ -43,12 +43,12 @@ func Tools() []ToolDef {
 			obj(map[string]any{"tenantId": str, "customerId": str, "componente": map[string]any{"type": "string", "enum": []string{"ESTRUCTURAL", "IMPERMEABILIZACION", "ACABADOS", "INSTALACIONES"}}}, "tenantId", "customerId", "componente"), ro},
 		{ToolAjusteTarifa, "Calcula de forma determinística el ajuste/nota crédito por un cobro disputado. No aplica el ajuste.",
 			obj(map[string]any{"tenantId": str, "customerId": str, "periodo": str, "montoCOP": map[string]any{"type": "integer", "minimum": 0, "maximum": 1000000000}, "motivo": map[string]any{"type": "string", "enum": []string{"COBRO_DUPLICADO", "ERROR_LECTURA", "OTRO"}}}, "tenantId", "customerId", "montoCOP", "motivo"), ro},
-		{ToolDiasHabiles, "Calcula la fecha de vencimiento en días hábiles colombianos (excluye fines de semana y festivos, soporta términos de Ley 1755/2015: 15, 10 o 30 días).",
+		{ToolDiasHabiles, "Calcula la fecha de vencimiento en días hábiles colombianos. Si se indica tipoPeticion, usa su término legal; de lo contrario usa diasHabiles.",
 			obj(map[string]any{
 				"tenantId":        str,
 				"fechaRadicacion": map[string]any{"type": "string", "format": "date-time"},
 				"diasHabiles":     map[string]any{"type": "integer", "minimum": 1, "maximum": 120},
-				"tipoPeticion":    map[string]any{"type": "string", "enum": []string{"PETICION", "PETICION_DOCUMENTOS", "CONSULTA", "QUEJA", "RECLAMO", "RECURSO"}},
+				"tipoPeticion":    map[string]any{"type": "string", "enum": []string{"PETICION", "PETICION_DOCUMENTOS", "DOCUMENTOS", "CONSULTA", "QUEJA", "RECLAMO", "RECURSO"}},
 			}, "tenantId", "fechaRadicacion"), ro},
 	}
 }
@@ -208,6 +208,9 @@ func (s *Server) call(p CallParams) (any, error) {
 		var tipo domain.LegalType
 		if rawTipo, ok := a["tipoPeticion"]; ok && rawTipo != nil && rawTipo != "" {
 			ts, ok := rawTipo.(string)
+			if ts == "DOCUMENTOS" {
+				ts = string(domain.LegalPeticionDocumentos)
+			}
 			if !ok || !domain.ValidLegalType(domain.LegalType(ts)) {
 				return nil, fmt.Errorf("argument \"tipoPeticion\" is not a valid legal type")
 			}
@@ -219,9 +222,10 @@ func (s *Server) call(p CallParams) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-		} else if tipo != "" {
+		}
+		if tipo != "" {
 			n = sla.LegalBusinessDays[tipo]
-		} else {
+		} else if n == 0 {
 			return nil, fmt.Errorf("either \"diasHabiles\" or \"tipoPeticion\" is required")
 		}
 		return diasHabiles(t, n, tipo), nil

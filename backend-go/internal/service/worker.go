@@ -135,7 +135,7 @@ func (w *Worker) Process(ctx context.Context, tenantID, caseID string) error {
 	client := w.mcpClient(tenantID, endpoint)
 	phase1 := []mcp.Call{{Tool: mcp.ToolDiasHabiles, Args: map[string]any{
 		"fechaRadicacion": c.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
-		"diasHabiles":     dl.BusinessDays,
+		"diasHabiles":     sla.LegalBusinessDays[c.LegalType],
 		"tipoPeticion":    string(c.LegalType),
 	}}}
 	if c.CustomerRef != "" && kinds[domain.AreaBilling] {

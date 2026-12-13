@@ -156,6 +156,8 @@ A controlled run against the production demo workspace on 2026-12-13 (`scripts/p
 What the run shows:
 
 - **The bottleneck is the AWS account, not the code.** The 429 responses were Lambda's `ConcurrentInvocationLimitExceeded`: this account still has the default concurrency limit, and each accepted case starts a worker that spends several seconds on Bedrock and MCP. A first attempt without client retries lost 40 of 50 filings this way. The fix is a Lambda concurrency quota increase (Service Quotas, us-east-1); webhook clients must retry 429 with backoff, as the script now does.
+- **MCP calls can also be throttled.** The 14–17 ms errors inspected in the live demo were HTTP 429 responses, not missing customer fixtures. New calls retry 429 with bounded backoff; persistent throttling remains an explicit error. The demo server generates deterministic synthetic records for every customer ID.
+- **Statutory and internal deadlines differ.** The MCP business-day tool reports the statutory term for the classified procedure (30 days for a consultation); the case deadline can still be earlier when the assigned area has a stricter internal SLA. Existing case deadlines and traces are not rewritten.
 - **The guardrail is strict.** The same legitimate request for copies of invoices, with a (redacted) ID and phone number, was blocked three times out of three. A blocked case stays in the inbox as `REJECTED_SECURITY` (the *Seguridad* filter) and its petitioner gets no filing receipt, so staff should review that queue daily until the guardrail is tuned.
 - **Classification of ambiguous requests varies.** Six requests written as general petitions (a leak, a broken elevator) were classified as complaints or claims, which carry the same 15-business-day term.
 

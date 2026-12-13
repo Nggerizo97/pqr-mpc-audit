@@ -117,6 +117,7 @@ func TestMCPBearerPrefixAndColombianSLAEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("raw token without Bearer prefix got %d, want 401", resp.StatusCode)
@@ -158,5 +159,92 @@ func TestMCPBearerPrefixAndColombianSLAEdgeCases(t *testing.T) {
 	_ = json.Unmarshal(rHol.Output, &outHol)
 	if outHol["radicadoEnDiaHabil"] != false || outHol["primerDiaHabilConteo"] != "2026-12-09" || !strings.Contains(string(rHol.Output), "Inmaculada Concepción") {
 		t.Fatalf("holiday filing metadata wrong: %s", rHol.Output)
+	}
+}
+
+func TestStatutoryTermOverridesExplicitDays(t *testing.T) {
+	_, c := newTestServer(t)
+	for _, tc := range []struct {
+		tipo string
+		days int
+	}{
+		{"CONSULTA", 30}, {"DOCUMENTOS", 10}, {"PETICION_DOCUMENTOS", 10},
+		{"PETICION", 15}, {"RECLAMO", 15}, {"QUEJA", 15}, {"RECURSO", 15},
+	} {
+		t.Run(tc.tipo, func(t *testing.T) {
+			r := c.CallTool(context.Background(), Call{Tool: ToolDiasHabiles, Args: map[string]any{
+				"fechaRadicacion": "2026-12-09T10:00:00-05:00",
+				"tipoPeticion":    tc.tipo,
+				"diasHabiles":     15,
+			}})
+			if r.Err != nil {
+				t.Fatal(r.Err)
+			}
+			var out struct {
+				Days int    `json:"diasHabiles"`
+				Due  string `json:"fechaVencimiento"`
+			}
+			if err := json.Unmarshal(r.Output, &out); err != nil || out.Days != tc.days {
+				t.Fatalf("output=%s err=%v, want %d days", r.Output, err, tc.days)
+			}
+			if tc.tipo == "CONSULTA" && out.Due != "2027-01-25T23:59:59-05:00" {
+				t.Fatalf("CONSULTA deadline=%s, want 2027-01-25", out.Due)
+			}
+		})
+	}
+	r := c.CallTool(context.Background(), Call{Tool: ToolDiasHabiles, Args: map[string]any{
+		"fechaRadicacion": "2026-12-09T10:00:00-05:00", "tipoPeticion": "INVALIDO",
+	}})
+	if r.Err == nil {
+		t.Fatal("invalid procedure must return an error")
+	}
+}
+
+func TestRetriesThrottledMCPCalls(t *testing.T) {
+	var attempts atomic.Int64
+	demo := &Server{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) <= 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		demo.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c := &Client{Endpoint: srv.URL, TenantID: "tenant-a"}
+	res := c.CallTool(context.Background(), Call{Tool: ToolEstadoCartera, Args: map[string]any{"customerId": "APT-146"}})
+	if res.Err != nil || attempts.Load() != 3 || !strings.Contains(string(res.Output), `"customerId":"APT-146"`) {
+		t.Fatalf("attempts=%d output=%s err=%v", attempts.Load(), res.Output, res.Err)
+	}
+}
+
+func TestMCPRetryRespectsCancellation(t *testing.T) {
+	var attempts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	c := &Client{Endpoint: srv.URL, TenantID: "tenant-a"}
+	res := c.CallTool(ctx, Call{Tool: ToolDiasHabiles})
+	if res.Err == nil || !strings.Contains(res.Err.Error(), "context deadline exceeded") || attempts.Load() != 1 {
+		t.Fatalf("attempts=%d err=%v", attempts.Load(), res.Err)
+	}
+
+}
+
+func TestMCPReportsPersistentThrottling(t *testing.T) {
+	var attempts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := &Client{Endpoint: srv.URL, TenantID: "tenant-a"}
+	res := c.CallTool(context.Background(), Call{Tool: ToolDiasHabiles})
+	if res.Err == nil || res.Err.Error() != "mcp http 429" || attempts.Load() != 6 {
+		t.Fatalf("attempts=%d err=%v", attempts.Load(), res.Err)
 	}
 }
