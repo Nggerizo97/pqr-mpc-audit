@@ -148,13 +148,25 @@ const apiKey = mint.json.rawApiKey;
 const keyId = mint.json.apiKey?.id;
 if (!apiKey) throw new Error(`could not mint a temporary API key (${mint.status})`);
 const runStart = Date.now();
+let throttleSample = null;
 try {
   // 1. Ingest in batches of CONCURRENCY.
   for (let i = 0; i < cases.length; i += CONCURRENCY) {
     await Promise.all(cases.slice(i, i + CONCURRENCY).map(async (c) => {
+      // A webhook client must retry 429 (Lambda throttling when the account's concurrency
+      // is exhausted) with backoff; every throttled attempt is counted.
       c.submittedAt = Date.now();
-      const r = await api("POST", INGEST, c.payload, { noAuth: true, headers: { "X-API-Key": apiKey } });
-      c.ingestMs = Date.now() - c.submittedAt;
+      c.throttled = 0;
+      let r;
+      for (let attempt = 0; ; attempt++) {
+        const t0 = Date.now();
+        r = await api("POST", INGEST, c.payload, { noAuth: true, headers: { "X-API-Key": apiKey } });
+        c.ingestMs = Date.now() - t0; // latency of the accepted attempt
+        if (r.status !== 429 || attempt >= 8) break;
+        c.throttled++;
+        throttleSample ??= JSON.stringify(r.json).slice(0, 120);
+        await sleep(Math.min(30_000, 1000 * 2 ** attempt) + Math.random() * 500);
+      }
       c.ingestStatus = r.status;
       c.caseId = r.json.caseId;
       c.radicado = r.json.radicadoNumber;
@@ -229,12 +241,17 @@ const summary = {
   wallClockSeconds: Math.round((Date.now() - runStart) / 1000),
   ingest: {
     accepted: accepted.length, errors: cases.length - accepted.length,
+    throttledAttempts: cases.reduce((a, c) => a + (c.throttled ?? 0), 0),
+    casesThrottledAtLeastOnce: count((c) => (c.throttled ?? 0) > 0),
+    throttleResponseSample: throttleSample,
     p50Ms: pct(accepted.map((c) => c.ingestMs), 50), p95Ms: pct(accepted.map((c) => c.ingestMs), 95), avgMs: avg(accepted.map((c) => c.ingestMs)),
   },
   endToEnd: {
     note: "from the ingest request until the case list shows it settled (classified, routed, MCP-investigated and drafted, or rejected); resolution = poll interval",
     settled: settled.length, timeouts: count((c) => c.status === "TIMEOUT"),
     p50Ms: pct(valid.map((c) => c.settleMs), 50), p95Ms: pct(valid.map((c) => c.settleMs), 95), avgMs: avg(valid.map((c) => c.settleMs)),
+    unthrottledP50Ms: pct(valid.filter((c) => !c.throttled).map((c) => c.settleMs), 50),
+    unthrottledP95Ms: pct(valid.filter((c) => !c.throttled).map((c) => c.settleMs), 95),
     allSettledP95Ms: pct(settled.map((c) => c.settleMs), 95),
   },
   outcomes: {
@@ -258,7 +275,7 @@ const summary = {
     failures: count((c) => /failed|no_token/.test(c.lifecycle ?? "")),
   },
   perCase: cases.map((c) => ({
-    n: c.n, category: c.category, anonymous: c.anonymous, syntheticPII: c.pii, ingestStatus: c.ingestStatus ?? null,
+    n: c.n, category: c.category, anonymous: c.anonymous, syntheticPII: c.pii, ingestStatus: c.ingestStatus ?? null, throttled: c.throttled ?? 0,
     ingestMs: c.ingestMs ?? null, settleMs: c.settleMs ?? null, status: c.status ?? null, legalType: c.legalType ?? null,
     aiFallback: !!c.aiFallback, securityFlags: c.securityFlags ?? [], lifecycle: c.lifecycle ?? null,
   })),
