@@ -134,6 +134,37 @@ npm run test:e2e
 
 `test:go` runs `go test -race ./...` in `backend-go`. `synth` synthesizes the whole CDK app offline and audits its IAM and retention settings. `test:e2e` starts the Go server locally and drives the whole flow over HTTP: ingest, MCP investigation, out-of-credits and top-up, document uploads, approval, the conformity window with objection and second review, cancellation and account deletion.
 
+## Measured performance (50-case live run)
+
+A controlled run against the production demo workspace on 2026-12-13 (`scripts/perf-test-demo.mjs`; raw data in [docs/benchmarks/demo-50-case-run.json](docs/benchmarks/demo-50-case-run.json)). 50 synthetic Colombian PQRs were sent in batches of 5 concurrent requests through the real webhook, Bedrock, Guardrails and MCP path, from a single client outside AWS, so latencies include the public internet round trip.
+
+| Metric | Result |
+|---|---|
+| Cases / concurrency | 50 / batches of 5 |
+| Ingest accepted | 50 of 50 (0 errors after retries) |
+| Ingest latency, accepted request | p50 162 ms · p95 252 ms |
+| Lambda throttling (HTTP 429) | 26 throttled attempts on 19 cases, all accepted after backoff |
+| End to end: filed → classified, routed, MCP-investigated, drafted | p50 14.5 s · p95 20.7 s · avg 13.5 s (2 s polling resolution) |
+| Cases still unsettled after 6 minutes | 0 |
+| Cases that fell back to the non-AI classifier | 0 |
+| Attack payloads rejected | 3 of 3 (1 spam as irrelevant, 2 prompt injections by the Bedrock Guardrail) |
+| Legitimate cases blocked by the guardrail (false positives) | 3 of 47 (6 %), all the same request text |
+| Personal data masked before Bedrock | 34 identifiers in the 20 cases carrying synthetic PII |
+| Legal type matched the intended procedure | 38 of 44 classified cases |
+| Lifecycle seeded for `/analytics` | 18 approved → 10 confirmed and 3 objected by the petitioner, 5 awaiting conformity |
+
+What the run shows:
+
+- **The bottleneck is the AWS account, not the code.** The 429 responses were Lambda's `ConcurrentInvocationLimitExceeded`: this account still has the default concurrency limit, and each accepted case starts a worker that spends several seconds on Bedrock and MCP. A first attempt without client retries lost 40 of 50 filings this way. The fix is a Lambda concurrency quota increase (Service Quotas, us-east-1); webhook clients must retry 429 with backoff, as the script now does.
+- **The guardrail is strict.** The same legitimate request for copies of invoices, with a (redacted) ID and phone number, was blocked three times out of three. A blocked case stays in the inbox as `REJECTED_SECURITY` (the *Seguridad* filter) and its petitioner gets no filing receipt, so staff should review that queue daily until the guardrail is tuned.
+- **Classification of ambiguous requests varies.** Six requests written as general petitions (a leak, a broken elevator) were classified as complaints or claims, which carry the same 15-business-day term.
+
+Reproduce it against your own demo workspace (the script refuses any workspace whose NIT is not `PERF_EXPECT_NIT`, mints a temporary API key and always revokes it):
+
+```bash
+PERF_API_BASE=https://<console-api-url> PERF_COGNITO_POOL_ID=<pool-id> PERF_COGNITO_CLIENT_ID=<client-id> PERF_EMAIL=<admin-email> PERF_PASSWORD=<password> PERF_EXPECT_NIT=<demo-nit> node scripts/perf-test-demo.mjs --yes
+```
+
 ## Deploy your own
 
 1. Fork the repository and create an IAM role for GitHub OIDC (see [CI/CD deploy](#cicd-deploy-github-actions) for the trust policy and permissions).
