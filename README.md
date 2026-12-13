@@ -1,10 +1,34 @@
-# pqr-mcp-audit
+# PQR Audit — Intelligent Case Management & Compliance Audit
 
-**Headless B2B SaaS + webhook engine that automates PQR (Peticiones, Quejas y Reclamos) for Latin American property managers, HOAs (*propiedad horizontal*) and regional service operators.**
+**Colombian companies must answer every petition, complaint and claim (PQR) within a legal deadline counted in business days, and must protect the personal data inside it. PQR Audit automates that work end to end: it classifies and routes each PQR, computes its statutory deadline, investigates it through the company's own systems over MCP, drafts the answer with Amazon Bedrock, and leaves the decision to a person, with an audit trail for every step.**
 
-Client companies keep their existing web forms or inboxes and forward each PQR to `POST /v1/pqr/ingest` with an `X-API-Key`. The engine classifies it, routes it across departments with weights, computes the legal deadline in Colombian business days, investigates it through the client's own tools via the **Model Context Protocol (MCP)**, and drafts a response. A human specialist approves it, and Amazon SES emails both the remitter and the specialists.
+Built on **AWS Amplify** (Gen 2 backend, website on Amplify Gen 3 Hosting) with **8 Go Lambdas** (`provided.al2023`, `arm64`), **Amazon Bedrock** (`amazon.nova-lite-v1:0` with Bedrock Guardrails), a **custom MCP server**, **Amazon DynamoDB**, **Amazon S3**, **AWS KMS** and **Amazon SES**.
 
-> AWS Amplify your Ideas Competition · `#commercial-potential` · MIT license · targets $0 on the AWS Free Tier
+> AWS Amplify your Ideas Competition · `#commercial-potential` · MIT license
+
+### Why it matters
+
+- **Hard legal deadlines.** Ley 1755 de 2015 gives 15 business days for a general petition, 10 for requests for documents and information, and 30 for consultations; Colombian national holidays do not count. A missed term is a disciplinary fault for public bodies, and for public utilities an unanswered PQR is deemed granted (*silencio administrativo positivo*).
+- **Personal data in every case.** PQRs carry names, national ID numbers, phones and bank accounts. Ley 1581 de 2012 (Habeas Data) requires purpose limitation, security and deletion on request.
+- **Manual handling does not scale.** Teams track deadlines in spreadsheets, forward emails between departments, and cannot show who decided what and when.
+
+---
+
+## 60-second demo for judges
+
+**Live site:** https://pqr-mpc-audit.amplify.app — the interface opens in Spanish; switch to English with `ES | EN` in the header.
+
+```text
+Admin account          email: [DEMO_EMAIL]          password: [DEMO_PASSWORD]
+Public lookup (/consulta)  radicado: [DEMO_RADICADO]  PIN: [DEMO_PIN]
+```
+
+1. **Executive KPIs — `/analytics`.** Three levels that never mix percentages: organization, department (each case counts once, so departments add up to the total) and procedure type. Change the period and switch `ES | EN`.
+2. **A case — `/dashboard`.** Open any case: the countdown in Colombian business days, the weighted department routing, the MCP tool calls with their latencies (the audit trail), the AI-drafted response a person must approve, and the communications panel with every email attempt.
+3. **Settings — `/settings`.** Per-department KPI toggles, `Admin` vs `Area Specialist` roles, and the read-only **Jurisdiction Catalog**: the approved Colombian pack `CO-LEGAL-001` with its procedures, terms and verified legal sources, next to draft packs that compute nothing.
+4. **Citizen portal — `/consulta`.** No login: enter the radicado and PIN above to see the case as an anonymous petitioner does. Once a response has been proposed, the petitioner can confirm it or object from the same page; an objection reopens the case for a second review.
+
+**About email in the demo.** Amazon SES is live on this deployment. To avoid emailing real people while you test, file PQRs from the **Test Console** with *Radicación anónima* on, or use an address you control. Every delivery attempt — receipts, clarification requests, responses, department alerts and SLA reminders — is recorded with its outcome on the case, so the whole flow can be checked from the console, and `npm run test:e2e` verifies it locally without AWS.
 
 ---
 
@@ -12,39 +36,114 @@ Client companies keep their existing web forms or inboxes and forward each PQR t
 
 ```mermaid
 flowchart LR
-  subgraph Client company
-    F[Web form / email / CRM] -- "POST /v1/pqr/ingest\nX-API-Key" --> I
+  INT["Company form,<br/>CRM or inbox"]
+  UI["Next.js 16 console<br/>Amplify Gen 3 Hosting<br/>Cognito sign-in"]
+  PUB["Citizen portal<br/>/consulta"]
+
+  subgraph IN["1 · Intake"]
+    ING["pqr-ingest-webhook<br/>API key · credits · PIN"]
+    S3[("S3 inbox<br/>SSE-S3 · 30-day lifecycle")]
+    EXT["pqr-doc-extractor<br/>PDF/DOCX/XLSX limits<br/>zip-bomb · XXE · Guardrail"]
   end
-  subgraph AWS
-    I[pqr-ingest-webhook<br/>Go · Function URL] -- "async invoke" --> W[pqr-mcp-agent-worker<br/>Go]
-    I -- "atomic UpdateItem\ncreditsBalance >= 1" --> D[(DynamoDB<br/>Amplify Data)]
-    I --> S3[(S3<br/>Amplify Storage)]
-    W -- "Converse + Guardrail\nPrompt Attack = HIGH" --> B[Amazon Bedrock]
-    W -- "JSON-RPC 2.0\ngoroutines + errgroup" --> M[MCP server<br/>pqr-mcp-server-demo or client's own]
-    W --> D
-    UI[Next.js dashboard<br/>Amplify Hosting] -- "Cognito ID token" --> CA[console-api<br/>Go · RBAC · masked views]
-    UI -- "SRP sign-in" --> Cog[Cognito]
-    CA -- "AdminCreateUser" --> Cog
-    CA --> D
-    CA -- "async: approved case" --> C[pqr-close-notifier<br/>Go · only PII decryptor]
-    C -- "kms:Decrypt" --> K[KMS PII key]
-    C --> SES[Amazon SES<br/>remitter + specialists]
-    C --> S3
-    G[Wompi / Stripe] -- "HMAC-signed webhook" --> P[billing-webhook-sim<br/>Go]
-    P --> D
+
+  subgraph AN["2 · Analysis"]
+    WRK["pqr-mcp-agent-worker<br/>PII redaction first"]
+    BR["Amazon Bedrock<br/>nova-lite + Guardrails"]
+    MCP["MCP server<br/>billing · warranty<br/>business-day calculator"]
   end
+
+  subgraph DE["3 · Human decision and delivery"]
+    CA["console-api<br/>RBAC · masked views · KPIs"]
+    CLO["pqr-close-notifier<br/>only PII decryptor<br/>HMAC v2 expiring links"]
+    SLA["pqr-sla-alerter<br/>weekdays 08:00 Bogotá"]
+    KMS["AWS KMS<br/>per-field PII keys"]
+    SES["Amazon SES"]
+  end
+
+  DDB[("DynamoDB<br/>TTL retention<br/>lean KPI index")]
+
+  INT -->|X-API-Key| ING
+  UI -->|presigned upload| S3
+  S3 -->|EventBridge| EXT
+  EXT -->|signed call| ING
+  ING -->|async| WRK
+  WRK -->|redacted text| BR
+  WRK -->|JSON-RPC, parallel| MCP
+  UI -->|ID token| CA
+  PUB -->|radicado + PIN| CA
+  CA -->|approved response| CLO
+  SLA -->|due thresholds| CLO
+  CLO --> KMS
+  CLO --> SES
+  ING & WRK & CA & SLA --> DDB
 ```
 
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js 16 (App Router, TypeScript, Tailwind CSS 4) → AWS Amplify Hosting |
-| Auth / multi-tenancy | Amplify Auth (Cognito, admin-created users only) + `UserAccount` (tenant, role, department) |
-| Access control | `ADMIN` (keys, integration, billing, team, audit) and `SPECIALIST` (only PQRs routed to their department) |
-| Data | Amplify Data (DynamoDB tables); browser access only through the Go console API |
-| Files | Amplify Storage (S3), written only by Lambdas under `tenants/{tenantId}/` |
-| Workers + MCP | Go 1.22, `provided.al2023` / `arm64` static binaries, concurrent MCP calls |
-| AI | Amazon Bedrock Converse (`amazon.nova-lite-v1:0` by default) + Bedrock Guardrails |
-| Email | Amazon SES (falls back to logged "outbox" mode without a verified sender) |
+| Frontend | Next.js 16 (App Router, TypeScript, Tailwind CSS 4), bilingual `es`/`en`, on Amplify Gen 3 Hosting |
+| Backend definition | Amplify Gen 2 (`amplify/`, CDK), deployed by GitHub Actions on every push to `main` |
+| Compute | 8 Go 1.22 Lambdas, `provided.al2023` / `arm64` static binaries |
+| Auth | Amazon Cognito (admin-created users only); roles `ADMIN` and `SPECIALIST` |
+| Data | DynamoDB through Amplify Data; the browser only reaches it through the Go console API |
+| AI | Amazon Bedrock Converse with a Bedrock Guardrail (prompt attacks blocked) |
+| Integrations | Model Context Protocol (JSON-RPC 2.0) with tenant binding enforced by the server, not the model |
+| Email | Amazon SES, `ses:SendEmail` only, restricted to the configured sender |
+
+## Security, privacy and regulatory controls
+
+What is implemented and tested. This is engineering alignment, not a legal certification; see [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) for the details and the known gaps.
+
+- **PII never reaches the model in clear.** `internal/privacy` masks emails, Colombian national IDs and NITs, phone numbers, bank accounts and Luhn-valid card numbers before any Bedrock call (`SanitizePII`), and the same rules mask application logs. Amazon Bedrock does not use prompts or outputs to train models or share them with model providers.
+- **Encryption and least privilege.** Petitioner names and emails, department inboxes, user identities and integration URLs are encrypted per field with KMS envelope keys; only `pqr-close-notifier` may decrypt them, and only to hand an address to SES. S3 enforces SSE-S3 and blocks public access. IAM grants are per function, table and action; `npm run synth` fails the build on wildcard grants, `ses:SendRawEmail`, a missing `ses:FromAddress` condition or log retention other than 30 days.
+- **Retention (Ley 1581).** Raw attachments expire after 30 days, Lambda logs after 30 days, and closed cases after `CASE_RETENTION_DAYS` (default 180) through DynamoDB TTL. Account deletion purges the tenant; only anonymized billing and audit records and irreversible anti-abuse markers remain.
+- **Independent security review.** A 13-finding audit (3 critical, 4 high, 5 medium, 1 low) was remediated: Markdown/HTML injection in emails, expiring HMAC v2 feedback tokens with strict decoding, distributed rate limits on the PIN lookup, idempotent notification claims, scoped S3 and SES policies, 30-day log retention and DynamoDB TTL. The exploitable findings have regression tests in `backend-go/internal/httpapi/security_audit_test.go`; the infrastructure ones are checked by `npm run synth`.
+- **People decide, the AI suggests.** The AI never approves or sends a response. Every approval, objection, second review and setting change is written to an append-only audit log.
+- **Legal terms from a governed source.** Deadlines come from the approved Country Pack `CO-LEGAL-001`: Ley 1755 de 2015 (10/15/30 business days; anonymous petitions under art. 16 núm. 2 as conditioned by Sentencia C-951 de 2014; art. 17 clarification pause), Ley 142 de 1994 art. 158 as subrogated by Decreto 2150 de 1995 art. 123, and Ley 1581 de 2012. Its sources were checked against the official texts; review by Colombian counsel is still recommended before relying on it contractually.
+
+## Verify it yourself
+
+Prerequisites: Node 20+, Go 1.22+, `jq`, `openssl`. No AWS account is needed for any of these.
+
+```bash
+npm ci
+```
+
+```bash
+npm run test:go
+```
+
+```bash
+npm run lint
+```
+
+```bash
+npm run typecheck
+```
+
+```bash
+npm run build
+```
+
+```bash
+npm run synth
+```
+
+```bash
+npm run test:e2e
+```
+
+`test:go` runs `go test -race ./...` in `backend-go`. `synth` synthesizes the whole CDK app offline and audits its IAM and retention settings. `test:e2e` starts the Go server locally and drives the whole flow over HTTP: ingest, MCP investigation, out-of-credits and top-up, document uploads, approval, the conformity window with objection and second review, cancellation and account deletion.
+
+## Deploy your own
+
+1. Fork the repository and create an IAM role for GitHub OIDC (see [CI/CD deploy](#cicd-deploy-github-actions) for the trust policy and permissions).
+2. Add the repository secrets `API_KEY_HMAC_PEPPER`, `BILLING_WEBHOOK_SECRET`, `MCP_SHARED_TOKEN`, `SANDBOX_PASSWORD` and `INTERNAL_SERVICE_SECRET`, and the variables `AWS_ROLE_ARN` and `SES_FROM_EMAIL` (a sender verified in SES).
+3. Enable model access to `amazon.nova-lite-v1:0` in Amazon Bedrock (`us-east-1`).
+4. Push to `main`. `.github/workflows/deploy-prod.yml` verifies the code, deploys the backend with `ampx pipeline-deploy`, writes its outputs into the Amplify Hosting environment and rebuilds the website.
+
+New SES accounts start in sandbox mode and only deliver to verified addresses; request production access in the SES console before going live.
+
+---
 
 ## Repository layout
 
@@ -86,7 +185,7 @@ npm install
 cp .env.example .env.local
 ```
 
-Terminal 1 — Go backend (all 5 Lambdas + reference MCP server, `USE_LOCAL_MOCKS=true`):
+Terminal 1 — Go backend (every Lambda and the reference MCP server in one process, `USE_LOCAL_MOCKS=true`):
 
 ```bash
 npm run dev:api
@@ -172,7 +271,7 @@ Content-Type: application/json
 {
   "isAnonymous": false,
   "remitterName": "Ana María Gómez",
-  "remitterEmail": "ana.gomez@example.co",
+  "remitterEmail": "ana.gomez@example.com",
   "customerRef": "APT-1204",
   "subject": "Doble cobro de administración y filtración en el techo",
   "body": "…",
@@ -246,7 +345,7 @@ Both actions are `ADMIN`-only and live in **Settings → Danger zone**.
 
 **One free trial per company.** Sign-up records keyed HMACs (server pepper) of the company NIT and of the admin
 mailbox as `TRIAL#` markers. They are not purged with the account, so deleting and re-creating a workspace gets 0 free
-credits. The NIT is compared without its DIAN check digit (`900.555.123-4` = `900555123`), and emails without
+credits. The NIT is compared without its DIAN check digit, and emails without
 `+tags` or Gmail dots. The markers hold no tenant id and cannot be turned back into the NIT or email; the deletion
 screen discloses them.
 
@@ -313,9 +412,9 @@ case is tracked per objection round, against its procedure's term counted again 
 - All three actions are audited (`CLARIFICATION_REQUESTED`, `CLARIFICATION_RECEIVED`, `CASE_WITHDRAWN`). Emails go
   through SES; while the account is in the SES sandbox they only reach verified addresses.
 
-## Deploying to AWS (Amplify Gen 2)
+## Personal cloud sandbox (Amplify Gen 2)
 
-The backend definition synthesizes cleanly offline, but it has **not been deployed yet**. Steps once AWS credentials are configured:
+Production deploys run from GitHub Actions (below). To deploy a personal copy of the backend from your machine instead:
 
 ```bash
 npx ampx sandbox secret set API_KEY_HMAC_PEPPER
