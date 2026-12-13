@@ -29,17 +29,29 @@ func Describe(err error) string {
 	msg := err.Error()
 	var ae smithy.APIError
 	if errors.As(err, &ae) {
-		msg = ae.ErrorMessage()
-		switch {
-		case ae.ErrorCode() == "MessageRejected" && strings.Contains(msg, "not verified"):
-			return "Amazon SES rejected it: the sender address is not verified in SES. Verify it, then resend."
-		case ae.ErrorCode() == "AccountSuspendedException" || ae.ErrorCode() == "SendingPausedException":
-			return "Amazon SES sending is paused for this account. Check the SES console, then resend."
-		}
-		msg = ae.ErrorCode() + ": " + msg
+		msg = ae.ErrorCode() + ": " + ae.ErrorMessage()
 	}
-	// Stored on the case and shown in the console: SES messages can quote the
-	// recipient, so addresses are masked and other identifiers removed.
+	return CleanDetail(msg)
+}
+
+// SES rejects unverified identities: the sender always, and every recipient
+// while the account is in the SES sandbox.
+const sesNotVerified = "Amazon SES rejected it: an address is not verified. While the SES account is in sandbox mode it only " +
+	"delivers to verified recipients: request production access (SES console > Account dashboard) or verify this " +
+	"recipient for testing, check that the sender is verified, then resend."
+
+// CleanDetail makes a delivery error safe to store and show: SES messages quote
+// the addresses involved, so they become guidance, and anything else is masked.
+// The console also applies it to details stored before this rule existed.
+func CleanDetail(msg string) string {
+	switch {
+	case msg == "":
+		return ""
+	case strings.Contains(msg, "MessageRejected") && strings.Contains(msg, "not verified"):
+		return sesNotVerified
+	case strings.Contains(msg, "AccountSuspendedException") || strings.Contains(msg, "SendingPausedException"):
+		return "Amazon SES sending is paused for this account. Check the SES console, then resend."
+	}
 	msg = privacy.RedactLog(msg)
 	if r := []rune(msg); len(r) > 300 {
 		msg = string(r[:300])

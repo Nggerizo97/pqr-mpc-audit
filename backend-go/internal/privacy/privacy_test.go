@@ -140,3 +140,14 @@ func TestSanitizePIIConnectorWords(t *testing.T) {
 		t.Errorf("ordinary text was redacted: %q", got)
 	}
 }
+
+// Underscores are valid in the local part ("maria_del_c@…"); the whole address must go.
+func TestEmailsWithUnderscoresAreFullyRedacted(t *testing.T) {
+	in := "Escribir a maria_del_c.97@example.co o j_p@empresa.co"
+	if out := SanitizePII(in); strings.Contains(out, "maria_") || strings.Contains(out, "j_p") || strings.Count(out, EmailPlaceholder) != 2 {
+		t.Errorf("SanitizePII(%q) = %q", in, out)
+	}
+	if out := RedactLog(in); strings.Contains(out, "maria_del") || strings.Contains(out, "del_c") {
+		t.Errorf("RedactLog(%q) = %q", in, out)
+	}
+}

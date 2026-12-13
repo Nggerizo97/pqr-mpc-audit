@@ -7,6 +7,7 @@ import (
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/kpi"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/sla"
@@ -134,6 +135,17 @@ type CaseView struct {
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
+// noticeViews re-cleans stored failure details: records written before
+// notify.CleanDetail existed can quote a recipient address.
+func noticeViews(ns []domain.CaseNotice) []domain.CaseNotice {
+	out := make([]domain.CaseNotice, 0, len(ns))
+	for _, n := range ns {
+		n.Detail = notify.CleanDetail(n.Detail)
+		out = append(out, n)
+	}
+	return out
+}
+
 func caseView(c domain.PqrCase) CaseView {
 	c.LoadRoutingJSON()
 	routing := c.AreaRouting
@@ -144,7 +156,7 @@ func caseView(c domain.PqrCase) CaseView {
 		c.SourceChannel, c.SourceFormat,
 		c.Subject, c.RawBody, c.AttachmentKeys, c.PrimaryAreaID, routing, c.SlaDeadline, c.SlaBusinessDays, c.BusinessDaysRemaining,
 		c.AiSummary, c.DraftResponse, c.FinalResponse, c.SecurityFlags, c.ClosedByLabel, c.AuditReportKey, c.NotificationStatus,
-		c.CreatedAt, c.ClosedAt, nonNil(c.Notices), nonNil(c.Clarifications), clarificationOpenUntil(c),
+		c.CreatedAt, c.ClosedAt, noticeViews(c.Notices), nonNil(c.Clarifications), clarificationOpenUntil(c),
 		c.IsAnonymous, c.LookupPin, c.ProposedAt, c.ConformityDeadline, c.ReopenCount, c.ObjectionReason, c.ObjectedAt,
 		c.SecondReviewCompleted, c.ObjectionReview, nonNil(c.PriorResponses), c.ClosureReason, expiry(c.ExpiresAt)}
 }

@@ -29,9 +29,9 @@ const (
 )
 
 var (
-	emailRe = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+	emailRe = regexp.MustCompile(`(?i)[a-z0-9_.%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
 	// PDF extraction can wrap long addresses across a newline right before or after '@'.
-	wrappedEmailRe = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+(?:@\r?\n[ \t]*|\r?\n[ \t]*@)[a-z0-9.\-]+\.[a-z]{2,}`)
+	wrappedEmailRe = regexp.MustCompile(`(?i)[a-z0-9_.%+\-]+(?:@\r?\n[ \t]*|\r?\n[ \t]*@)[a-z0-9.\-]+\.[a-z]{2,}`)
 
 	// Keyword-anchored national IDs: C.C., cédula, NIT, T.I., C.E., NUIP, PEP, PPT,
 	// RUT, DNI, registro civil, pasaporte, documento/identificación (No./número/#),

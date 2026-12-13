@@ -92,7 +92,7 @@ func lastRune(s string) string {
 	return string(r)
 }
 
-var emailInText = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+var emailInText = regexp.MustCompile(`[A-Za-z0-9_.%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
 // RedactEmails masks every email address inside free text, so identities
 // written in the body of a PQR are not stored or displayed in clear text.

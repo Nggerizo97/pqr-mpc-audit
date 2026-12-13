@@ -121,3 +121,9 @@ func TestRedactEmails(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRedactEmailsWithUnderscores(t *testing.T) {
+	if got := RedactEmails("contacto: maria_del_c@example.co"); strings.Contains(got, "maria_del") || strings.Contains(got, "del_c@") {
+		t.Errorf("underscore address not fully masked: %q", got)
+	}
+}

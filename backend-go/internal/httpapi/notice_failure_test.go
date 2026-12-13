@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,8 @@ func TestUnverifiedSenderIsRecordedOnceAndCanBeResent(t *testing.T) {
 	}
 	var cv caseResp
 	e.call("GET", "/v1/console/pqr/"+ing.CaseID, admin, "", nil, 200, &cv)
-	if n := len(cv.Case.Notices); n < 1 || cv.Case.Notices[0].Status != "FAILED" || !strings.Contains(cv.Case.Notices[0].Detail, "not verified in SES") {
+	if n := len(cv.Case.Notices); n < 1 || cv.Case.Notices[0].Status != "FAILED" || !strings.Contains(cv.Case.Notices[0].Detail, "sandbox mode") ||
+		strings.Contains(cv.Case.Notices[0].Detail, "buzon@") {
 		t.Fatalf("failure not recorded clearly: %+v", cv.Case.Notices)
 	}
 
@@ -88,5 +90,34 @@ func TestStuckQueuedCloseEmailsCanBeResent(t *testing.T) {
 	e.call("POST", "/v1/console/pqr/"+ing.CaseID+"/notify/resend", admin, "", nil, 200, &cv)
 	if cv.Case.NotificationStatus != "SENT" {
 		t.Fatalf("status %q", cv.Case.NotificationStatus)
+	}
+}
+
+// Notices recorded before failure details were cleaned quote the recipient in
+// the raw SES error; the console must never show it.
+func TestLegacyNoticeDetailsAreMaskedOnRead(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Legado", "900.555.666-2", "admin@legado.co")
+	var ing service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", mintKey(t, e, admin), multiArea, 202, &ing)
+	tenant := mustTenant(t, e, admin)
+	ctx := context.Background()
+	c, _ := e.store.GetPqrCase(ctx, tenant, ing.CaseID)
+	c.Notices = append(c.Notices,
+		domain.CaseNotice{Kind: domain.NoticeReceipt, Status: "FAILED", At: c.CreatedAt, Detail: "operation error SESv2: SendEmail, https response error StatusCode: 400, " +
+			"RequestID: 1, MessageRejected: Email address is not verified. The following identities failed the check in region US-EAST-1: maria_del_c.97@example.co"},
+		domain.CaseNotice{Kind: domain.NoticeClarification, Status: "FAILED", At: c.CreatedAt, Detail: "dial tcp: lookup for juan_perez@example.co failed"})
+	if err := e.store.UpdatePqrCase(ctx, &c, c.Status); err != nil {
+		t.Fatal(err)
+	}
+	raw := e.call("GET", "/v1/console/pqr/"+ing.CaseID, admin, "", nil, 200, nil)
+	b, _ := json.Marshal(raw)
+	for _, leak := range []string{"maria_del_c", "juan_perez", "del_c.97@", "_perez@"} {
+		if strings.Contains(string(b), leak) {
+			t.Fatalf("stored notice detail leaked %q", leak)
+		}
+	}
+	if !strings.Contains(string(b), "sandbox mode") {
+		t.Error("legacy SES rejection must read as guidance")
 	}
 }
