@@ -307,14 +307,37 @@ Content-Type: application/json
   "remitterEmail": "ana.gomez@example.com",
   "customerRef": "APT-1204",
   "subject": "Doble cobro de administración y filtración en el techo",
-  "body": "…",
-  "attachments": [{ "filename": "soporte.pdf", "contentType": "application/pdf", "contentBase64": "…" }]
+  "body": "Solicito revisar el cobro duplicado y reparar la filtración del techo.",
+  "attachments": [{
+    "filename": "soporte.png",
+    "contentType": "image/png",
+    "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  }]
 }
 ```
+
+The example attachment is a placeholder image. The webhook accepts these camelCase fields:
+
+| Field | JSON type | Requirement |
+|---|---|---|
+| `subject` | string | Required, nonempty |
+| `body` | string | Required, at least 10 bytes after sanitization |
+| `isAnonymous` | boolean | Optional |
+| `remitterName` | string | Optional |
+| `remitterEmail` | string | Optional; must be valid if provided |
+| `customerRef` | string | Optional; a single token without whitespace, `/` or `\` |
+| `attachments` | array of objects | Optional; at most 5 |
+| `attachments[].filename` | string | Attachment filename |
+| `attachments[].contentType` | string | `application/pdf`, `image/png`, or `image/jpeg` |
+| `attachments[].contentBase64` | string | Standard base64-encoded file contents |
+
+Unknown fields are rejected, including `customer_id`, `customerId`, `channel`, and `anonymous`.
+Use `customerRef` and `isAnonymous`; `channel` is set by the server, and `anonymous` is a response field.
 
 | Status | Meaning |
 |---|---|
 | `202` | Accepted: `{caseId, radicadoNumber, status:"RECEIVED", creditsRemaining, anonymous, lookupPin?, lookupUrl?}` |
+| `400` | Invalid JSON, unknown field or invalid request value |
 | `401` | Missing, unknown or revoked API key |
 | `402` | No credits left — top up to continue |
 | `413` | Body larger than 5 MB |
