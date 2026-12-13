@@ -19,8 +19,8 @@ Built on **AWS Amplify** (Gen 2 backend, website on Amplify Gen 3 Hosting) with 
 **Live site:** https://pqr-mpc-audit.amplify.app — the interface opens in Spanish; switch to English with `ES | EN` in the header.
 
 ```text
-Admin account          email: [DEMO_EMAIL]          password: [DEMO_PASSWORD]
-Public lookup (/consulta)  radicado: [DEMO_RADICADO]  PIN: [DEMO_PIN]
+Admin account          email: ejemplo@ejemplo.com          password: Esunejemplo1234+
+Public lookup (/consulta)  radicado: PQR-2026-00002  PIN: BQPJ8W
 ```
 
 1. **Executive KPIs — `/analytics`.** Three levels that never mix percentages: organization, department (each case counts once, so departments add up to the total) and procedure type. Change the period and switch `ES | EN`.
