@@ -161,7 +161,7 @@ func Build(ctx context.Context, o Options) (*service.Deps, *Extras, error) {
 	if Env("MAIL_MODE", "ses") == "outbox" || os.Getenv("SES_FROM_EMAIL") == "" {
 		d.Mailer = &notify.OutboxMailer{} // logs masked recipients to CloudWatch
 	} else {
-		d.Mailer = &notify.SESMailer{Client: sesv2.NewFromConfig(cfg), From: os.Getenv("SES_FROM_EMAIL")}
+		d.Mailer = &notify.SESMailer{Client: sesv2.NewFromConfig(cfg), From: os.Getenv("SES_FROM_EMAIL"), ConfigurationSet: os.Getenv("SES_CONFIGURATION_SET")}
 	}
 	x.InternalSecret = os.Getenv("INTERNAL_SERVICE_SECRET")
 	if b := os.Getenv("STORAGE_BUCKET_NAME"); b != "" {

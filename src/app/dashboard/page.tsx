@@ -545,9 +545,10 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
 function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: number; onResend?: () => void; busy?: boolean }) {
   const { t } = useI18n();
   const D = t.dashboard;
-  const tone = n.status === "SENT" ? "text-emerald-700" : n.status === "FAILED" ? "text-rose-700" : "text-amber-700";
-  const label = n.status === "SENT" ? D.emailed : n.status === "FAILED" ? D.failed : n.status === "SKIPPED_SANDBOX" ? D.skippedSandbox
-    : n.kind === "OBJECTION_ALERT" || n.kind.startsWith("SLA_") ? D.skippedArea : D.skippedPetitioner;
+  const problem = n.status === "FAILED" || n.status === "BOUNCED" || n.status === "COMPLAINED";
+  const tone = n.status === "SENT" ? "text-emerald-700" : problem ? "text-rose-700" : "text-amber-700";
+  const label = n.status === "SENT" ? D.emailed : n.status === "FAILED" ? D.failed : n.status === "BOUNCED" ? D.bounced : n.status === "COMPLAINED" ? D.complained
+    : n.status === "SKIPPED_SANDBOX" ? D.skippedSandbox : n.kind === "OBJECTION_ALERT" || n.kind.startsWith("SLA_") ? D.skippedArea : D.skippedPetitioner;
   return (
     <li className="text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -561,7 +562,7 @@ function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: 
           )}
         </span>
       </div>
-      {n.status === "FAILED" && n.detail && <p className="mt-0.5 text-xs text-rose-700">{n.detail}</p>}
+      {problem && n.detail && <p className="mt-0.5 text-xs text-rose-700">{n.detail}</p>}
     </li>
   );
 }
@@ -610,7 +611,10 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
             const all = notices.filter((n) => n.kind === k);
             const last = all[all.length - 1];
             const delivered = all.some((n) => n.status === "SENT");
-            return <NoticeLine key={k} n={delivered ? all.filter((n) => n.status === "SENT").pop()! : last} attempts={all.length}
+            const attemptsMade = all.filter((n) => n.status !== "BOUNCED" && n.status !== "COMPLAINED");
+            // A bounce or spam report from SES comes after "sent" and wins: the email did not arrive.
+            const reported = all.filter((n) => n.status === "BOUNCED" || n.status === "COMPLAINED").pop();
+            return <NoticeLine key={k} n={reported ?? (delivered ? all.filter((n) => n.status === "SENT").pop()! : last)} attempts={attemptsMade.length}
               busy={busy === "resend-" + k} onResend={!delivered && last.status === "FAILED" ? () => act("resend-" + k, () => api.resendNotice(c.id, k)) : undefined} />;
           })}
           {RESPONSE_ISSUED.includes(c.status) && c.notificationStatus && (

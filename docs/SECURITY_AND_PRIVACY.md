@@ -67,6 +67,10 @@ with `TlsPolicy: REQUIRE` can make it mandatory).
   presigned uploads.
 - API keys are stored only as HMAC-SHA3-512 digests; passwords are held by Amazon Cognito.
 
+**Delivery feedback holds no addresses.** SES bounce and complaint events (they quote the recipient) reach only
+`pqr-close-notifier`, which stores the masked address and the remote server's reason with addresses redacted, never
+the raw event, and tags messages with identifiers only (`tenant_id`, `case_id`, `kind`).
+
 **Analytics read no personal data.** The KPI engine reads cases through the `byTenantKpi` index, which projects only
 status, legal type, area, dates, counters and the anonymity flag; names, emails, subjects and bodies are never read to
 compute a dashboard. `pii_redaction_events` stores a count of the identifiers masked before the AI, never the values.
@@ -182,6 +186,11 @@ configuration set de SES con `TlsPolicy: REQUIRE` lo vuelve obligatorio).
 - S3: SSE-S3 (AES-256) obligatorio en cada escritura por política del bucket; Block Public Access activo; los
   navegadores solo reciben cargas prefirmadas de 60 segundos.
 - Las API keys se guardan solo como resúmenes HMAC-SHA3-512; las contraseñas las administra Amazon Cognito.
+
+**La retroalimentación de entrega no guarda direcciones.** Los eventos de rebote y queja de SES (citan al
+destinatario) llegan solo a `pqr-close-notifier`, que guarda la dirección enmascarada y el motivo del servidor remoto
+con las direcciones redactadas, nunca el evento crudo, y etiqueta los mensajes solo con identificadores
+(`tenant_id`, `case_id`, `kind`).
 
 **La analítica no lee datos personales.** El motor de KPIs lee los casos por el índice `byTenantKpi`, que solo proyecta
 estado, tipo legal, área, fechas, contadores y la marca de anonimato; nombres, correos, asuntos y cuerpos nunca se leen

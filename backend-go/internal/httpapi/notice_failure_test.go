@@ -10,6 +10,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 )
 
@@ -119,5 +120,39 @@ func TestLegacyNoticeDetailsAreMaskedOnRead(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "sandbox mode") {
 		t.Error("legacy SES rejection must read as guidance")
+	}
+}
+
+// An SES bounce arrives after the email was marked sent: the console shows it on the
+// case and in the admin audit log, with the address masked.
+func TestBounceReportedBySESShowsOnTheCaseAndTheAuditLog(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Rebotes", "900.444.555-6", "admin@rebotes.co")
+	var ing service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", mintKey(t, e, admin), multiArea, 202, &ing)
+	tenant := mustTenant(t, e, admin)
+
+	err := e.deps.RecordDeliveryFeedback(context.Background(), notify.Feedback{
+		Event: "Bounce", TenantID: tenant, CaseID: ing.CaseID, Kind: domain.NoticeReceipt, Permanent: true, SubType: "General",
+		At: time.Now().UTC(), Recipients: []string{"ana_gomez.77@example.com"},
+		Diagnostic: "smtp; 550-5.7.40 not aligned (ana_gomez.77@example.com)",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := e.call("GET", "/v1/console/pqr/"+ing.CaseID, admin, "", nil, 200, nil)
+	b, _ := json.Marshal(raw)
+	if !strings.Contains(string(b), `"status":"BOUNCED"`) || !strings.Contains(string(b), "Permanent/General") {
+		t.Fatalf("the bounce must show on the case: %s", b)
+	}
+	audit := e.call("GET", "/v1/console/audit", admin, "", nil, 200, nil)
+	ab, _ := json.Marshal(audit)
+	if !strings.Contains(string(ab), "EMAIL_BOUNCED") {
+		t.Fatalf("the bounce must be audited: %s", ab)
+	}
+	for _, body := range []string{string(b), string(ab)} {
+		if strings.Contains(body, "ana_gomez") || strings.Contains(body, "gomez.77@") {
+			t.Fatalf("the bounced address leaked: %s", body)
+		}
 	}
 }

@@ -167,6 +167,7 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "the request has no valid petitioner email"
 	} else {
 		msg.To = []string{email}
+		msg.Tags = notify.CaseTags(c.TenantID, c.ID, kind)
 		if _, err := d.Mailer.Send(ctx, msg); err != nil {
 			notice.Status, notice.Detail = "FAILED", notify.Describe(err)
 			retry = notify.Retryable(err)
@@ -307,7 +308,8 @@ func (d *Deps) sendObjectionAlert(ctx context.Context, c domain.PqrCase, tenant 
 			"Preferencias de notificación: un administrador puede cambiar o retirar el correo de alertas de esta área en Configuración -> Áreas de enrutamiento.",
 			c.RadicadoNumber, c.ReopenCount, objected, c.ObjectionReason, notify.MarkdownToText(c.FinalResponse))
 		subject := fmt.Sprintf("[Objeción] PQR %s: el peticionario no está conforme — %s", c.RadicadoNumber, company)
-		_, err := d.Mailer.Send(ctx, notify.Email{Kind: "SPECIALIST_OBJECTION", To: to, Subject: subject, Text: text})
+		_, err := d.Mailer.Send(ctx, notify.Email{Kind: "SPECIALIST_OBJECTION", To: to, Subject: subject, Text: text,
+			Tags: notify.CaseTags(c.TenantID, c.ID, domain.NoticeObjectionAlert)})
 		if err != nil {
 			notice.Status, notice.Detail = "FAILED", notify.Describe(err)
 			retry = notify.Retryable(err)

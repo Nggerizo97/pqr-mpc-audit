@@ -262,6 +262,9 @@ const (
 	AuditCitizenObjected        AuditAction = "CITIZEN_OBJECTED"
 	AuditSecondReviewCompleted  AuditAction = "SECOND_REVIEW_COMPLETED"
 	AuditConformityExpired      AuditAction = "CONFORMITY_EXPIRED"
+	// Amazon SES reported a delivery problem after accepting an email (actor: "Amazon SES").
+	AuditEmailBounced   AuditAction = "EMAIL_BOUNCED"
+	AuditEmailComplaint AuditAction = "EMAIL_COMPLAINT"
 )
 
 // PurgeReport summarizes a tenant purge (counts only, no identifiers).

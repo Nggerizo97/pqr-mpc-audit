@@ -28,6 +28,29 @@ type Email struct {
 	// HTML is an optional HTML alternative of Text (multipart/alternative).
 	HTML string
 	Kind string // REMITTER_RESPONSE | SPECIALIST_AUDIT | ...
+	// Tags travel with the message as SES message tags and come back in bounce and
+	// complaint events, so a failed delivery can be matched to its case (see CaseTags).
+	Tags map[string]string
+}
+
+// CaseTags are the SES message tags that tie a delivery event to its case. They hold
+// identifiers only, never addresses or text.
+func CaseTags(tenantID, caseID, kind string) map[string]string {
+	return map[string]string{"tenant_id": tenantID, "case_id": caseID, "kind": kind}
+}
+
+// sesTagOK reports whether v is a valid SES tag name or value (ASCII letters, digits,
+// "_", "-", ".", "@"; at most 256 characters).
+func sesTagOK(v string) bool {
+	if v == "" || len(v) > 256 {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.' || r == '@') {
+			return false
+		}
+	}
+	return true
 }
 
 // Sent is the delivery receipt. It never contains raw addresses.
@@ -137,6 +160,34 @@ func (m *OutboxMailer) Send(_ context.Context, e Email) (Sent, error) {
 type SESMailer struct {
 	Client *sesv2.Client
 	From   string
+	// ConfigurationSet, when set, publishes bounce and complaint events (see
+	// ParseFeedback). Invalid tags are dropped rather than failing the send.
+	ConfigurationSet string
+}
+
+// sendInput builds the SES request for e (recipients already cleaned).
+func (m *SESMailer) sendInput(from string, e Email) *sesv2.SendEmailInput {
+	body := &types.Body{Text: &types.Content{Data: aws.String(e.Text), Charset: aws.String("UTF-8")}}
+	if e.HTML != "" {
+		body.Html = &types.Content{Data: aws.String(e.HTML), Charset: aws.String("UTF-8")}
+	}
+	in := &sesv2.SendEmailInput{
+		FromEmailAddress: aws.String(from),
+		Destination:      &types.Destination{ToAddresses: e.To},
+		Content: &types.EmailContent{Simple: &types.Message{
+			Subject: &types.Content{Data: aws.String(e.Subject), Charset: aws.String("UTF-8")},
+			Body:    body,
+		}},
+	}
+	if m.ConfigurationSet != "" {
+		in.ConfigurationSetName = aws.String(m.ConfigurationSet)
+		for _, k := range []string{"tenant_id", "case_id", "kind"} { // fixed order: stable requests
+			if v, ok := e.Tags[k]; ok && sesTagOK(v) {
+				in.EmailTags = append(in.EmailTags, types.MessageTag{Name: aws.String(k), Value: aws.String(v)})
+			}
+		}
+	}
+	return in
 }
 
 func (m *SESMailer) Send(ctx context.Context, e Email) (Sent, error) {
@@ -150,18 +201,7 @@ func (m *SESMailer) Send(ctx context.Context, e Email) (Sent, error) {
 	}
 	e.To = to
 	e.Subject = cleanHeader(e.Subject)
-	body := &types.Body{Text: &types.Content{Data: aws.String(e.Text), Charset: aws.String("UTF-8")}}
-	if e.HTML != "" {
-		body.Html = &types.Content{Data: aws.String(e.HTML), Charset: aws.String("UTF-8")}
-	}
-	out, err := m.Client.SendEmail(ctx, &sesv2.SendEmailInput{
-		FromEmailAddress: aws.String(from),
-		Destination:      &types.Destination{ToAddresses: e.To},
-		Content: &types.EmailContent{Simple: &types.Message{
-			Subject: &types.Content{Data: aws.String(e.Subject), Charset: aws.String("UTF-8")},
-			Body:    body,
-		}},
-	})
+	out, err := m.Client.SendEmail(ctx, m.sendInput(from, e))
 	if err != nil {
 		return Sent{}, err
 	}

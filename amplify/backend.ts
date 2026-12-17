@@ -20,6 +20,7 @@ import { Match, Rule, Schedule } from "aws-cdk-lib/aws-events";
 import { LambdaFunction as LambdaTarget } from "aws-cdk-lib/aws-events-targets";
 import { AnyPrincipal } from "aws-cdk-lib/aws-iam";
 import { LogRetention, RetentionDays } from "aws-cdk-lib/aws-logs";
+import { CfnConfigurationSet, CfnConfigurationSetEventDestination } from "aws-cdk-lib/aws-ses";
 
 const backend = defineBackend({
   auth, data, storage,
@@ -120,10 +121,11 @@ addDynamoPolicy(worker, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("Pqr
 addDynamoPolicy(worker, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant")]);
 addDynamoPolicy(worker, ["dynamodb:PutItem"], [tableArn("PqrCase"), tableArn("McpTraceLog"), tableArn("BillingLedger")]); // ledger: CREDIT_RETAINED notes
 
-addTableEnv(closer, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog");
+addTableEnv(closer, "Tenant", "DepartmentArea", "PqrCase", "McpTraceLog", "SecurityAuditLog");
 addDynamoPolicy(closer, ["dynamodb:GetItem"], [tableArn("Tenant"), tableArn("PqrCase")]);
 addDynamoPolicy(closer, ["dynamodb:Query"], [indexArn("DepartmentArea", "byTenant"), indexArn("McpTraceLog", "byPqrCase")]);
 addDynamoPolicy(closer, ["dynamodb:PutItem"], [tableArn("PqrCase")]);
+addDynamoPolicy(closer, ["dynamodb:PutItem"], [tableArn("SecurityAuditLog")]); // EMAIL_BOUNCED / EMAIL_COMPLAINT entries from SES events
 closer.addEnvironment("PUBLIC_SITE_URL", PUBLIC_SITE_URL);
 
 addTableEnv(billing, "Tenant", "BillingLedger", "SecurityAuditLog");
@@ -369,10 +371,31 @@ closer.addEnvironment("MAIL_MODE", SES_FROM_EMAIL ? "ses" : "outbox");
 // the production sender's reputation. The closer is the only function that sends email.
 closer.addEnvironment("DEMO_WORKSPACE_NITS", (process.env.DEMO_WORKSPACE_NITS ?? "").trim());
 if (SES_FROM_EMAIL) {
+  const sesStack = Stack.of(closer);
+  const arnBase = `arn:${sesStack.partition}:ses:${sesStack.region}:${sesStack.account}`;
+  // SES accepts a message before the recipient's server judges it: a rejection (a bounce) or a spam report
+  // arrives later. The configuration set publishes those two events to the default EventBridge bus, and a rule
+  // hands them to pqr-close-notifier, which records them on the case and in the audit log (no addresses stored).
+  const feedbackSet = new CfnConfigurationSet(sesStack, "PqrMailFeedbackSet", {});
+  new CfnConfigurationSetEventDestination(sesStack, "PqrMailFeedbackToEventBridge", {
+    configurationSetName: feedbackSet.ref,
+    eventDestination: {
+      enabled: true,
+      matchingEventTypes: ["bounce", "complaint"],
+      eventBridgeDestination: { eventBusArn: `arn:${sesStack.partition}:events:${sesStack.region}:${sesStack.account}:event-bus/default` },
+    },
+  });
+  closer.addEnvironment("SES_CONFIGURATION_SET", feedbackSet.ref);
+  new Rule(sesStack, "PqrMailFeedbackRule", {
+    description: "SES bounce and complaint events -> pqr-close-notifier (recorded on the case)",
+    eventPattern: { source: ["aws.ses"], detail: { eventType: ["Bounce", "Complaint"] } },
+    targets: [new LambdaTarget(closer, { retryAttempts: 2 })],
+  });
   closer.addToRolePolicy(new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ["ses:SendEmail"],
-    resources: [`arn:${Stack.of(closer).partition}:ses:${Stack.of(closer).region}:${Stack.of(closer).account}:identity/${SES_FROM_EMAIL}`],
+    // Sending with a configuration set also needs that set's ARN; the sender condition stays.
+    resources: [`${arnBase}:identity/${SES_FROM_EMAIL}`, `${arnBase}:configuration-set/${feedbackSet.ref}`],
     conditions: { StringEquals: { "ses:FromAddress": SES_FROM_EMAIL } },
   }));
 }

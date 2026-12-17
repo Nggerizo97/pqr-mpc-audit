@@ -220,6 +220,7 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 	}
 	mailer, suppressed := d.mailerFor(tenant), d.emailSuppressed(tenant)
 	for _, e := range mails {
+		e.Tags = notify.CaseTags(c.TenantID, c.ID, e.Kind)
 		sent, err := mailer.Send(ctx, e)
 		if err != nil {
 			res.Errors = append(res.Errors, e.Kind+": "+notify.Describe(err))

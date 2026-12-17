@@ -463,6 +463,13 @@ case is tracked per objection round, against its procedure's term counted again 
   that were left, and the petitioner gets one month to answer. Staff paste what arrives ("Record information & resume
   deadline"): it is appended to the case and the term resumes from that day with the remaining days. After the month,
   a person may close the case as `WITHDRAWN` (desistimiento tácito), which emails the petitioner a notice.
+- **Bounces and spam reports.** SES accepts an email before the recipient's server judges it, so "sent" can turn out
+  wrong (Gmail rejects mail whose `From` domain is not aligned with the DKIM/SPF domain, for example). Every message
+  is sent through an SES configuration set tagged with `tenant_id`, `case_id` and `kind`; bounces and complaints go to
+  EventBridge and then to `pqr-close-notifier`, which adds a `BOUNCED` / `COMPLAINED` line to the case's communications
+  panel (it replaces "sent" for that email) and an `EMAIL_BOUNCED` / `EMAIL_COMPLAINT` entry in the audit log. Only the
+  masked address and the server's reason (addresses redacted) are stored. Events are idempotent. A bounce is not
+  resent automatically: fix the address or the sender domain first.
 - Permanent SES errors (for example an unverified sender) are recorded once, not retried; failed petitioner and
   closing emails can be resent from the case once the cause is fixed.
 - All three actions are audited (`CLARIFICATION_REQUESTED`, `CLARIFICATION_RECEIVED`, `CASE_WITHDRAWN`). Emails go

@@ -201,7 +201,9 @@ const es = {
     notices: {
       RECEIPT: "Constancia de radicación", CLARIFICATION: "Solicitud de aclaración / complementación (art. 17)",
       WITHDRAWN: "Notificación de cierre por desistimiento tácito", OBJECTION_ALERT: "Alerta de objeción al área responsable",
+      REMITTER_RESPONSE: "Respuesta oficial al peticionario", SPECIALIST_AUDIT: "Copia de auditoría al área",
     } as Record<string, string>,
+    bounced: "Rebotó: el servidor del destinatario no lo aceptó", complained: "Marcado como spam por el destinatario",
     slaLevels: { WARNING_3D: "quedan 3 días hábiles o menos", URGENT_1D: "vence en 1 día hábil o menos", OVERDUE: "término vencido" } as Record<string, string>,
     slaNotice: (level: string, round: number) => `Recordatorio de vencimiento al área: ${level}${round > 0 ? ` (2.ª revisión, objeción ${round})` : ""}`,
     skippedSandbox: "No enviado (espacio de demostración)",
@@ -410,6 +412,7 @@ const es = {
         CLARIFICATION_REQUESTED: "Aclaración solicitada", CLARIFICATION_RECEIVED: "Aclaración recibida", CASE_WITHDRAWN: "Cerrada por desistimiento",
         CITIZEN_CONFIRMED: "Peticionario confirmó (caso cerrado)", CITIZEN_OBJECTED: "Peticionario presentó objeción",
         SECOND_REVIEW_COMPLETED: "2.ª revisión emitida (caso cerrado)", CONFORMITY_EXPIRED: "Cerrada por término vencido (5 días hábiles)",
+        EMAIL_BOUNCED: "Correo rebotado (informado por Amazon SES)", EMAIL_COMPLAINT: "Correo marcado como spam (informado por Amazon SES)",
       } as Record<AuditAction, string>,
     },
     danger: {
@@ -744,7 +747,9 @@ const en: Dict = {
     notices: {
       RECEIPT: "Filing receipt", CLARIFICATION: "Request to complete the petition (art. 17)",
       WITHDRAWN: "Closure notice (tacit withdrawal)", OBJECTION_ALERT: "Objection alert to the department",
+      REMITTER_RESPONSE: "Official response to the petitioner", SPECIALIST_AUDIT: "Audit copy to the department",
     } as Record<string, string>,
+    bounced: "Bounced: the recipient's server rejected it", complained: "Reported as spam by the recipient",
     slaLevels: { WARNING_3D: "3 business days or less left", URGENT_1D: "due within 1 business day", OVERDUE: "deadline passed" } as Record<string, string>,
     slaNotice: (level: string, round: number) => `Deadline reminder to the department: ${level}${round > 0 ? ` (second review, objection ${round})` : ""}`,
     skippedSandbox: "Not sent (demo workspace)",
@@ -953,6 +958,7 @@ const en: Dict = {
         CLARIFICATION_REQUESTED: "Clarification requested", CLARIFICATION_RECEIVED: "Clarification received", CASE_WITHDRAWN: "Closed as withdrawn",
         CITIZEN_CONFIRMED: "Petitioner confirmed (case closed)", CITIZEN_OBJECTED: "Petitioner objected",
         SECOND_REVIEW_COMPLETED: "2nd review issued (case closed)", CONFORMITY_EXPIRED: "Closed: window expired (5 business days)",
+        EMAIL_BOUNCED: "Email bounced (reported by Amazon SES)", EMAIL_COMPLAINT: "Email reported as spam (by Amazon SES)",
       } as Record<AuditAction, string>,
     },
     danger: {

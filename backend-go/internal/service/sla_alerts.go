@@ -288,6 +288,7 @@ func (d *Deps) sendSlaAlert(ctx context.Context, c domain.PqrCase, tenant domain
 	default:
 		msg := slaAlertEmail(c, chk, tenant.CompanyName, d.Config.PublicSiteURL)
 		msg.To = []string{to}
+		msg.Tags = notify.CaseTags(c.TenantID, c.ID, kind)
 		if _, err := d.Mailer.Send(ctx, msg); err != nil {
 			notice.Status, notice.Detail = "FAILED", notify.Describe(err)
 			retry = notify.Retryable(err)
