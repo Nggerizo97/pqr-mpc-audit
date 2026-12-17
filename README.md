@@ -28,7 +28,7 @@ Public lookup (/consulta)  radicado: PQR-2026-00002  PIN: BQPJ8W
 3. **Settings — `/settings`.** Per-department KPI toggles, `Admin` vs `Area Specialist` roles, and the read-only **Jurisdiction Catalog**: the approved Colombian pack `CO-LEGAL-001` with its procedures, terms and verified legal sources, next to draft packs that compute nothing.
 4. **Citizen portal — `/consulta`.** No login: enter the radicado and PIN above to see the case as an anonymous petitioner does. Once a response has been proposed, the petitioner can confirm it or object from the same page; an objection reopens the case for a second review.
 
-**About email in the demo.** Outbound email is switched off for the judge workspace on the server side (`DEMO_WORKSPACE_NITS`), so published credentials cannot send mail from the production sender. Every email is still built and recorded on the case as *not sent (demo workspace)* in the communications panel (receipts, clarification requests, objection alerts, SLA reminders and the response itself), and the response emails, with subject and masked recipients, are kept in the case's archived audit report. Real workspaces on the same deployment send normally through Amazon SES, and `npm run test:e2e` exercises the complete flow locally without AWS.
+**About email in the demo.** Outbound email is switched off for the judge workspace on the server side (`DEMO_WORKSPACE_NITS`), so published credentials cannot send mail from the production sender. Every email is still built and recorded on the case as *not sent (demo workspace)* in the communications panel (receipts, clarification requests, objection alerts, SLA reminders and the response itself), and the response emails, with subject and masked recipients, are kept in the case's archived audit report. Real workspaces on the same deployment send through Amazon SES (see [Known limitations](#known-limitations-and-next-steps) for Gmail recipients), and `npm run test:e2e` exercises the complete flow locally without AWS.
 
 ---
 
@@ -167,6 +167,12 @@ Reproduce it against your own demo workspace (the script refuses any workspace w
 PERF_API_BASE=https://<console-api-url> PERF_COGNITO_POOL_ID=<pool-id> PERF_COGNITO_CLIENT_ID=<client-id> PERF_EMAIL=<admin-email> PERF_PASSWORD=<password> PERF_EXPECT_NIT=<demo-nit> node scripts/perf-test-demo.mjs --yes
 ```
 
+## Known limitations and next steps
+
+- **Email to Gmail recipients.** All case emails leave from one platform-wide sender (`SES_FROM_EMAIL`). The current deployment uses a free-mail address, which cannot be aligned with SES's DKIM and SPF domains, so Gmail rejects the emails (error `5.7.40`) or files them as spam, and Hotmail and Outlook may do the same. The console does not hide it: SES reports the bounce within seconds and the case shows *Rebotó* in its communications panel with the audit-log entry `EMAIL_BOUNCED`, so staff know to reach the petitioner another way. Anonymous petitions do not depend on email (they use `/consulta` with a PIN). The planned fix, deliberately postponed until there is a real customer: (1) verify a platform domain in SES and send from `notificaciones@<domain>`; (2) later, per-company sender domains with a reply-to address, set up from Settings.
+- **Lambda concurrency.** The AWS account still has the default concurrency limit, so bursts of webhook filings can be throttled (HTTP 429); see [Measured performance](#measured-performance-50-case-live-run).
+- **Legal review.** `CO-LEGAL-001` was checked against the official texts by the project, not signed by external counsel.
+
 ## Deploy your own
 
 1. Fork the repository and create an IAM role for GitHub OIDC (see [CI/CD deploy](#cicd-deploy-github-actions) for the trust policy and permissions).
@@ -174,7 +180,7 @@ PERF_API_BASE=https://<console-api-url> PERF_COGNITO_POOL_ID=<pool-id> PERF_COGN
 3. Enable model access to `amazon.nova-lite-v1:0` in Amazon Bedrock (`us-east-1`).
 4. Push to `main`. `.github/workflows/deploy-prod.yml` verifies the code, deploys the backend with `ampx pipeline-deploy`, writes its outputs into the Amplify Hosting environment and rebuilds the website.
 
-New SES accounts start in sandbox mode and only deliver to verified addresses; request production access in the SES console before going live.
+New SES accounts start in sandbox mode and only deliver to verified addresses; request production access in the SES console before going live. Use a sender on a domain you own and verify the domain in SES (Easy DKIM): Gmail rejects mail from a free-mail address such as Hotmail or Gmail sent through SES.
 
 ---
 
