@@ -543,7 +543,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
 }
 
 /** Una fila por tipo de notificación: último resultado, número de intentos y opción de reenvío. */
-function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: number; onResend?: () => void; busy?: boolean }) {
+function NoticeLine({ n, attempts, onResend, busy, phone }: { n: CaseNotice; attempts: number; onResend?: () => void; busy?: boolean; phone?: string }) {
   const { t } = useI18n();
   const D = t.dashboard;
   const problem = n.status === "FAILED" || n.status === "BOUNCED" || n.status === "COMPLAINED";
@@ -566,7 +566,8 @@ function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: 
         </span>
       </div>
       {problem && n.detail && <p className="mt-0.5 text-xs text-rose-700">{n.detail}</p>}
-      {isFallbackInfo && n.detail && <p className="mt-0.5 text-xs text-slate-600">{n.detail}</p>}
+      {/* The stored detail is English audit text; staff only need the masked phone, localized. */}
+      {isFallbackInfo && phone && <p className="mt-0.5 text-xs text-slate-600">{D.smsPhone(phone)}</p>}
     </li>
   );
 }
@@ -673,7 +674,7 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
             const attemptsMade = k === "SMS_FALLBACK_READY" ? [] : all.filter((n) => n.status !== "BOUNCED" && n.status !== "COMPLAINED");
             // A bounce or spam report from SES comes after "sent" and wins: the email did not arrive.
             const reported = all.filter((n) => n.status === "BOUNCED" || n.status === "COMPLAINED").pop();
-            return <NoticeLine key={k} n={reported ?? (delivered ? all.filter((n) => n.status === "SENT").pop()! : last)} attempts={attemptsMade.length}
+            return <NoticeLine key={k} n={reported ?? (delivered ? all.filter((n) => n.status === "SENT").pop()! : last)} attempts={attemptsMade.length} phone={c.remitterPhoneMasked}
               busy={busy === "resend-" + k} onResend={!delivered && last.status === "FAILED" ? () => act("resend-" + k, () => api.resendNotice(c.id, k)) : undefined} />;
           })}
           {RESPONSE_ISSUED.includes(c.status) && c.notificationStatus && (
