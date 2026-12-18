@@ -147,7 +147,9 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 	notice := domain.CaseNotice{Kind: kind, At: d.now()}
 	if d.emailSuppressed(tenant) { // checked before anything is decrypted
 		notice.Status, notice.Detail = NoticeSkippedSandbox, "demo workspace: the email was prepared but not sent"
-		return d.recordNotice(ctx, c, notice, false)
+		err := d.recordNotice(ctx, c, notice, false)
+		d.recordSmsFallbackIfNeeded(ctx, c, true)
+		return err
 	}
 	if c.IsAnonymous || c.RemitterEmailEnc == "" {
 		notice.Status, notice.Detail = "SKIPPED_NO_EMAIL", "the request has no valid petitioner email"
@@ -177,7 +179,11 @@ func (d *Deps) SendCaseNotice(ctx context.Context, tenantID, caseID, kind string
 	}
 	email, name, msg = "", "", notify.Email{} // plaintext goes out of scope; nothing decrypted is stored
 
-	return d.recordNotice(ctx, c, notice, retry)
+	err = d.recordNotice(ctx, c, notice, retry)
+	if notice.Status == "FAILED" {
+		d.recordSmsFallbackIfNeeded(ctx, c, false)
+	}
+	return err
 }
 
 // recordNotice appends the outcome without clobbering concurrent changes

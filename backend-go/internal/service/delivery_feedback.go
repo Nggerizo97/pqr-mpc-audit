@@ -75,6 +75,9 @@ func (d *Deps) RecordDeliveryFeedback(ctx context.Context, f notify.Feedback) er
 	if err := d.recordNotice(ctx, c, notice, false); err != nil {
 		return err
 	}
+	if isPetitionerNoticeKind(f.Kind) {
+		d.recordSmsFallbackIfNeeded(ctx, c, false)
+	}
 	d.Audit(ctx, f.TenantID, "ses", "Amazon SES", action, f.CaseID, "ses-feedback")
 	log.Printf("ses-feedback: tenant_id=%s case_id=%s kind=%s event=%s", f.TenantID, f.CaseID, f.Kind, strings.ToLower(f.Event))
 	return nil

@@ -278,7 +278,7 @@ func TestConformityConfirmAndExpiry(t *testing.T) {
 		t.Fatalf("confirm: %+v", c.Case)
 	}
 
-	e.deps.Now = func() time.Time { return time.Now().Add(10 * 24 * time.Hour) } // past 5 business days
+	e.deps.Now = func() time.Time { return time.Now().Add(15 * 24 * time.Hour) } // past 5 business days (incl. holiday weeks)
 	var errResp struct {
 		Error service.APIError
 		Case  map[string]any

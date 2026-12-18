@@ -111,6 +111,9 @@ const (
 	// NoticeObjectionAlert goes to the routed department, not the petitioner:
 	// the petitioner objected to the proposed resolution.
 	NoticeObjectionAlert = "OBJECTION_ALERT"
+	// NoticeSmsFallbackReady records that an E.164 petitioner phone is on file when email
+	// bounces/fails (or in a demo workspace), without invoking live SNS/Pinpoint SMS.
+	NoticeSmsFallbackReady = "SMS_FALLBACK_READY"
 )
 
 // ObjectionReview is the automated comparison of an objection against the
@@ -265,6 +268,8 @@ const (
 	// Amazon SES reported a delivery problem after accepting an email (actor: "Amazon SES").
 	AuditEmailBounced   AuditAction = "EMAIL_BOUNCED"
 	AuditEmailComplaint AuditAction = "EMAIL_COMPLAINT"
+	// Break-glass decryption of petitioner email/phone after delivery failure or admin justification.
+	AuditContactRevealed AuditAction = "CONTACT_REVEALED"
 )
 
 // PurgeReport summarizes a tenant purge (counts only, no identifiers).
@@ -290,6 +295,7 @@ type SecurityAuditLog struct {
 	Action           AuditAction `json:"action" dynamodbav:"action"`
 	TargetResourceID string      `json:"targetResourceId" dynamodbav:"targetResourceId"`
 	IPOrSource       string      `json:"ipOrSource" dynamodbav:"ipOrSource"`
+	Reason           string      `json:"reason,omitempty" dynamodbav:"reason,omitempty"`
 	Timestamp        time.Time   `json:"timestamp" dynamodbav:"timestamp"`
 }
 
@@ -347,6 +353,8 @@ type PqrCase struct {
 	RemitterNameMasked    string               `json:"remitterNameMasked" dynamodbav:"remitterNameMasked"`
 	RemitterEmailEnc      string               `json:"remitterEmailEnc" dynamodbav:"remitterEmail"`
 	RemitterEmailMasked   string               `json:"remitterEmailMasked" dynamodbav:"remitterEmailMasked"`
+	RemitterPhoneEnc      string               `json:"remitterPhoneEnc,omitempty" dynamodbav:"remitterPhone,omitempty"`
+	RemitterPhoneMasked   string               `json:"remitterPhoneMasked,omitempty" dynamodbav:"remitterPhoneMasked,omitempty"`
 	CustomerRef           string               `json:"customerRef,omitempty" dynamodbav:"customerRef,omitempty"`
 	SourceChannel         string               `json:"sourceChannel,omitempty" dynamodbav:"sourceChannel,omitempty"`   // webhook | document-upload | test-console
 	SourceUploadID        string               `json:"sourceUploadId,omitempty" dynamodbav:"sourceUploadId,omitempty"` // S3 inbox upload id
@@ -543,11 +551,12 @@ type Attachment struct {
 
 // IngestRequest is the body of POST /v1/pqr/ingest.
 type IngestRequest struct {
-	// IsAnonymous withholds the petitioner's identity (Ley 1755/2015 art. 16 núm. 2, C-951/2014): name
-	// and email are discarded even if sent. Only subject and body are required.
+	// IsAnonymous withholds the petitioner's identity (Ley 1755/2015 art. 16 núm. 2, C-951/2014): name,
+	// email and phone are discarded even if sent. Only subject and body are required.
 	IsAnonymous   bool         `json:"isAnonymous"`
 	RemitterName  string       `json:"remitterName"`
 	RemitterEmail string       `json:"remitterEmail"`
+	RemitterPhone string       `json:"remitterPhone,omitempty"`
 	CustomerRef   string       `json:"customerRef"`
 	Subject       string       `json:"subject"`
 	Body          string       `json:"body"`

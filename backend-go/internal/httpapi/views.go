@@ -93,6 +93,7 @@ type CaseView struct {
 	LegalType             domain.LegalType    `json:"legalType,omitempty"`
 	RemitterNameMasked    string              `json:"remitterNameMasked"`
 	RemitterEmailMasked   string              `json:"remitterEmailMasked"`
+	RemitterPhoneMasked   string              `json:"remitterPhoneMasked,omitempty"`
 	CustomerRef           string              `json:"customerRef,omitempty"`
 	SourceChannel         string              `json:"sourceChannel,omitempty"`
 	SourceFormat          string              `json:"sourceFormat,omitempty"`
@@ -152,7 +153,7 @@ func caseView(c domain.PqrCase) CaseView {
 	if routing == nil {
 		routing = []domain.AreaWeight{}
 	}
-	return CaseView{c.ID, c.RadicadoNumber, c.Status, c.LegalType, c.RemitterNameMasked, c.RemitterEmailMasked, c.CustomerRef,
+	return CaseView{c.ID, c.RadicadoNumber, c.Status, c.LegalType, c.RemitterNameMasked, c.RemitterEmailMasked, c.RemitterPhoneMasked, c.CustomerRef,
 		c.SourceChannel, c.SourceFormat,
 		c.Subject, c.RawBody, c.AttachmentKeys, c.PrimaryAreaID, routing, c.SlaDeadline, c.SlaBusinessDays, c.BusinessDaysRemaining,
 		c.AiSummary, c.DraftResponse, c.FinalResponse, c.SecurityFlags, c.ClosedByLabel, c.AuditReportKey, c.NotificationStatus,

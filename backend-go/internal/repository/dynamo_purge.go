@@ -165,7 +165,7 @@ func (s *DynamoStore) PurgeTenant(ctx context.Context, tenantID, anonRef string)
 		return r, err
 	}
 	if r.AuditAnonymized, err = s.anonymize(ctx, s.t.Audit, tenantID, anonRef,
-		"SET tenantId = :anon, actorUserId = :r, actorMaskedEmail = :e, targetResourceId = :e, ipOrSource = :r",
+		"SET tenantId = :anon, actorUserId = :r, actorMaskedEmail = :e, targetResourceId = :e, ipOrSource = :r REMOVE reason",
 		map[string]types.AttributeValue{":r": &types.AttributeValueMemberS{Value: AnonymizedRef}, ":e": &types.AttributeValueMemberS{Value: ""}}); err != nil {
 		return r, err
 	}

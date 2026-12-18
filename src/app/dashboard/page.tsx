@@ -8,7 +8,7 @@ import { McpTimeline } from "@/components/McpTimeline";
 import { Alert, inputCls, Skeleton } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { FINAL_STATUSES, RESPONSE_ISSUED } from "@/lib/types";
-import type { CaseNotice, CaseStatus, McpTraceLog, Notification, PqrCase } from "@/lib/types";
+import type { CaseNotice, CaseStatus, ContactReveal, McpTraceLog, Notification, PqrCase } from "@/lib/types";
 import { cx, fmtDate, fmtDateTime } from "@/lib/format";
 import { useI18n } from "@/components/LanguageProvider";
 import { noticeLabel } from "@/lib/i18n";
@@ -408,7 +408,8 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
                 </span>
               ) : (
                 <span title={D.piiTitle}>{c.remitterNameMasked} &lt;{c.remitterEmailMasked}&gt;</span>
-              )}{" "}
+              )}
+              {c.remitterPhoneMasked && <> · <span title={D.piiTitle} className="font-mono text-xs">{c.remitterPhoneMasked}</span></>}{" "}
               {c.customerRef && <>· {D.customer} <span className="font-mono">{c.customerRef}</span></>} · {D.filedOn(fmtDateTime(c.createdAt))}
             </p>
           </div>
@@ -468,7 +469,7 @@ function CaseDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
       )}
 
       {!c.status.startsWith("REJECTED") && c.status !== "RECEIVED" && c.status !== "ANALYZING" && (
-        <PetitionerPanel c={c} onCase={(nc) => { setC(nc); onChanged(); }} />
+        <PetitionerPanel key={c.id} c={c} onCase={(nc) => { setC(nc); onChanged(); }} />
       )}
 
       {!c.status.startsWith("REJECTED") && c.status !== "WITHDRAWN" && (
@@ -546,9 +547,11 @@ function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: 
   const { t } = useI18n();
   const D = t.dashboard;
   const problem = n.status === "FAILED" || n.status === "BOUNCED" || n.status === "COMPLAINED";
-  const tone = n.status === "SENT" ? "text-emerald-700" : problem ? "text-rose-700" : "text-amber-700";
+  const isFallbackInfo = n.kind === "SMS_FALLBACK_READY";
+  const tone = n.status === "SENT" ? "text-emerald-700" : problem ? "text-rose-700" : n.status === "READY" ? "text-sky-700" : "text-amber-700";
   const label = n.status === "SENT" ? D.emailed : n.status === "FAILED" ? D.failed : n.status === "BOUNCED" ? D.bounced : n.status === "COMPLAINED" ? D.complained
-    : n.status === "SKIPPED_SANDBOX" ? D.skippedSandbox : n.kind === "OBJECTION_ALERT" || n.kind.startsWith("SLA_") ? D.skippedArea : D.skippedPetitioner;
+    : n.status === "READY" ? D.smsFallbackReady : n.status === "SKIPPED_SANDBOX" ? D.skippedSandbox
+    : n.kind === "OBJECTION_ALERT" || n.kind.startsWith("SLA_") ? D.skippedArea : D.skippedPetitioner;
   return (
     <li className="text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -563,12 +566,14 @@ function NoticeLine({ n, attempts, onResend, busy }: { n: CaseNotice; attempts: 
         </span>
       </div>
       {problem && n.detail && <p className="mt-0.5 text-xs text-rose-700">{n.detail}</p>}
+      {isFallbackInfo && n.detail && <p className="mt-0.5 text-xs text-slate-600">{n.detail}</p>}
     </li>
   );
 }
 
 /** Comunicaciones con el peticionario y flujo de aclaración (Ley 1755, art. 17). */
 function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => void }) {
+  const { isAdmin } = useMe();
   const { t } = useI18n();
   const D = t.dashboard;
   const [asking, setAsking] = useState(false);
@@ -578,6 +583,18 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  // Break-glass revealed contact stays strictly in volatile component state (never browser storage).
+  const [revealOpen, setRevealOpen] = useState(false);
+  const [revealReason, setRevealReason] = useState("");
+  const [revealErr, setRevealErr] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<ContactReveal | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
+
   const notices = c.notices ?? [];
   const kinds = [...new Set(notices.map((n) => n.kind))];
   const rounds = c.clarifications ?? [];
@@ -586,6 +603,37 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
   const respondByPassed = !!open && new Date(open.respondBy).getTime() < now;
   const windowOpen = !!c.clarificationOpenUntil && new Date(c.clarificationOpenUntil).getTime() >= now;
   const issuedAt = c.closureReason === "SECOND_REVIEW" ? c.closedAt : c.proposedAt ?? c.closedAt;
+  const hasEncryptedContact = Boolean(c.remitterEmailMasked || c.remitterPhoneMasked);
+  const hasDeliveryFailure =
+    c.notificationStatus === "FAILED" ||
+    c.notificationStatus === "PARTIAL" ||
+    notices.some((n) => n.status === "FAILED" || n.status === "BOUNCED" || n.status === "COMPLAINED");
+  const canReveal = hasEncryptedContact && (hasDeliveryFailure || isAdmin);
+  const reasonValid = hasDeliveryFailure || revealReason.trim().length >= 5;
+
+  function copyValue(key: string, value: string) {
+    if (!navigator?.clipboard) return;
+    void navigator.clipboard.writeText(value).then(() => {
+      setCopiedKey(key);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopiedKey(null), 2000);
+    }).catch(() => {});
+  }
+
+  async function submitReveal() {
+    setBusy("reveal");
+    setRevealErr(null);
+    try {
+      const res = await api.revealContact(c.id, revealReason);
+      setRevealed(res);
+      setRevealOpen(false);
+      setRevealReason("");
+    } catch (e) {
+      setRevealErr(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function act(kind: string, fn: () => Promise<{ case: PqrCase }>) {
     setBusy(kind);
@@ -604,14 +652,25 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
   }
 
   return (
-    <Card title={D.commsTitle}>
+    <Card
+      title={D.commsTitle}
+      actions={canReveal && !revealed ? (
+        <button
+          type="button"
+          onClick={() => { setRevealErr(null); setRevealOpen(true); }}
+          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          {D.revealBtn}
+        </button>
+      ) : undefined}
+    >
       {kinds.length > 0 || RESPONSE_ISSUED.includes(c.status) ? (
         <ul className="space-y-2">
           {kinds.map((k) => {
             const all = notices.filter((n) => n.kind === k);
             const last = all[all.length - 1];
             const delivered = all.some((n) => n.status === "SENT");
-            const attemptsMade = all.filter((n) => n.status !== "BOUNCED" && n.status !== "COMPLAINED");
+            const attemptsMade = k === "SMS_FALLBACK_READY" ? [] : all.filter((n) => n.status !== "BOUNCED" && n.status !== "COMPLAINED");
             // A bounce or spam report from SES comes after "sent" and wins: the email did not arrive.
             const reported = all.filter((n) => n.status === "BOUNCED" || n.status === "COMPLAINED").pop();
             return <NoticeLine key={k} n={reported ?? (delivered ? all.filter((n) => n.status === "SENT").pop()! : last)} attempts={attemptsMade.length}
@@ -707,7 +766,132 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
         </details>
       )}
 
+      {revealed && (
+        <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-semibold text-slate-900">{D.revealedTitle}</p>
+            <button
+              type="button"
+              onClick={() => setRevealed(null)}
+              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {D.hideRevealedBtn}
+            </button>
+          </div>
+          <p className="mt-0.5 text-xs text-slate-600">{D.revealedAuditNote}</p>
+          <dl className="mt-3 space-y-2">
+            {revealed.remitterEmail && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <dt className="text-[11px] font-medium text-slate-500">{D.revealedEmail}</dt>
+                  <dd className="break-all font-mono text-xs text-slate-900">{revealed.remitterEmail}</dd>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyValue("email", revealed.remitterEmail!)}
+                  className="rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {copiedKey === "email" ? D.copiedBtn : D.copyBtn}
+                </button>
+              </div>
+            )}
+            {revealed.remitterPhone && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <dt className="text-[11px] font-medium text-slate-500">{D.revealedPhone}</dt>
+                  <dd className="font-mono text-xs text-slate-900">{revealed.remitterPhone}</dd>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyValue("phone", revealed.remitterPhone!)}
+                  className="rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {copiedKey === "phone" ? D.copiedBtn : D.copyBtn}
+                </button>
+              </div>
+            )}
+          </dl>
+          {(revealed.confirmUrl || revealed.lookupUrl || revealed.manualMessage) && (
+            <div className="mt-3 border-t border-indigo-200/80 pt-3">
+              <p className="text-xs font-semibold text-slate-900">{D.manualLinkTitle}</p>
+              <p className="mt-0.5 text-xs text-slate-600">{D.manualLinkHint}</p>
+              <div className="mt-2 space-y-1.5">
+                {([
+                  ["lookup", D.manualLookupLink, revealed.lookupUrl],
+                  ["confirm", D.manualConfirmLink, revealed.confirmUrl],
+                  ["object", D.manualObjectLink, revealed.objectUrl],
+                ] as const).map(([key, label, href]) => href ? (
+                  <div key={key} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-medium text-slate-500">{label}</span>
+                      <span className="block truncate font-mono text-[11px] text-slate-800">{href}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyValue(key, href)}
+                      className="shrink-0 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {copiedKey === key ? D.copiedBtn : D.copyBtn}
+                    </button>
+                  </div>
+                ) : null)}
+              </div>
+              {revealed.manualMessage && (
+                <div className="mt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-700">{D.manualMessageLabel}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyValue("msg", revealed.manualMessage!)}
+                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {copiedKey === "msg" ? D.copiedBtn : D.copyBtn}
+                    </button>
+                  </div>
+                  <textarea
+                    readOnly
+                    rows={5}
+                    value={revealed.manualMessage}
+                    aria-label={D.manualMessageLabel}
+                    className="mt-1 w-full rounded-md border border-slate-200 bg-white p-2 font-mono text-[11px] leading-relaxed text-slate-800 outline-none"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {err && <div className="mt-3"><Alert>{err}</Alert></div>}
+
+      <Modal open={revealOpen} onClose={() => setRevealOpen(false)} title={D.revealModalTitle}>
+        <p className="text-sm text-slate-600">
+          {hasDeliveryFailure ? D.revealModalBounceNote : D.revealModalAdminNote}
+        </p>
+        <label className="mt-3 block text-xs font-medium text-slate-700">
+          {D.revealReasonLabel}
+          <input
+            type="text"
+            value={revealReason}
+            maxLength={240}
+            placeholder={hasDeliveryFailure ? D.revealReasonOptionalPh : D.revealReasonRequiredPh}
+            onChange={(e) => setRevealReason(e.target.value)}
+            className={cx(inputCls, "mt-1")}
+          />
+        </label>
+        {revealErr && <div className="mt-3"><Alert>{revealErr}</Alert></div>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={() => setRevealOpen(false)} className="rounded-md border border-slate-300 px-3 py-2 text-sm">{t.common.cancel}</button>
+          <button
+            type="button"
+            onClick={submitReveal}
+            disabled={busy === "reveal" || !reasonValid}
+            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {busy === "reveal" ? D.revealing : D.revealConfirmBtn}
+          </button>
+        </div>
+      </Modal>
 
       <Modal open={confirmWithdraw} onClose={() => setConfirmWithdraw(false)} title={D.withdrawTitle}>
         <p className="text-sm text-slate-600">{D.withdrawBody(c.radicadoNumber)}</p>

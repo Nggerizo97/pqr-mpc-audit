@@ -12,6 +12,8 @@ func TestSanitizePIIRedactsIdentifiers(t *testing.T) {
 		{"email", "Escríbame a ana.gomez+pqr@example.co por favor.", "Escríbame a [EMAIL_REDACTED] por favor."},
 		{"mobile", "Mi celular es 300 123 4567.", "Mi celular es [PHONE_REDACTED]."},
 		{"mobile +57", "Llámeme al +57 315-555-0199 en la tarde.", "Llámeme al [PHONE_REDACTED] en la tarde."},
+		{"e164 +57", "WhatsApp directo +573001234567 gracias.", "WhatsApp directo [PHONE_REDACTED] gracias."},
+		{"e164 intl", "Contacto exterior +14155552671 o +34612345678.", "Contacto exterior [PHONE_REDACTED] o [PHONE_REDACTED]."},
 		{"mobile compact", "WhatsApp 3155550199", "WhatsApp [PHONE_REDACTED]"},
 		{"landline 60x", "fijo (601) 234 5678 o", "fijo [PHONE_REDACTED] o"},
 		{"landline", "fijo 6012345678 en Bogotá", "fijo [PHONE_REDACTED] en Bogotá"},
@@ -72,9 +74,9 @@ func TestMaskEmail(t *testing.T) {
 func TestRedactingLogger(t *testing.T) {
 	var buf bytes.Buffer
 	l := log.New(NewRedactingWriter(&buf), "", 0)
-	l.Printf("close-notifier: case=6c25eae8-5fc6-48c0-a9ad-d0d783811246 radicado=PQR-2026-00001 status=FAILED err=MessageRejected: Email address is not verified: carlos.mora97@empresa.co, cel 3001234567, C.C. 52345678")
+	l.Printf("close-notifier: case=6c25eae8-5fc6-48c0-a9ad-d0d783811246 radicado=PQR-2026-00001 status=FAILED err=MessageRejected: Email address is not verified: carlos.mora97@empresa.co, cel +573001234567, C.C. 52345678")
 	out := buf.String()
-	for _, leak := range []string{"carlos.mora97@empresa.co", "3001234567", "52345678"} {
+	for _, leak := range []string{"carlos.mora97@empresa.co", "3001234567", "+573001234567", "52345678"} {
 		if strings.Contains(out, leak) {
 			t.Fatalf("log leaked %q: %s", leak, out)
 		}

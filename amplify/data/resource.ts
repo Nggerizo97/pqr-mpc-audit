@@ -53,6 +53,7 @@ const schema = a
         action: a.string().required(),
         targetResourceId: a.string(),
         ipOrSource: a.string(),
+        reason: a.string(),
         timestamp: a.datetime(),
       })
       .secondaryIndexes((index) => [index("tenantId").name("byTenant")]),
@@ -91,6 +92,8 @@ const schema = a
         remitterNameMasked: a.string(),
         remitterEmail: a.string(), // ciphertext
         remitterEmailMasked: a.string(),
+        remitterPhone: a.string(), // ciphertext (E.164)
+        remitterPhoneMasked: a.string(),
         customerRef: a.string(),
         sourceChannel: a.string(), // webhook | document-upload | test-console
         sourceUploadId: a.string(),

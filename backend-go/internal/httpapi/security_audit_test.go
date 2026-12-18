@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
+	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/notify"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/security"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/service"
 )
@@ -294,5 +295,253 @@ func TestConsoleListPaginationAndEmailNotices(t *testing.T) {
 	audits := mailsOfKind(e, "SPECIALIST_AUDIT")
 	if len(audits) != 1 || !strings.Contains(audits[0].Text, "Preferencias de notificación") {
 		t.Fatalf("specialist audit email missing preference management note: %+v", audits)
+	}
+}
+
+func TestPhoneEncryptionMaskingAnonymousDiscardAndSmsFallback(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Teléfono", "900.333.111-2", "admin@telefono.co")
+	key := mintKey(t, e, admin)
+	tenantID := mustTenant(t, e, admin)
+
+	// 1. Invalid E.164 formats are rejected with HTTP 400.
+	for _, badPhone := range []string{"3001234567", "+0573001234567", "+57 300 123 4567", "+12345"} {
+		e.call("POST", "/v1/pqr/ingest", "", key, map[string]any{
+			"remitterName":  "Ana María Gómez",
+			"remitterEmail": "ana.gomez@example.co",
+			"remitterPhone": badPhone,
+			"subject":       "Cobro duplicado de administración",
+			"body":          "Solicito revisar el cobro duplicado de la cuota de administración de octubre.",
+		}, 400, nil)
+	}
+
+	// 2. When isAnonymous is true, remitterPhone is discarded even if malformed or valid.
+	var anonIng service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", key, map[string]any{
+		"isAnonymous":   true,
+		"remitterName":  "No Guardar",
+		"remitterEmail": "noguardar@example.co",
+		"remitterPhone": "+573009998877",
+		"subject":       "Queja anónima por ruido en zonas comunes",
+		"body":          "Presento queja anónima por fiestas en el salón comunal después de medianoche.",
+	}, 202, &anonIng)
+	anonStored, err := e.store.GetPqrCase(context.Background(), tenantID, anonIng.CaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if anonStored.RemitterPhoneEnc != "" || anonStored.RemitterPhoneMasked != "" || anonStored.RemitterEmailEnc != "" || anonStored.RemitterNameEnc != "" {
+		t.Fatalf("anonymous filing retained PII: %+v", anonStored)
+	}
+	e.call("POST", "/v1/console/cases/"+anonIng.CaseID+"/reveal-contact", admin, "", map[string]string{"reason": "Verificación auditoría"}, 409, nil)
+
+	// 3. Demo workspace suppresses SES sends and records SMS_FALLBACK_READY as SKIPPED_SANDBOX ("not sent (demo workspace)").
+	e.deps.Config.DemoWorkspaceNITs = []string{"900333111"}
+	var demoIng service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", key, map[string]any{
+		"remitterName":  "Ana María Gómez",
+		"remitterEmail": "ana.gomez@example.co",
+		"remitterPhone": "+573001234567",
+		"customerRef":   "APT-1204",
+		"subject":       "Doble cobro de administración y filtración en el techo",
+		"body":          "Me cobraron dos veces la cuota de administración y hay una filtración en el techo principal.",
+	}, 202, &demoIng)
+
+	stored, err := e.store.GetPqrCase(context.Background(), tenantID, demoIng.CaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !security.IsEncrypted(stored.RemitterPhoneEnc) || stored.RemitterPhoneMasked != "+57 3** *** **67" {
+		t.Fatalf("phone not encrypted/masked properly: enc=%q masked=%q", stored.RemitterPhoneEnc, stored.RemitterPhoneMasked)
+	}
+	if _, err := e.deps.PII.Open(context.Background(), stored.RemitterPhoneEnc, security.AAD(tenantID, "pqr.remitterEmail")); err == nil {
+		t.Fatal("phone ciphertext decrypted under wrong field AAD")
+	}
+	ptPhone, err := e.deps.PII.Open(context.Background(), stored.RemitterPhoneEnc, security.AAD(tenantID, "pqr.remitterPhone"))
+	if err != nil || ptPhone != "+573001234567" {
+		t.Fatalf("expected +573001234567 under pqr.remitterPhone AAD, got %q (%v)", ptPhone, err)
+	}
+
+	detail := e.call("GET", "/v1/console/pqr/"+demoIng.CaseID, admin, "", nil, 200, nil)
+	rawJSON, _ := json.Marshal(detail)
+	if strings.Contains(string(rawJSON), "+573001234567") || strings.Contains(string(rawJSON), "3001234567") || strings.Contains(string(rawJSON), "enc:v1") {
+		t.Fatalf("console endpoint leaked raw phone or ciphertext: %s", rawJSON)
+	}
+	cv := detail["case"].(map[string]any)
+	if cv["remitterPhoneMasked"] != "+57 3** *** **67" {
+		t.Fatalf("remitterPhoneMasked = %v, want +57 3** *** **67", cv["remitterPhoneMasked"])
+	}
+
+	sawDemoFallback := false
+	for _, n := range stored.Notices {
+		if n.Kind == domain.NoticeSmsFallbackReady {
+			sawDemoFallback = true
+			if n.Status != service.NoticeSkippedSandbox || !strings.Contains(n.Detail, "not sent (demo workspace)") {
+				t.Fatalf("unexpected demo SMS fallback notice: %+v", n)
+			}
+		}
+	}
+	if !sawDemoFallback {
+		t.Fatalf("expected SMS_FALLBACK_READY notice in demo workspace, got %+v", stored.Notices)
+	}
+}
+
+func TestAuditedBreakGlassContactRevealAndManualFeedbackLinks(t *testing.T) {
+	e := newEnv(t)
+	admin := e.signup("Conjunto Resiliencia", "900.777.222-3", "admin@resiliencia.co")
+	otherAdmin := e.signup("Otro Conjunto", "900.888.333-4", "admin@otroconjunto.co")
+	key := mintKey(t, e, admin)
+	tenantID := mustTenant(t, e, admin)
+
+	var me struct {
+		Areas []struct{ ID, Kind string }
+	}
+	e.call("GET", "/v1/console/me", admin, "", nil, 200, &me)
+	var maintID, legalID string
+	for _, a := range me.Areas {
+		switch a.Kind {
+		case "MAINTENANCE":
+			maintID = a.ID
+		case "LEGAL":
+			legalID = a.ID
+		}
+	}
+
+	e.call("POST", "/v1/console/team", admin, "", map[string]string{
+		"fullName": "Especialista Mantenimiento", "email": "maint@resiliencia.co",
+		"areaId": maintID, "role": "SPECIALIST", "temporaryPassword": "Temp-Passw0rd",
+	}, 201, nil)
+	e.call("POST", "/v1/console/team", admin, "", map[string]string{
+		"fullName": "Especialista Jurídica", "email": "legal@resiliencia.co",
+		"areaId": legalID, "role": "SPECIALIST", "temporaryPassword": "Temp-Passw0rd",
+	}, 201, nil)
+
+	var maintSpec, legalSpec struct{ Token string }
+	e.call("POST", "/v1/auth/login", "", "", map[string]string{"email": "maint@resiliencia.co", "password": "Temp-Passw0rd"}, 200, &maintSpec)
+	e.call("POST", "/v1/auth/login", "", "", map[string]string{"email": "legal@resiliencia.co", "password": "Temp-Passw0rd"}, 200, &legalSpec)
+
+	var ing service.IngestResult
+	e.call("POST", "/v1/pqr/ingest", "", key, map[string]any{
+		"remitterName":  "Ana María Gómez",
+		"remitterEmail": "ana.gomez@example.co",
+		"remitterPhone": "+573001234567",
+		"customerRef":   "APT-1204",
+		"subject":       "Doble cobro de administración y filtración en el techo",
+		"body":          "Me cobraron dos veces la cuota de administración de octubre (factura duplicada) y hay filtración en el techo principal.",
+	}, 202, &ing)
+
+	revealPath := "/v1/console/cases/" + ing.CaseID + "/reveal-contact"
+
+	// 1. Authz & precondition checks before any bounce/failure.
+	e.call("POST", revealPath, "", "", map[string]string{"reason": "Sin sesión"}, 401, nil)
+	e.call("POST", revealPath, otherAdmin, "", map[string]string{"reason": "Otro tenant"}, 404, nil)
+	e.call("POST", revealPath, legalSpec.Token, "", map[string]string{"reason": "Otra área"}, 404, nil)
+	e.call("POST", revealPath, maintSpec.Token, "", map[string]string{"reason": "Sin rebote aún"}, 403, nil)
+	e.call("POST", revealPath, admin, "", map[string]string{}, 400, nil)
+	e.call("POST", revealPath, admin, "", map[string]string{"reason": "abc"}, 400, nil)
+
+	// 2. Admin break-glass with mandatory reason succeeds, sets Cache-Control: no-store, and writes CONTACT_REVEALED.
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+revealPath, strings.NewReader(`{"reason":"Verificación administrativa contacto alterno"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+admin)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var adminReveal service.ContactRevealResult
+	if err := json.NewDecoder(resp.Body).Decode(&adminReveal); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("admin reveal status=%d cache-control=%q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+	if adminReveal.RemitterEmail != "ana.gomez@example.co" || adminReveal.RemitterPhone != "+573001234567" || adminReveal.ConfirmURL != "" {
+		t.Fatalf("unexpected admin reveal payload: %+v", adminReveal)
+	}
+
+	// 3. Approve into PROPOSED_RESOLUTION, then simulate an SES bounce on REMITTER_RESPONSE.
+	e.call("POST", "/v1/pqr/"+ing.CaseID+"/approve", maintSpec.Token, "", map[string]string{"finalResponse": markdownResponse}, 200, nil)
+	if err := e.deps.RecordDeliveryFeedback(context.Background(), notify.Feedback{
+		TenantID:   tenantID,
+		CaseID:     ing.CaseID,
+		Kind:       "REMITTER_RESPONSE",
+		Event:      "Bounce",
+		Permanent:  true,
+		SubType:    "General",
+		Recipients: []string{"ana.gomez@example.co"},
+		Diagnostic: "smtp; 550-5.7.26 Unauthenticated email rejected",
+		At:         time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unassigned specialist still blocked with 404 after bounce.
+	e.call("POST", revealPath, legalSpec.Token, "", nil, 404, nil)
+
+	// Assigned specialist can now reveal contact AND receives signed /consulta confirm/object links + manual template.
+	var specReveal service.ContactRevealResult
+	e.call("POST", revealPath, maintSpec.Token, "", nil, 200, &specReveal)
+	if specReveal.RemitterEmail != "ana.gomez@example.co" || specReveal.RemitterPhone != "+573001234567" {
+		t.Fatalf("specialist reveal contact mismatch: %+v", specReveal)
+	}
+	if specReveal.ConfirmURL == "" || specReveal.ObjectURL == "" || specReveal.LookupURL == "" || !strings.Contains(specReveal.ManualMessage, specReveal.ConfirmURL) {
+		t.Fatalf("expected signed /consulta confirm/object links and manualMessage on bounced PROPOSED_RESOLUTION: %+v", specReveal)
+	}
+
+	// Verify SMS_FALLBACK_READY (READY) was recorded once on the bounced case.
+	bouncedCase, _ := e.store.GetPqrCase(context.Background(), tenantID, ing.CaseID)
+	readyCount := 0
+	for _, n := range bouncedCase.Notices {
+		if n.Kind == domain.NoticeSmsFallbackReady && n.Status == service.NoticeStatusReady {
+			readyCount++
+		}
+	}
+	if readyCount != 1 {
+		t.Fatalf("expected exactly 1 READY SMS_FALLBACK_READY notice after bounce, got %d (%+v)", readyCount, bouncedCase.Notices)
+	}
+
+	// Verify the returned HMAC v2 token in confirmUrl genuinely works on /consulta lookup & feedback.
+	tok := tokenFrom(t, specReveal.ConfirmURL)
+	if !strings.HasPrefix(tok, "v2.") {
+		t.Fatalf("expected HMAC v2 token in manual confirmUrl, got %q", tok)
+	}
+	pubView := e.call("GET", lookupURL(ing.RadicadoNumber, "", tok), "", "", nil, 200, nil)
+	if pubRaw, _ := json.Marshal(pubView); strings.Contains(string(pubRaw), "+573001234567") || strings.Contains(string(pubRaw), "+57 3**") {
+		t.Fatalf("public lookup leaked phone data: %s", pubRaw)
+	}
+	e.call("POST", "/public/cases/"+ing.RadicadoNumber+"/feedback", "", "", map[string]string{
+		"token":  tok,
+		"action": "CONFIRM",
+	}, 200, nil)
+
+	// 4. Verify immutable CONTACT_REVEALED audit entries (admin + specialist) with masked actor, source, target, and reason.
+	var auditResp struct {
+		Items []domain.SecurityAuditLog `json:"items"`
+	}
+	e.call("GET", "/v1/console/audit", admin, "", nil, 200, &auditResp)
+	var reveals []domain.SecurityAuditLog
+	for _, a := range auditResp.Items {
+		if a.Action == domain.AuditContactRevealed {
+			reveals = append(reveals, a)
+			if a.TargetResourceID != ing.CaseID || a.ActorMaskedEmail == "" || strings.Contains(a.ActorMaskedEmail, "resiliencia.co") || a.IPOrSource == "" || a.Reason == "" {
+				t.Fatalf("incomplete or unmasked CONTACT_REVEALED audit entry: %+v", a)
+			}
+		}
+	}
+	if len(reveals) != 2 {
+		t.Fatalf("expected 2 CONTACT_REVEALED audit entries, got %d", len(reveals))
+	}
+
+	// 5. Account deletion anonymizes CONTACT_REVEALED audit entries including Reason.
+	e.call("DELETE", "/v1/console/account", admin, "", map[string]string{"confirm": "DELETE"}, 200, nil)
+	anonAudits, err := e.store.ListAudit(context.Background(), e.deps.Hasher.AnonRef(tenantID), 200)
+	if err != nil || len(anonAudits) == 0 {
+		t.Fatalf("expected anonymized audits after purge, got %d (%v)", len(anonAudits), err)
+	}
+	for _, a := range anonAudits {
+		if a.Action == domain.AuditContactRevealed && (a.Reason != "" || a.ActorMaskedEmail != "" || a.TargetResourceID != "") {
+			t.Fatalf("purged CONTACT_REVEALED audit retained identifiers/reason: %+v", a)
+		}
 	}
 }

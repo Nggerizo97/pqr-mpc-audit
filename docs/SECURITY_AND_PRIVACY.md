@@ -32,7 +32,7 @@ response being disputed and MCP tool results. Precompiled patterns replace:
 | Data | Placeholder | How it is recognised |
 |---|---|---|
 | Email addresses | `[EMAIL_REDACTED]` | address syntax |
-| Colombian phones (mobile 3xx, landline 60x, `+57`, labelled 7-digit numbers) | `[PHONE_REDACTED]` | shape, or a "tel/cel/WhatsApp" label |
+| Colombian and E.164 phones (mobile 3xx, landline 60x, `+57`, E.164 `+[1-9]...`, labelled 7-digit numbers) | `[PHONE_REDACTED]` | shape, E.164 prefix, or a "tel/cel/WhatsApp" label |
 | National IDs (cédula, NIT, T.I., C.E., passport) | `[ID_REDACTED]` | an ID keyword, or the NIT shape `900.123.456-7` |
 | Bank accounts and card numbers | `[ACCOUNT_REDACTED]` | an account/card keyword, or a Luhn-valid 13–19-digit number |
 
@@ -59,9 +59,10 @@ with `TlsPolicy: REQUIRE` can make it mandatory).
 
 **Encryption at rest.**
 
-- Petitioner names and emails, specialist emails, user names and emails, and tenant integration URLs: AES-256-GCM
+- Petitioner names, emails and optional E.164 phones, specialist emails, user names and emails, and tenant integration URLs: AES-256-GCM
   envelope encryption with per-value AWS KMS data keys (customer-managed keys, yearly rotation), bound to tenant and
-  field. Only `pqr-close-notifier` may decrypt the PII key; console views show masked values.
+  field (`kms:EncryptionContext:pqr:aad`). Only `pqr-close-notifier` may decrypt case PII (`pqr.remitterName`, `pqr.remitterEmail`, `pqr.remitterPhone`, `area.specialistEmail`); console read views always return masked values (`+57 3** *** **67`).
+- **Audited break-glass contact reveal:** PII stays masked across all views by default. `POST /v1/console/cases/{id}/reveal-contact` is restricted to `ADMIN` or the `SPECIALIST` assigned to the case's department, requires a recorded notification bounce/failure (or an `ADMIN` with a mandatory `reason`), delegates decryption to `pqr-close-notifier`, appends an immutable `CONTACT_REVEALED` record to `SecurityAuditLog` (masked actor, source IP, `caseId`, sanitized `reason`), returns `Cache-Control: no-store`, and renders in volatile UI memory only (never `localStorage` or `sessionStorage`). Live SNS/Pinpoint SMS sends remain disabled (`SMS_FALLBACK_READY` is informational only).
 - DynamoDB tables: encrypted at rest by DynamoDB (AES-256, AWS-managed keys).
 - S3: SSE-S3 (AES-256) required on every write by bucket policy; Block Public Access on; browsers only receive 60-second
   presigned uploads.
@@ -149,7 +150,7 @@ la respuesta objetada y los resultados de herramientas MCP. Patrones precompilad
 | Dato | Marcador | Cómo se reconoce |
 |---|---|---|
 | Correos electrónicos | `[EMAIL_REDACTED]` | sintaxis de correo |
-| Teléfonos colombianos (celular 3xx, fijo 60x, `+57`, números de 7 dígitos con etiqueta) | `[PHONE_REDACTED]` | forma, o etiqueta "tel/cel/WhatsApp" |
+| Teléfonos colombianos e internacionales E.164 (celular 3xx, fijo 60x, `+57`, `+[1-9]...`, números de 7 dígitos con etiqueta) | `[PHONE_REDACTED]` | forma, prefijo E.164 o etiqueta "tel/cel/WhatsApp" |
 | Documentos de identidad (cédula, NIT, T.I., C.E., pasaporte) | `[ID_REDACTED]` | palabra clave, o la forma de NIT `900.123.456-7` |
 | Cuentas bancarias y tarjetas | `[ACCOUNT_REDACTED]` | palabra clave de cuenta/tarjeta, o número de 13–19 dígitos válido por Luhn |
 
@@ -178,10 +179,10 @@ configuration set de SES con `TlsPolicy: REQUIRE` lo vuelve obligatorio).
 
 **Cifrado en reposo.**
 
-- Nombres y correos de peticionarios, correos de especialistas, nombres y correos de usuarios y URLs de integración:
+- Nombres, correos y teléfonos opcionales (formato E.164) de peticionarios, correos de especialistas, nombres y correos de usuarios y URLs de integración:
   cifrado de sobre AES-256-GCM con claves de datos de AWS KMS por valor (claves administradas por el cliente, rotación
-  anual), ligado a empresa y campo. Solo `pqr-close-notifier` puede descifrar la clave de datos personales; la consola
-  muestra valores enmascarados.
+  anual), ligado a empresa y campo (`kms:EncryptionContext:pqr:aad`). Solo `pqr-close-notifier` puede descifrar datos personales de casos; las vistas de lectura devuelven siempre valores enmascarados (`+57 3** *** **67`).
+- **Revelación excepcional auditada (*break-glass*):** los datos de contacto permanecen enmascarados por defecto en todas las vistas. `POST /v1/console/cases/{id}/reveal-contact` solo está permitido para `ADMIN` o el `SPECIALIST` del área asignada cuando al menos una notificación del caso falló o rebotó (o para `ADMIN` con `reason` obligatorio), delega el descifrado a `pqr-close-notifier`, registra un evento inmutable `CONTACT_REVEALED` en `SecurityAuditLog` (actor enmascarado, IP de origen, `caseId` y motivo saneado), responde con `Cache-Control: no-store` y se mantiene únicamente en memoria volátil en el navegador. El envío de SMS en vivo por SNS/Pinpoint permanece desactivado (`SMS_FALLBACK_READY` es solo informativo).
 - Tablas de DynamoDB: cifradas en reposo por DynamoDB (AES-256, claves administradas por AWS).
 - S3: SSE-S3 (AES-256) obligatorio en cada escritura por política del bucket; Block Public Access activo; los
   navegadores solo reciben cargas prefirmadas de 60 segundos.

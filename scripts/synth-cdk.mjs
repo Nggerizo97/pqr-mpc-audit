@@ -4,9 +4,31 @@
 // so CloudFormation templates and IAM boundaries can be verified locally and in CI without AWS credentials.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+
+// Node 26 on Windows OneDrive reports cloud-synced files as Dirent symlinks while lstatSync reports regular files.
+if (process.platform === "win32") {
+  const cjsFs = createRequire(import.meta.url)("node:fs");
+  const origReaddirSync = cjsFs.readdirSync.bind(cjsFs);
+  cjsFs.readdirSync = (dir, opts) => {
+    const entries = origReaddirSync(dir, opts);
+    if (!opts || typeof opts !== "object" || !opts.withFileTypes) return entries;
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) {
+        const st = cjsFs.lstatSync(path.join(String(dir), String(entry.name)));
+        if (!st.isSymbolicLink()) {
+          entry.isSymbolicLink = () => false;
+          entry.isFile = () => st.isFile();
+          entry.isDirectory = () => st.isDirectory();
+        }
+      }
+    }
+    return entries;
+  };
+}
 import { CDKContextKey } from "@aws-amplify/platform-core";
 import { MemoryContext, StackSelectionStrategy, Toolkit } from "@aws-cdk/toolkit-lib";
 import { AssetStaging } from "aws-cdk-lib/core";
@@ -99,6 +121,7 @@ try {
   let sawAuditOnlyPut = false;
   let sawPqrOnlyPut = false;
   let sawExtractorGuardrail = false;
+  let sawCloserPiiDecrypt = false;
 
   for (const pol of iamPolicies) {
     const rolesJson = JSON.stringify(pol.Properties?.Roles ?? []);
@@ -116,8 +139,27 @@ try {
           "ses:SendRawEmail",
           `ses:SendRawEmail must not be granted (${pol.file}:${pol.logicalId})`,
         );
+        assert.ok(
+          !String(act).startsWith("sns:") && !String(act).startsWith("mobiletargeting:") && !String(act).startsWith("sms-voice:"),
+          `live SMS/SNS/Pinpoint IAM action ${act} must not be granted (${pol.file}:${pol.logicalId})`,
+        );
       }
       const resJson = JSON.stringify(st.Resource ?? "");
+
+      if (actions.includes("kms:Decrypt") || actions.includes("kms:GenerateDataKey")) {
+        const aadCond = st.Condition?.StringLike?.["kms:EncryptionContext:pqr:aad"];
+        assert.ok(
+          Array.isArray(aadCond) && aadCond.length > 0,
+          `KMS policy in ${pol.file}:${pol.logicalId} must enforce kms:EncryptionContext:pqr:aad StringLike condition`,
+        );
+      }
+      if (actions.includes("kms:Decrypt") && resJson.includes("PqrPiiKey")) {
+        assert.ok(
+          rolesJson.toLowerCase().includes("pqrclosenotifier") || pol.logicalId.toLowerCase().includes("pqrclosenotifier"),
+          `only pqr-close-notifier may kms:Decrypt PqrPiiKey (found on ${rolesJson})`,
+        );
+        sawCloserPiiDecrypt = true;
+      }
 
       // Nobody gets broad tenants/* PutObject anymore
       if (actions.includes("s3:PutObject")) {
@@ -158,6 +200,7 @@ try {
   assert.ok(sawAuditOnlyPut, "expected tenants/*/audit/* PutObject policy on pqr-close-notifier");
   assert.ok(sawPqrOnlyPut, "expected tenants/*/pqr/* PutObject policy on ingest/console-api");
   assert.ok(sawExtractorGuardrail, "expected bedrock:ApplyGuardrail policy on pqr-doc-extractor");
+  assert.ok(sawCloserPiiDecrypt, "expected scoped kms:Decrypt on PqrPiiKey exclusively on pqr-close-notifier");
 
   // 4. Bedrock Guardrail + KMS key rotation
   const guardrails = allResources.filter((r) => r.Type === "AWS::Bedrock::Guardrail");

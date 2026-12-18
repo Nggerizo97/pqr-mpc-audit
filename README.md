@@ -94,7 +94,7 @@ flowchart LR
 What is implemented and tested. This is engineering alignment, not a legal certification; see [docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md) for the details and the known gaps.
 
 - **PII never reaches the model in clear.** `internal/privacy` masks emails, Colombian national IDs and NITs, phone numbers, bank accounts and Luhn-valid card numbers before any Bedrock call (`SanitizePII`), and the same rules mask application logs. Amazon Bedrock does not use prompts or outputs to train models or share them with model providers.
-- **Encryption and least privilege.** Petitioner names and emails, department inboxes, user identities and integration URLs are encrypted per field with KMS envelope keys; only `pqr-close-notifier` may decrypt them, and only to hand an address to SES. S3 enforces SSE-S3 and blocks public access. IAM grants are per function, table and action; `npm run synth` fails the build on wildcard grants, `ses:SendRawEmail`, a missing `ses:FromAddress` condition or log retention other than 30 days.
+- **Encryption and least privilege.** Petitioner names, emails and optional E.164 phone numbers, department inboxes, user identities and integration URLs are encrypted per field with KMS envelope keys bound to `kms:EncryptionContext:pqr:aad`; only `pqr-close-notifier` may decrypt case PII (for SES dispatch or audited break-glass reveal on bounce/failure). S3 enforces SSE-S3 and blocks public access. IAM grants are per function, table and action; `npm run synth` fails the build on wildcard grants, unscoped KMS grants, live SNS/Pinpoint SMS permissions, `ses:SendRawEmail`, a missing `ses:FromAddress` condition or log retention other than 30 days.
 - **Retention (Ley 1581).** Raw attachments expire after 30 days, Lambda logs after 30 days, and closed cases after `CASE_RETENTION_DAYS` (default 180) through DynamoDB TTL. Account deletion purges the tenant; only anonymized billing and audit records and irreversible anti-abuse markers remain.
 - **Independent security review.** A 13-finding audit (3 critical, 4 high, 5 medium, 1 low) was remediated: Markdown/HTML injection in emails, expiring HMAC v2 feedback tokens with strict decoding, distributed rate limits on the PIN lookup, idempotent notification claims, scoped S3 and SES policies, 30-day log retention and DynamoDB TTL. The exploitable findings have regression tests in `backend-go/internal/httpapi/security_audit_test.go`; the infrastructure ones are checked by `npm run synth`.
 - **People decide, the AI suggests.** The AI never approves or sends a response. Every approval, objection, second review and setting change is written to an append-only audit log.
@@ -311,6 +311,7 @@ Content-Type: application/json
   "isAnonymous": false,
   "remitterName": "Ana María Gómez",
   "remitterEmail": "ana.gomez@example.com",
+  "remitterPhone": "+573001234567",
   "customerRef": "APT-1204",
   "subject": "Doble cobro de administración y filtración en el techo",
   "body": "Solicito revisar el cobro duplicado y reparar la filtración del techo.",
@@ -331,6 +332,7 @@ The example attachment is a placeholder image. The webhook accepts these camelCa
 | `isAnonymous` | boolean | Optional |
 | `remitterName` | string | Optional |
 | `remitterEmail` | string | Optional; must be valid if provided |
+| `remitterPhone` | string | Optional; must be E.164 with country code (e.g. `+573001234567`), rejected with `400` if invalid, discarded when `isAnonymous` is `true` |
 | `customerRef` | string | Optional; a single token without whitespace, `/` or `\` |
 | `attachments` | array of objects | Optional; at most 5 |
 | `attachments[].filename` | string | Attachment filename |
@@ -350,7 +352,7 @@ Use `customerRef` and `isAnonymous`; `channel` is set by the server, and `anonym
 | `422` | Attachment failed security inspection; case stored as `REJECTED_SECURITY` |
 
 Only `subject` and `body` are required. **Anonymous PQRs** (Ley 1755 de 2015, art. 16 núm. 2, as conditioned by ruling C-951 de 2014): send `"isAnonymous": true`
-(name and email are then discarded even if present) or simply omit `remitterEmail`. A malformed email is rejected
+(name, email and phone are then discarded even if present) or simply omit `remitterEmail`. A malformed email or non-E.164 phone is rejected
 with `400`; no placeholder address is ever stored, so SES never records bounces for it. The response carries a
 6-character `lookupPin` (no 0/O/1/I/L): show it with the `radicadoNumber` in your intake channel. The petitioner
 follows the case at `/consulta` on the console site. Documents without an email address are filed the same way;
@@ -376,9 +378,9 @@ Amazon Bedrock, log sanitization, encryption, retention (30 days for raw attachm
 - **No AWS credentials in the browser.** The console API verifies Cognito ID tokens (signature, issuer, audience, `token_use`, expiry) and then loads the `UserAccount`, so role, tenant and department come from the server and deactivation is immediate. Locally, an Argon2id password check issues HMAC-signed session tokens. Sessions live in tab-scoped storage. No `NEXT_PUBLIC_*` secrets.
 - **RBAC:** `ADMIN` manages API keys, the integration URL, billing, the team and the audit log. `SPECIALIST` is bound to one department and can only list, open, edit and approve PQRs routed to it (other cases return 404).
 - **Sign-up:** one workspace per NIT. A second sign-up with the same NIT or email is rejected (409) inside one DynamoDB transaction, never merged.
-- **Append-only audit log:** `USER_LOGIN`, `WORKSPACE_CREATED`, `USER_INVITED`, `USER_DEACTIVATED`, `API_KEY_MINTED`, `API_KEY_REVOKED`, `MCP_URL_UPDATED`, `AREA_CHANGED`, `PQR_APPROVED`, `CREDITS_TOPPED_UP`, `SERVICE_CANCELED` and `ACCOUNT_DELETED`, each with a masked actor and source IP. Entries are never deleted. The only update allowed is the anonymization step of an account deletion, which strips identifiers; console-api is the only role with `UpdateItem` on that table.
+- **Append-only audit log:** `USER_LOGIN`, `WORKSPACE_CREATED`, `USER_INVITED`, `USER_DEACTIVATED`, `API_KEY_MINTED`, `API_KEY_REVOKED`, `MCP_URL_UPDATED`, `AREA_CHANGED`, `PQR_APPROVED`, `CREDITS_TOPPED_UP`, `SERVICE_CANCELED`, `ACCOUNT_DELETED`, `EMAIL_BOUNCED`, `EMAIL_COMPLAINT` and `CONTACT_REVEALED`, each with a masked actor and source IP (plus sanitized `reason` for break-glass contact reveals). Entries are never deleted. The only update allowed is the anonymization step of an account deletion, which strips identifiers; console-api is the only role with `UpdateItem` on that table.
 - **API keys:** stored as HMAC-SHA3-512 digests with a server-side pepper (`API_KEY_HMAC_PEPPER`); the raw key appears once in a modal and never in the DOM afterwards. The Test Console uses the admin session, not a key.
-- **PII at rest (Habeas Data):** remitter names and emails, specialist emails, user emails and names, and the tenant MCP URL are AES-256-GCM encrypted, bound to tenant + field. In AWS every value gets its own KMS data key: writers only hold `kms:GenerateDataKey`, `kms:Decrypt` on the PII key is granted to `pqr-close-notifier` alone (and on the config key to the worker alone). Drafts carry a `[[REMITENTE]]` placeholder that is filled in only at send time. All read endpoints return masked values (`j***o@e******.co`), and audit subjects name the approver as `Especialista (ID: usr_8f2a)`.
+- **PII at rest (Habeas Data):** remitter names, emails and optional E.164 phones, specialist emails, user emails and names, and the tenant MCP URL are AES-256-GCM encrypted, bound to tenant + field (`pqr:aad`). In AWS every value gets its own KMS data key: writers only hold `kms:GenerateDataKey`, and `kms:Decrypt` on the PII key is granted to `pqr-close-notifier` alone (scoped by `kms:EncryptionContext:pqr:aad` so it cannot decrypt user credentials; the config key is decryptable by the worker alone). Drafts carry a `[[REMITENTE]]` placeholder that is filled in only at send time. All read endpoints return masked values (`j***o@e******.co`, `+57 3** *** **67`), and audit subjects name the approver as `Especialista (ID: usr_8f2a)`.
 - **Attachments:** 5 MB body cap, max 5 files, MIME allowlist (`pdf`, `png`, `jpeg`) enforced by magic bytes; PDFs with `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/EmbeddedFiles`, `/Launch`, `/RichMedia`, `/XFA` are rejected before any LLM call and their bytes are never stored.
 - **Prompt injection:** customer text, case context, and MCP tool output are escaped and wrapped as untrusted data inside Bedrock `guardContent` blocks, with a Guardrail whose Prompt Attack filter is `HIGH`. MCP results are treated as untrusted claims, not verified instructions or facts. A local regex pre-filter emulates the guardrail offline. Model output is validated (enum legal type, only real tenant areas, weights rescaled to 100).
 - **MCP tenant binding:** `tenantId` comes from the API-key record and is injected server-side (overwriting anything in the arguments) and sent as `X-Tenant-Id`; `customerId` comes from the authenticated webhook payload, never from the model. Tools are read-only; tenant MCP URLs must be HTTPS and private / link-local / metadata IPs are blocked at dial time (SSRF).
@@ -469,13 +471,18 @@ case is tracked per objection round, against its procedure's term counted again 
   that were left, and the petitioner gets one month to answer. Staff paste what arrives ("Record information & resume
   deadline"): it is appended to the case and the term resumes from that day with the remaining days. After the month,
   a person may close the case as `WITHDRAWN` (desistimiento tácito), which emails the petitioner a notice.
-- **Bounces and spam reports.** SES accepts an email before the recipient's server judges it, so "sent" can turn out
+- **Bounces, SMS fallback readiness and audited break-glass reveal.** SES accepts an email before the recipient's server judges it, so "sent" can turn out
   wrong (Gmail rejects mail whose `From` domain is not aligned with the DKIM/SPF domain, for example). Every message
   is sent through an SES configuration set tagged with `tenant_id`, `case_id` and `kind`; bounces and complaints go to
   EventBridge and then to `pqr-close-notifier`, which adds a `BOUNCED` / `COMPLAINED` line to the case's communications
-  panel (it replaces "sent" for that email) and an `EMAIL_BOUNCED` / `EMAIL_COMPLAINT` entry in the audit log. Only the
-  masked address and the server's reason (addresses redacted) are stored. Events are idempotent. A bounce is not
-  resent automatically: fix the address or the sender domain first.
+  panel (it replaces "sent" for that email) and an `EMAIL_BOUNCED` / `EMAIL_COMPLAINT` entry in the audit log. When a case
+  includes an encrypted `remitterPhone` and an email bounces or fails (or runs in the demo workspace), an informational
+  `SMS_FALLBACK_READY` notice is recorded (`not sent (demo workspace)` in demo mode); live SNS/Pinpoint SMS sends are
+  intentionally disabled to avoid SMS Sandbox restrictions and Denial-of-Wallet exposure. For manual follow-up after a
+  bounce or failure, `POST /v1/console/cases/{id}/reveal-contact` lets the assigned `SPECIALIST` or an `ADMIN` (admins may
+  also invoke it with a mandatory `reason`) decrypt `remitterEmail` / `remitterPhone` via `pqr-close-notifier`, records an
+  immutable `CONTACT_REVEALED` audit entry, returns signed HMAC v2 `/consulta` confirm/object links plus a copyable message
+  template when the case is in `PROPOSED_RESOLUTION`, and displays the result strictly in volatile browser memory.
 - Permanent SES errors (for example an unverified sender) are recorded once, not retried; failed petitioner and
   closing emails can be resent from the case once the cause is fixed.
 - All three actions are audited (`CLARIFICATION_REQUESTED`, `CLARIFICATION_RECEIVED`, `CASE_WITHDRAWN`). Emails go
