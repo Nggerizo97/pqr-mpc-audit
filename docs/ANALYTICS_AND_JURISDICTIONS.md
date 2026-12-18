@@ -9,7 +9,7 @@
 | Level | Rows | Rule |
 |---|---|---|
 | 1. Organization overview | one | All cases of the tenant. |
-| 2. Department breakdown | one per department, plus "not routed" and deleted departments | Each case counts **once**, under its primary area, so departments add up to the organization total (tested). |
+| 2. Department breakdown | one per department, plus "not routed" and deleted departments | Each case counts **once**, under its primary area, so departments add up to the organization total (tested). A removed department is retired, not erased: it leaves the console and routing, its contact data is dropped, and its name stays so its row reads "Name (deleted department)". |
 | 3. Procedure type | one per procedure of the active Country Pack, plus special tracks | Tracks (anonymous petitions, objected / second review) are overlapping subsets and are never added to totals. |
 
 Every rate carries its own numerator and denominator and is `null` (shown as *n/a*) when the denominator is 0.

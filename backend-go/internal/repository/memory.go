@@ -336,16 +336,43 @@ func (s *MemoryStore) PutArea(_ context.Context, a domain.DepartmentArea) error 
 }
 
 func (s *MemoryStore) ListAreas(_ context.Context, tenantID string) ([]domain.DepartmentArea, error) {
+	active, _ := s.areasByTenant(tenantID)
+	return active, nil
+}
+
+func (s *MemoryStore) ListRetiredAreas(_ context.Context, tenantID string) ([]domain.DepartmentArea, error) {
+	_, retired := s.areasByTenant(tenantID)
+	return retired, nil
+}
+
+func (s *MemoryStore) areasByTenant(tenantID string) (active, retired []domain.DepartmentArea) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := []domain.DepartmentArea{}
+	all := []domain.DepartmentArea{}
 	for _, a := range s.db.Areas {
 		if a.TenantID == tenantID {
-			out = append(out, *a)
+			all = append(all, *a)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return splitRetired(all)
+}
+
+// splitRetired separates active from retired departments, each sorted by name.
+func splitRetired(all []domain.DepartmentArea) (active, retired []domain.DepartmentArea) {
+	active, retired = []domain.DepartmentArea{}, []domain.DepartmentArea{}
+	for _, a := range all {
+		if a.RetiredAt != nil {
+			retired = append(retired, a)
+		} else {
+			active = append(active, a)
+		}
+	}
+	byName := func(x []domain.DepartmentArea) {
+		sort.Slice(x, func(i, j int) bool { return x[i].Name < x[j].Name })
+	}
+	byName(active)
+	byName(retired)
+	return active, retired
 }
 
 func (s *MemoryStore) DeleteArea(_ context.Context, tenantID, areaID string) error {

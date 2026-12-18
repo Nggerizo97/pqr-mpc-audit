@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/auth"
 	"github.com/nggerizo97/pqr-mpc-audit/backend-go/internal/domain"
@@ -457,7 +458,14 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 		writeJSON(w, 200, map[string]any{"area": areaView(*a)})
 	})
 	admin("DELETE /v1/console/areas/{id}", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		if err := d.Store.DeleteArea(r.Context(), p.TenantID, r.PathValue("id")); err != nil {
+		// The department is retired, not erased: its cases keep pointing at its id, so
+		// its name and kind stay for analytics while its contact data is dropped.
+		a := findArea(r.Context(), p.TenantID, r.PathValue("id"))
+		if a == nil {
+			writeErr(w, bad(404, "not_found", "department not found"))
+			return
+		}
+		if err := d.Store.PutArea(r.Context(), a.Retired(time.Now().UTC())); err != nil {
 			storeErr(w, err)
 			return
 		}

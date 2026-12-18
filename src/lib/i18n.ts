@@ -482,6 +482,7 @@ const es = {
     disabled: "—", disabledTitle: "KPI desactivado para esta área (Configuración → Áreas)",
     l1: "Nivel 1 · Visión general de la organización",
     l1Note: "Volumen, cumplimiento, tiempo y objeción se miden en el periodo elegido; pendientes y vencidas describen el estado actual.",
+    smallSample: (n: number, min: number) => `Muestra pequeña: ${n} ${plural(n, "caso", "casos")} en el periodo. Con menos de ${min} casos, un solo caso mueve mucho los porcentajes; léalos junto con sus totales.`,
     tiles: {
       total: "PQR recibidas", rejected: (n: number) => `${n} ${plural(n, "rechazo automático", "rechazos automáticos")} (seguridad o spam) aparte`,
       compliance: "Cumplimiento de términos", complianceSub: (n: number, d: number) => `${n} de ${d} a tiempo (incluye vencidas abiertas)`,
@@ -502,6 +503,7 @@ const es = {
       resolution: "Tiempo promedio", backlog: "Pendientes (vencidas)", objection: "Objeción", reopen: "Reaperturas", pii: "Datos enmascarados",
     },
     unrouted: "Sin enrutar (en análisis o rechazadas)", deleted: "Área eliminada",
+    deletedNamed: (name: string) => `${name} (área eliminada)`,
     unclassified: "Sin clasificar",
     tracksTitle: "Trámites especiales (subconjuntos)",
     tracks: { ANONYMOUS: "Peticiones anónimas (Ley 1755 art. 16 núm. 2 · C-951/2014)", SECOND_REVIEW: "Objetadas / 2.ª revisión" },
@@ -1058,6 +1060,7 @@ const en: Dict = {
     disabled: "—", disabledTitle: "KPI turned off for this department (Settings → Departments)",
     l1: "Level 1 · Organization overview",
     l1Note: "Volume, compliance, time and objections are measured over the chosen period; pending and overdue describe the current state.",
+    smallSample: (n: number, min: number) => `Small sample: ${n} ${plural(n, "case", "cases")} in the period. Below ${min} cases a single case moves the percentages a lot; read them together with their totals.`,
     tiles: {
       total: "PQRs received", rejected: (n: number) => `${n} automatic ${plural(n, "rejection", "rejections")} (security or spam) excluded`,
       compliance: "Deadline compliance", complianceSub: (n: number, d: number) => `${n} of ${d} on time (open overdue cases included)`,
@@ -1078,6 +1081,7 @@ const en: Dict = {
       resolution: "Avg. time", backlog: "Pending (overdue)", objection: "Objection", reopen: "Reopened", pii: "Data masked",
     },
     unrouted: "Not routed (analyzing or rejected)", deleted: "Deleted department",
+    deletedNamed: (name: string) => `${name} (deleted department)`,
     unclassified: "Unclassified",
     tracksTitle: "Special tracks (subsets)",
     tracks: { ANONYMOUS: "Anonymous petitions (Law 1755 art. 16(2) · C-951/2014)", SECOND_REVIEW: "Objected / second review" },

@@ -85,6 +85,16 @@ func (d *Deps) KPIs(ctx context.Context, p auth.Principal, w kpi.Window, refresh
 		return KPIView{}, apiErr(500, "internal", "storage error")
 	}
 	sl := r.Windows[w]
+	retiredNames := map[string]string{}
+	if p.IsAdmin() {
+		retired, err := d.Store.ListRetiredAreas(ctx, p.TenantID)
+		if err != nil {
+			return KPIView{}, apiErr(500, "internal", "storage error")
+		}
+		for _, a := range retired {
+			retiredNames[a.ID] = a.Name
+		}
+	}
 	v := KPIView{
 		GeneratedAt: r.GeneratedAt, NextRefreshAt: r.GeneratedAt.Add(kpi.MinRefreshInterval), PackID: r.PackID,
 		Window: w, Catalog: kpi.Catalog, Procedures: []kpi.ProcedureRow{}, Tracks: []kpi.TrackRow{}, Departments: []KPIDepartment{},
@@ -147,7 +157,8 @@ func (d *Deps) KPIs(ctx context.Context, p auth.Principal, w kpi.Window, refresh
 		if dr.AreaID == "" {
 			status = KPIDeptUnrouted
 		}
-		v.Departments = append(v.Departments, KPIDepartment{DepartmentRow: dr, Status: status, ActiveKpis: kpi.Catalog})
+		// Name stays empty for areas removed before retirement kept their records.
+		v.Departments = append(v.Departments, KPIDepartment{DepartmentRow: dr, Name: retiredNames[dr.AreaID], Status: status, ActiveKpis: kpi.Catalog})
 	}
 	return v, nil
 }

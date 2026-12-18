@@ -146,6 +146,9 @@ function Overview({ t, s }: { t: Dict; s: KpiStats }) {
         <h2 id="kpi-l1" className="text-sm font-semibold text-slate-800">{A.l1}</h2>
         <p className="text-xs text-slate-500">{A.l1Note}</p>
       </div>
+      {s.total > 0 && s.total < SMALL_SAMPLE && (
+        <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">{A.smallSample(s.total, SMALL_SAMPLE)}</p>
+      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Tile label={T.total} value={s.total} sub={T.rejected(s.rejected)} />
         <Tile label={T.compliance} tone={complianceTone(s.complianceRate)}
@@ -208,7 +211,11 @@ function MetricHeaders({ t, pii = true }: { t: Dict; pii?: boolean }) {
 }
 
 const deptName = (t: Dict, d: KpiDepartment) =>
-  d.status === "UNROUTED" ? t.analytics.unrouted : d.status === "DELETED" ? t.analytics.deleted : d.name;
+  d.status === "UNROUTED" ? t.analytics.unrouted
+    : d.status === "DELETED" ? (d.name ? t.analytics.deletedNamed(d.name) : t.analytics.deleted) : d.name;
+
+// shortcut: a fixed rule of thumb, not a statistical test; below it the page warns that rates are volatile.
+const SMALL_SAMPLE = 30;
 
 function Departments({ t, view }: { t: Dict; view: KpiView }) {
   const A = t.analytics;

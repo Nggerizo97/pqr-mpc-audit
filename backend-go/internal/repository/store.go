@@ -66,7 +66,10 @@ type Store interface {
 	TouchApiKey(ctx context.Context, keyID string) error
 
 	PutArea(ctx context.Context, a domain.DepartmentArea) error
+	// ListAreas returns the tenant's active departments; ListRetiredAreas the
+	// removed ones (name and kind only), kept so analytics can still name them.
 	ListAreas(ctx context.Context, tenantID string) ([]domain.DepartmentArea, error)
+	ListRetiredAreas(ctx context.Context, tenantID string) ([]domain.DepartmentArea, error)
 	DeleteArea(ctx context.Context, tenantID, areaID string) error
 
 	// DecrementCreditAtomic consumes one credit iff creditsBalance >= 1 and

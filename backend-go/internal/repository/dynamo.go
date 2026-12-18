@@ -396,10 +396,22 @@ func (s *DynamoStore) PutArea(ctx context.Context, a domain.DepartmentArea) erro
 }
 
 func (s *DynamoStore) ListAreas(ctx context.Context, tenantID string) ([]domain.DepartmentArea, error) {
-	var out []domain.DepartmentArea
-	err := s.query(ctx, s.t.Area, IndexByTenant, "tenantId", tenantID, &out)
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, err
+	active, _, err := s.areasByTenant(ctx, tenantID)
+	return active, err
+}
+
+func (s *DynamoStore) ListRetiredAreas(ctx context.Context, tenantID string) ([]domain.DepartmentArea, error) {
+	_, retired, err := s.areasByTenant(ctx, tenantID)
+	return retired, err
+}
+
+func (s *DynamoStore) areasByTenant(ctx context.Context, tenantID string) (active, retired []domain.DepartmentArea, err error) {
+	var all []domain.DepartmentArea
+	if err = s.query(ctx, s.t.Area, IndexByTenant, "tenantId", tenantID, &all); err != nil {
+		return nil, nil, err
+	}
+	active, retired = splitRetired(all)
+	return active, retired, nil
 }
 
 func (s *DynamoStore) DeleteArea(ctx context.Context, tenantID, areaID string) error {

@@ -325,6 +325,15 @@ type DepartmentArea struct {
 	// Stored as the exclusions so records written before KPIs existed (no
 	// attribute) keep every KPI active.
 	DisabledKpis []string `json:"disabledKpis,omitempty" dynamodbav:"disabledKpis,omitempty"`
+	// RetiredAt marks a department removed from the console. Only its id, name
+	// and kind are kept so historical KPIs can still name it; ListAreas hides it.
+	RetiredAt *time.Time `json:"retiredAt,omitempty" dynamodbav:"retiredAt,omitempty"`
+}
+
+// Retired is the record left when a department is removed: its contact data
+// is dropped, its name and kind stay for history.
+func (a DepartmentArea) Retired(at time.Time) DepartmentArea {
+	return DepartmentArea{ID: a.ID, TenantID: a.TenantID, Name: a.Name, Kind: a.Kind, RetiredAt: &at}
 }
 
 // Area kinds used by the router to pick MCP tools deterministically.
