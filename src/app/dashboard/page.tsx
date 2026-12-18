@@ -780,6 +780,12 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
             </button>
           </div>
           <p className="mt-0.5 text-xs text-slate-600">{D.revealedAuditNote}</p>
+          <div className="mt-3 rounded-md border border-sky-200 bg-white px-3 py-2">
+            <p className="text-xs font-semibold text-slate-900">{D.guideTitle}</p>
+            <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-xs text-slate-700">
+              {(revealed.manualMessage ? D.guideWithLinks : D.guideContactOnly).map((step) => <li key={step}>{step}</li>)}
+            </ol>
+          </div>
           <dl className="mt-3 space-y-2">
             {revealed.remitterEmail && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
@@ -814,31 +820,8 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
           </dl>
           {(revealed.confirmUrl || revealed.lookupUrl || revealed.manualMessage) && (
             <div className="mt-3 border-t border-indigo-200/80 pt-3">
-              <p className="text-xs font-semibold text-slate-900">{D.manualLinkTitle}</p>
-              <p className="mt-0.5 text-xs text-slate-600">{D.manualLinkHint}</p>
-              <div className="mt-2 space-y-1.5">
-                {([
-                  ["lookup", D.manualLookupLink, revealed.lookupUrl],
-                  ["confirm", D.manualConfirmLink, revealed.confirmUrl],
-                  ["object", D.manualObjectLink, revealed.objectUrl],
-                ] as const).map(([key, label, href]) => href ? (
-                  <div key={key} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
-                    <div className="min-w-0 flex-1">
-                      <span className="block text-[11px] font-medium text-slate-500">{label}</span>
-                      <span className="block truncate font-mono text-[11px] text-slate-800">{href}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => copyValue(key, href)}
-                      className="shrink-0 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      {copiedKey === key ? D.copiedBtn : D.copyBtn}
-                    </button>
-                  </div>
-                ) : null)}
-              </div>
               {revealed.manualMessage && (
-                <div className="mt-2">
+                <div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-slate-700">{D.manualMessageLabel}</span>
                     <button
@@ -858,6 +841,31 @@ function PetitionerPanel({ c, onCase }: { c: PqrCase; onCase: (c: PqrCase) => vo
                   />
                 </div>
               )}
+              <details className="mt-2 rounded-md border border-slate-200 bg-white/60 px-2.5 py-1.5">
+                <summary className="cursor-pointer text-xs font-semibold text-slate-900">{D.manualLinkTitle}</summary>
+                <p className="mt-1 text-xs text-slate-600">{D.manualLinkHint}</p>
+                <div className="mt-2 space-y-1.5">
+                  {([
+                    ["lookup", D.manualLookupLink, revealed.lookupUrl],
+                    ["confirm", D.manualConfirmLink, revealed.confirmUrl],
+                    ["object", D.manualObjectLink, revealed.objectUrl],
+                  ] as const).map(([key, label, href]) => href ? (
+                    <div key={key} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+                      <div className="min-w-0 flex-1">
+                        <span className="block text-[11px] font-medium text-slate-500">{label}</span>
+                        <span className="block truncate font-mono text-[11px] text-slate-800">{href}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyValue(key, href)}
+                        className="shrink-0 rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        {copiedKey === key ? D.copiedBtn : D.copyBtn}
+                      </button>
+                    </div>
+                  ) : null)}
+                </div>
+              </details>
             </div>
           )}
         </div>
