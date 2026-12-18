@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -238,6 +241,32 @@ func RegisterConsole(mux *http.ServeMux, d *service.Deps, a auth.Authenticator) 
 			return
 		}
 		writeJSON(w, 200, map[string]any{"case": caseView(c)})
+	})
+	// Audited break-glass contact reveal on bounced/failed notifications (or admin justification).
+	any_("POST /v1/console/cases/{id}/reveal-contact", func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		raw, e := readBody(w, r, 4<<10)
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 {
+			dec := json.NewDecoder(bytes.NewReader(trimmed))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&in); err != nil || dec.More() || dec.Decode(&struct{}{}) != io.EOF {
+				writeErr(w, bad(400, "bad_request", "invalid JSON body"))
+				return
+			}
+		}
+		res, e := d.RevealCaseContact(r.Context(), p, r.PathValue("id"), in.Reason, clientSource(r, "console"))
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, res)
 	})
 	// Objection handling: the second-level review issues the motivated supplemental
 	// response (the only way an OBJECTED case closes); finalize closes an expired window.

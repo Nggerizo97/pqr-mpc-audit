@@ -22,6 +22,7 @@ export const templates: Template[] = [
     build: () => ({
       remitterName: "Ana María Gómez",
       remitterEmail: "ana.gomez@example.co",
+      remitterPhone: "+573001234567",
       customerRef: "APT-1204",
       subject: "Doble cobro de administración y filtración en el techo",
       body:

@@ -63,6 +63,9 @@ type CloseNotifier interface {
 	// SendNotice emails the petitioner a receipt, clarification request or
 	// withdrawal notice (domain.Notice*). Same PII boundary as Notify.
 	SendNotice(ctx context.Context, tenantID, caseID, kind string) error
+	// RevealContact synchronously decrypts remitterEmail / remitterPhone inside
+	// the pqr-close-notifier KMS boundary for audited break-glass recovery.
+	RevealContact(ctx context.Context, tenantID, caseID string, adminOverride bool) (RevealedContact, error)
 }
 
 // Deps wires the ports.
@@ -110,6 +113,10 @@ func (n InProcessNotifier) Notify(ctx context.Context, tenantID, caseID string) 
 
 func (n InProcessNotifier) SendNotice(ctx context.Context, tenantID, caseID, kind string) error {
 	return n.Deps.SendCaseNotice(ctx, tenantID, caseID, kind)
+}
+
+func (n InProcessNotifier) RevealContact(ctx context.Context, tenantID, caseID string, adminOverride bool) (RevealedContact, error) {
+	return n.Deps.DecryptCaseContact(ctx, tenantID, caseID, adminOverride)
 }
 
 func (d *Deps) now() time.Time {

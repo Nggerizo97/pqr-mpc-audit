@@ -73,23 +73,36 @@ backend.consoleApi.addEnvironment("FEEDBACK_TOKEN_SECRET", secret("FEEDBACK_TOKE
 backend.pqrCloseNotifier.addEnvironment("FEEDBACK_TOKEN_SECRET", secret("FEEDBACK_TOKEN_SECRET"));
 
 // ---- KMS envelope encryption ------------------------------------------------------
-// Writers get kms:GenerateDataKey only. kms:Decrypt on the PII key is granted to
-// pqr-close-notifier alone; kms:Decrypt on the config key to the worker alone.
+// Writers get kms:GenerateDataKey only, scoped to the exact pqr:aad field contexts they seal.
+// kms:Decrypt on the PII key is granted to pqr-close-notifier alone (including synchronous
+// break-glass contact reveals invoked by console-api, excluding user.* login fields);
+// kms:Decrypt on the config key is granted to the worker alone. No SNS/Pinpoint SMS grants exist.
 const piiKey = new Key(stack, "PqrPiiKey", { enableKeyRotation: true, description: "PQR remitter/specialist/user PII", removalPolicy: RemovalPolicy.RETAIN });
 const configKey = new Key(stack, "PqrConfigKey", { enableKeyRotation: true, description: "Tenant integration settings (MCP URL)", removalPolicy: RemovalPolicy.RETAIN });
 for (const f of goFns) {
   f.addEnvironment("PII_KMS_KEY_ID", piiKey.keyArn);
   f.addEnvironment("CONFIG_KMS_KEY_ID", configKey.keyArn);
 }
-const generate = (k: Key, f: LambdaFunction) =>
-  f.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["kms:GenerateDataKey"], resources: [k.keyArn] }));
-const decrypt = (k: Key, f: LambdaFunction) =>
-  f.addToRolePolicy(new PolicyStatement({ effect: Effect.ALLOW, actions: ["kms:Decrypt"], resources: [k.keyArn] }));
-generate(piiKey, ingest);      // remitter name/email
-generate(piiKey, consoleFn);   // user + specialist emails
-generate(configKey, consoleFn); // MCP URL
-decrypt(piiKey, closer);       // the ONLY reader of PII
-decrypt(configKey, worker);    // the ONLY reader of the MCP URL
+const generate = (k: Key, f: LambdaFunction, aadPatterns: string[]) =>
+  f.addToRolePolicy(new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["kms:GenerateDataKey"],
+    resources: [k.keyArn],
+    conditions: { StringLike: { "kms:EncryptionContext:pqr:aad": aadPatterns } },
+  }));
+const decrypt = (k: Key, f: LambdaFunction, aadPatterns: string[]) =>
+  f.addToRolePolicy(new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["kms:Decrypt"],
+    resources: [k.keyArn],
+    conditions: { StringLike: { "kms:EncryptionContext:pqr:aad": aadPatterns } },
+  }));
+const remitterAads = ["*|pqr.remitterName", "*|pqr.remitterEmail", "*|pqr.remitterPhone"];
+generate(piiKey, ingest, remitterAads); // webhook + doc-extractor remitter PII
+generate(piiKey, consoleFn, [...remitterAads, "*|user.email", "*|user.fullName", "*|area.specialistEmail"]);
+generate(configKey, consoleFn, ["*|tenant.mcpEndpointUrl"]);
+decrypt(piiKey, closer, [...remitterAads, "*|area.specialistEmail"]); // the ONLY reader of PII
+decrypt(configKey, worker, ["*|tenant.mcpEndpointUrl"]);              // the ONLY reader of the MCP URL
 
 // ---- DynamoDB: exact actions per function and table ----------------------------------
 const tables = backend.data.resources.tables;

@@ -615,7 +615,10 @@ function AuditLog({ tick }: { tick: number }) {
             {items.map((a) => (
               <tr key={a.id}>
                 <td className="whitespace-nowrap px-4 py-2 text-slate-600">{fmtDateTime(a.timestamp)}</td>
-                <td className="px-4 py-2 font-medium text-slate-800">{Au.actions[a.action] ?? a.action}</td>
+                <td className="px-4 py-2 font-medium text-slate-800">
+                  {Au.actions[a.action] ?? a.action}
+                  {a.reason && <span className="block text-xs font-normal text-slate-500">{a.reason}</span>}
+                </td>
                 <td className="px-4 py-2 font-mono text-xs">{a.actorMaskedEmail || a.actorUserId}</td>
                 <td className="max-w-[14rem] truncate px-4 py-2 font-mono text-[11px] text-slate-500" title={a.targetResourceId}>{a.targetResourceId}</td>
                 <td className="px-4 py-2 text-xs text-slate-500">{a.ipOrSource}</td>

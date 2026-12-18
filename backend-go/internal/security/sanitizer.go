@@ -185,6 +185,8 @@ func SanitizeFilename(name string) string {
 	return name
 }
 
+var e164PhoneRe = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
+
 // ValidEmail reports whether s is a single, bare RFC 5322 address.
 func ValidEmail(s string) bool {
 	if len(s) > 254 || strings.ContainsAny(s, "\r\n<>") {
@@ -192,6 +194,11 @@ func ValidEmail(s string) bool {
 	}
 	a, err := mail.ParseAddress(s)
 	return err == nil && a.Address == s
+}
+
+// ValidE164Phone reports whether s is an ITU-T E.164 phone number with country code (e.g. +573001234567).
+func ValidE164Phone(s string) bool {
+	return e164PhoneRe.MatchString(s)
 }
 
 // CleanSingleLine strips all control characters (including newlines and tabs),

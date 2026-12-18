@@ -4,7 +4,7 @@
 import type {
   PurgeReport,
   UploadStatus,
-  ApiKey, AuditEntry, BillingEntry, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, PublicCase, Role, UserView,
+  ApiKey, AuditEntry, BillingEntry, ContactReveal, CreditPack, DepartmentArea, Me, McpTraceLog, Notification, PqrCase, PublicCase, Role, UserView,
   JurisdictionCatalog, KpiMetric, KpiView, KpiWindow,
 } from "./types";
 
@@ -174,6 +174,8 @@ const VALIDATION_TEXT_ES: [RegExp, string][] = [
   [/subject is required/i, "El asunto de la PQR es obligatorio."],
   [/body must contain at least/i, "La descripción de la PQR debe tener al menos 10 caracteres."],
   [/remitteremail must be a valid email/i, "El correo del remitente debe ser válido (o dejarse vacío para radicación anónima)."],
+  [/remitterphone must be in e\.164/i, "El teléfono del remitente debe estar en formato internacional E.164 con indicativo de país (ej. +573001234567)."],
+  [/provide a reason/i, "Indica un motivo justificado (mínimo 5 caracteres) para revelar el contacto."],
   [/confirmation does not match/i, "La confirmación no coincide con el NIT de la empresa ni con DELETE."],
 ];
 
@@ -184,6 +186,12 @@ export const errorText = (e: unknown): string => {
         if (re.test(e.message)) return es;
       }
       return e.message || "Verifica los campos obligatorios e inténtalo de nuevo.";
+    }
+    if (e.code === "forbidden" && /bounced or failed/i.test(e.message)) {
+      return "El contacto solo puede revelarse cuando una notificación ha rebotado o fallado (o por un administrador con motivo justificado).";
+    }
+    if (e.code === "invalid_state" && /no encrypted petitioner contact/i.test(e.message)) {
+      return "Este caso no tiene datos de contacto cifrados del peticionario para revelar.";
     }
     return API_ERROR_ES[e.code] ?? e.message;
   }
@@ -280,6 +288,9 @@ export const api = {
   withdraw: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/withdraw`, {}),
   resendNotice: (id: string, kind: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/notices/${kind}/resend`, {}),
   resendCloseEmails: (id: string) => call<{ case: PqrCase }>("POST", `/v1/console/pqr/${id}/notify/resend`, {}),
+  /** Audited break-glass PII reveal (never cached or persisted in browser storage). */
+  revealContact: (id: string, reason?: string) =>
+    call<ContactReveal>("POST", `/v1/console/cases/${encodeURIComponent(id)}/reveal-contact`, reason?.trim() ? { reason: reason.trim() } : {}),
   approve: (id: string, finalResponse: string) =>
     call<{ case: PqrCase; notification: Notification }>("POST", `/v1/pqr/${id}/approve`, { finalResponse }),
   /** Second-level review of an objection: issues the motivated supplemental response and closes the case. */

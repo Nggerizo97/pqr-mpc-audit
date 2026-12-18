@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell, Card } from "@/components/AppShell";
-import { Alert, Spinner } from "@/components/ui";
+import { Alert, inputCls, Spinner } from "@/components/ui";
 import { API_BASE, AUTH_MODE, api, authApi, errorText, putToInbox } from "@/lib/api";
 import { download, mimeFor, sampleBlank, sampleDocx, sampleMeme, sampleTxt, sampleXlsx } from "@/lib/samples";
 import type { StepState, UploadStatus } from "@/lib/types";
@@ -116,12 +116,18 @@ function Playground({ consent, onConsent }: { consent: boolean; onConsent: (v: b
   const [history, setHistory] = useState<Shot[]>([]);
   const [err, setErr] = useState<string | null>(null);
 
-  const isAnonymous = (() => {
+  const parsedState = (() => {
     try {
-      const parsed = JSON.parse(payload) as { isAnonymous?: boolean; remitterEmail?: string };
-      return parsed.isAnonymous === true || !parsed.remitterEmail;
+      const parsed = JSON.parse(payload) as { isAnonymous?: boolean; remitterEmail?: string; remitterPhone?: unknown };
+      const strictAnon = parsed.isAnonymous === true;
+      return {
+        ok: true,
+        strictAnon,
+        isAnonymous: strictAnon || !parsed.remitterEmail,
+        remitterPhone: !strictAnon && typeof parsed.remitterPhone === "string" ? parsed.remitterPhone : "",
+      };
     } catch {
-      return false;
+      return { ok: false, strictAnon: false, isAnonymous: false, remitterPhone: "" };
     }
   })();
 
@@ -133,6 +139,7 @@ function Playground({ consent, onConsent }: { consent: boolean; onConsent: (v: b
         obj.isAnonymous = true;
         delete obj.remitterName;
         delete obj.remitterEmail;
+        delete obj.remitterPhone;
       } else {
         delete obj.isAnonymous;
         if (!obj.remitterName) obj.remitterName = "Ana María Gómez";
@@ -141,6 +148,21 @@ function Playground({ consent, onConsent }: { consent: boolean; onConsent: (v: b
       setPayload(JSON.stringify(obj, null, 2));
     } catch {
       setErr(P.fixJson);
+    }
+  }
+
+  function updatePhone(value: string) {
+    setErr(null);
+    try {
+      const obj = JSON.parse(payload) as Record<string, unknown>;
+      if (value.trim() === "") {
+        delete obj.remitterPhone;
+      } else {
+        obj.remitterPhone = value;
+      }
+      setPayload(JSON.stringify(obj, null, 2));
+    } catch {
+      setErr(P.fixJsonPhone);
     }
   }
 
@@ -227,9 +249,24 @@ function Playground({ consent, onConsent }: { consent: boolean; onConsent: (v: b
               <span className="font-semibold">{P.anonToggle}</span>
               <span className="block text-xs text-violet-800">{P.anonToggleHint}</span>
             </span>
-            <input type="checkbox" checked={isAnonymous} onChange={(e) => toggleAnonymous(e.target.checked)}
+            <input type="checkbox" checked={parsedState.isAnonymous} onChange={(e) => toggleAnonymous(e.target.checked)}
               className="h-4 w-4 shrink-0 accent-violet-600" />
           </label>
+          <div className="mb-3">
+            <label className="block text-xs font-medium text-slate-700">
+              {P.phoneLabel}
+              <input
+                type="tel"
+                inputMode="tel"
+                value={parsedState.remitterPhone}
+                disabled={parsedState.strictAnon || !parsedState.ok}
+                placeholder={P.phonePh}
+                onChange={(e) => updatePhone(e.target.value)}
+                className={cx(inputCls, "mt-1 font-mono text-xs disabled:bg-slate-100 disabled:text-slate-400")}
+              />
+            </label>
+            <p className="mt-1 text-[11px] text-slate-500">{P.phoneHint}</p>
+          </div>
           <textarea value={payload} onChange={(e) => setPayload(e.target.value)} spellCheck={false} aria-label={P.payloadLabel}
             className="h-80 w-full rounded-lg border border-slate-300 p-3 font-mono text-[11px] leading-relaxed outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" />
           <div className="mt-3">

@@ -53,18 +53,21 @@ type decodedAttachment struct {
 func validateIngest(req *domain.IngestRequest) ([]decodedAttachment, *APIError) {
 	req.RemitterName = security.CleanSingleLine(req.RemitterName, 120)
 	req.RemitterEmail = strings.TrimSpace(req.RemitterEmail)
+	req.RemitterPhone = strings.TrimSpace(req.RemitterPhone)
 	req.CustomerRef = security.CleanSingleLine(req.CustomerRef, 64)
 	req.Subject = security.RedactEmails(security.CleanSingleLine(req.Subject, 200))
 	// Habeas Data: addresses typed inside the free text are masked before storage.
 	req.Body = security.RedactEmails(security.CleanText(req.Body, 20000))
 	if req.IsAnonymous { // Ley 1755/2015 art. 16 núm. 2 (C-951/2014): identity withheld; nothing identifying is kept
-		req.RemitterName, req.RemitterEmail = "", ""
+		req.RemitterName, req.RemitterEmail, req.RemitterPhone = "", "", ""
 	}
-	// Only subject and body are required. The email is optional, but if one is
-	// given it must be real: no placeholder addresses (they would hard-bounce in SES).
+	// Only subject and body are required. The email and phone are optional, but if
+	// given they must be well-formed.
 	switch {
 	case req.RemitterEmail != "" && !security.ValidEmail(req.RemitterEmail):
 		return nil, apiErr(400, "validation_error", "remitterEmail must be a valid email address (or leave it empty for an anonymous PQR)")
+	case req.RemitterPhone != "" && !security.ValidE164Phone(req.RemitterPhone):
+		return nil, apiErr(400, "validation_error", "remitterPhone must be in E.164 format with country code (e.g. +573001234567)")
 	case req.Subject == "":
 		return nil, apiErr(400, "validation_error", "subject is required")
 	case len(req.Body) < 10:
@@ -171,17 +174,23 @@ func (d *Deps) IngestFor(ctx context.Context, tenant domain.Tenant, apiKeyID str
 	if req.RemitterEmail != "" {
 		c.RemitterEmailMasked = security.MaskEmail(req.RemitterEmail)
 	}
+	if req.RemitterPhone != "" {
+		c.RemitterPhoneMasked = security.MaskPhone(req.RemitterPhone)
+	}
 	// Habeas Data: remitter identity is encrypted before it touches storage.
 	// Empty fields stay empty (never a placeholder value).
-	var err1, err2 error
+	var err1, err2, err3 error
 	if req.RemitterEmail != "" {
 		c.RemitterEmailEnc, err1 = d.PII.Seal(ctx, req.RemitterEmail, security.AAD(tenant.ID, "pqr.remitterEmail"))
 	}
 	if req.RemitterName != "" {
 		c.RemitterNameEnc, err2 = d.PII.Seal(ctx, req.RemitterName, security.AAD(tenant.ID, "pqr.remitterName"))
 	}
-	if err1 != nil || err2 != nil {
-		log.Printf("ingest: PII encryption failed: %v %v", err1, err2)
+	if req.RemitterPhone != "" {
+		c.RemitterPhoneEnc, err3 = d.PII.Seal(ctx, req.RemitterPhone, security.AAD(tenant.ID, "pqr.remitterPhone"))
+	}
+	if err1 != nil || err2 != nil || err3 != nil {
+		log.Printf("ingest: PII encryption failed: %v %v %v", err1, err2, err3)
 		return IngestResult{}, apiErr(500, "internal", "could not protect personal data")
 	}
 	// No email to answer to: the petitioner follows the case with radicado + PIN.

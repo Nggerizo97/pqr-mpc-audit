@@ -92,6 +92,7 @@ func ParseFields(text string) (domain.IngestRequest, []string) {
 func Normalize(req domain.IngestRequest) (domain.IngestRequest, []string) {
 	req.RemitterName = security.CleanSingleLine(req.RemitterName, 120)
 	req.RemitterEmail = strings.ToLower(strings.TrimSpace(req.RemitterEmail))
+	req.RemitterPhone = strings.TrimSpace(req.RemitterPhone)
 	req.CustomerRef = security.CleanSingleLine(req.CustomerRef, 64)
 	if strings.ContainsAny(req.CustomerRef, " \t\n/\\") {
 		req.CustomerRef = ""
@@ -104,8 +105,11 @@ func Normalize(req domain.IngestRequest) (domain.IngestRequest, []string) {
 	if !security.ValidEmail(req.RemitterEmail) {
 		req.RemitterEmail = "" // never forward a malformed address (it would be rejected or bounce)
 	}
+	if !security.ValidE164Phone(req.RemitterPhone) {
+		req.RemitterPhone = ""
+	}
 	if req.IsAnonymous {
-		req.RemitterName, req.RemitterEmail = "", ""
+		req.RemitterName, req.RemitterEmail, req.RemitterPhone = "", "", ""
 	}
 	if req.RemitterName == "" && req.RemitterEmail != "" {
 		req.RemitterName = "Remitente " + strings.SplitN(req.RemitterEmail, "@", 2)[0]

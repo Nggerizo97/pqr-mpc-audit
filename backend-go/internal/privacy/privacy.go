@@ -51,6 +51,8 @@ var (
 	cardRe = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 	// Colombian phones: mobile 3xx (3-4 or 3-2-2 grouping) and landline 60x, with optional (+57) / +57 / multi-space / hyphen separators.
 	phoneRe = regexp.MustCompile(`(?:\(\+?\s?57\)\s*|\+\s?57(?:[\s.]+|\s*-\s*)?|57(?:[\s.]+|\s*-\s*))?(?:\((?:3\d{2}|60\d)\)|3\d{2}|60\d)(?:[\s.]+|\s*-\s*)?\d{3}(?:(?:[\s.]+|\s*-\s*)?\d{4}|(?:[\s.]+|\s*-\s*)\d{2}(?:[\s.]+|\s*-\s*)\d{2})\b`)
+	// International E.164 phones with leading '+' (e.g. +573001234567, +14155550199).
+	e164Re = regexp.MustCompile(`\+[1-9]\d{7,14}\b`)
 	// (card, NIT and phone matches glued to a larger token are skipped: see replaceIsolated)
 	// Labelled phones in older 7-digit or international format: "Tel: 345 6789", "Tel/3001234567", "celular 3001234567".
 	phoneKeywordRe = regexp.MustCompile(`(?i)\b(tel[eé]fono|tel\.?|cel(?:ular)?\.?|m[oó]vil|whatsapp|phone)(\s*(?:(?:n[o°º]\.?|n[uú]mero|es|is|#|:|/)\s*){0,3})(\+?\(?\d[\d()\s.-]{5,20}\d)\b`)
@@ -137,6 +139,7 @@ func SanitizePII(text string) string {
 	})
 	text = phoneKeywordRe.ReplaceAllString(text, "${1}${2}"+PhonePlaceholder)
 	text = replaceIsolated(phoneRe, text, PhonePlaceholder, nil)
+	text = replaceIsolated(e164Re, text, PhonePlaceholder, nil)
 	return text
 }
 

@@ -32,9 +32,9 @@ export interface IssuedResponse {
 /** An email to the petitioner other than the final response (OBJECTION_ALERT goes to the department). */
 export interface CaseNotice {
   /** SLA_<threshold> (or SLA_R<n>_<threshold> in objection round n): reminder to the department inbox. */
-  kind: "RECEIPT" | "CLARIFICATION" | "WITHDRAWN" | "OBJECTION_ALERT" | "REMITTER_RESPONSE" | "SPECIALIST_AUDIT" | `SLA_${string}`;
+  kind: "RECEIPT" | "CLARIFICATION" | "WITHDRAWN" | "OBJECTION_ALERT" | "REMITTER_RESPONSE" | "SPECIALIST_AUDIT" | "SMS_FALLBACK_READY" | `SLA_${string}`;
   /** BOUNCED / COMPLAINED are reported by Amazon SES after it accepted the email (the recipient's server rejected it, or the recipient reported spam). */
-  status: "SENT" | "FAILED" | "SKIPPED_NO_EMAIL" | "SKIPPED_SANDBOX" | "BOUNCED" | "COMPLAINED";
+  status: "SENT" | "FAILED" | "SKIPPED_NO_EMAIL" | "SKIPPED_SANDBOX" | "BOUNCED" | "COMPLAINED" | "READY";
   at: string;
   detail?: string;
 }
@@ -118,6 +118,7 @@ export interface PqrCase {
   legalType?: LegalType;
   remitterNameMasked: string;
   remitterEmailMasked: string;
+  remitterPhoneMasked?: string;
   customerRef?: string;
   sourceChannel?: "webhook" | "document-upload" | "test-console";
   sourceFormat?: string;
@@ -241,7 +242,8 @@ export type AuditAction =
   | "API_KEY_REVOKED" | "MCP_URL_UPDATED" | "AREA_CHANGED" | "PQR_APPROVED" | "CREDITS_TOPPED_UP"
   | "SERVICE_CANCELED" | "ACCOUNT_DELETED" | "PASSWORD_RESET"
   | "CLARIFICATION_REQUESTED" | "CLARIFICATION_RECEIVED" | "CASE_WITHDRAWN"
-  | "CITIZEN_CONFIRMED" | "CITIZEN_OBJECTED" | "SECOND_REVIEW_COMPLETED" | "CONFORMITY_EXPIRED" | "EMAIL_BOUNCED" | "EMAIL_COMPLAINT";
+  | "CITIZEN_CONFIRMED" | "CITIZEN_OBJECTED" | "SECOND_REVIEW_COMPLETED" | "CONFORMITY_EXPIRED" | "EMAIL_BOUNCED" | "EMAIL_COMPLAINT"
+  | "CONTACT_REVEALED";
 
 export interface AuditEntry {
   id: string;
@@ -250,7 +252,20 @@ export interface AuditEntry {
   action: AuditAction;
   targetResourceId: string;
   ipOrSource: string;
+  reason?: string;
   timestamp: string;
+}
+
+export interface ContactReveal {
+  caseId: string;
+  radicadoNumber: string;
+  remitterEmail?: string;
+  remitterPhone?: string;
+  reason: string;
+  confirmUrl?: string;
+  objectUrl?: string;
+  lookupUrl?: string;
+  manualMessage?: string;
 }
 
 export interface Me {

@@ -28,6 +28,44 @@ func MaskEmail(email string) string {
 	return ml + "@" + firstRune(label) + strings.Repeat("*", max(n-1, 1)) + rest
 }
 
+var twoDigitCC = map[string]bool{
+	"20": true, "27": true, "30": true, "31": true, "32": true, "33": true, "34": true, "36": true, "39": true,
+	"40": true, "41": true, "43": true, "44": true, "45": true, "46": true, "47": true, "48": true, "49": true,
+	"51": true, "52": true, "53": true, "54": true, "55": true, "56": true, "57": true, "58": true,
+	"60": true, "61": true, "62": true, "63": true, "64": true, "65": true, "66": true,
+	"81": true, "82": true, "84": true, "86": true, "90": true, "91": true, "92": true, "93": true, "94": true, "95": true, "98": true,
+}
+
+// MaskPhone masks an E.164 phone number keeping country code, first subscriber digit and last two digits:
+// "+573001234567" -> "+57 3** *** **67".
+func MaskPhone(phone string) string {
+	phone = strings.TrimSpace(phone)
+	if !ValidE164Phone(phone) {
+		return "***"
+	}
+	digits := phone[1:]
+	ccLen := 3
+	switch {
+	case digits[0] == '1' || digits[0] == '7':
+		ccLen = 1
+	case len(digits) >= 2 && twoDigitCC[digits[:2]]:
+		ccLen = 2
+	}
+	if len(digits)-ccLen < 4 {
+		ccLen = max(1, len(digits)-4)
+	}
+	cc, sub := digits[:ccLen], digits[ccLen:]
+	masked := sub[:1] + strings.Repeat("*", len(sub)-3) + sub[len(sub)-2:]
+	var groups []string
+	i := 0
+	for len(masked)-i > 4 {
+		groups = append(groups, masked[i:i+3])
+		i += 3
+	}
+	groups = append(groups, masked[i:])
+	return "+" + cc + " " + strings.Join(groups, " ")
+}
+
 // MaskName keeps the first letter of each word: "Ana María Gómez" -> "A** M**** G****".
 func MaskName(name string) string {
 	words := strings.Fields(name)

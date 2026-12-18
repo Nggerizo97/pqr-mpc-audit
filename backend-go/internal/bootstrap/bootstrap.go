@@ -238,14 +238,19 @@ func wireCrypto(d *service.Deps, pepper, aesKey []byte, kmsClient *kms.Client) e
 type WorkerEvent struct {
 	TenantID string `json:"tenantId"`
 	CaseID   string `json:"caseId"`
-	// Kind selects a petitioner notice for pqr-close-notifier (domain.Notice*);
+	// Kind selects a petitioner notice for pqr-close-notifier (domain.Notice*) or
+	// WorkerRevealContact for synchronous break-glass contact decryption;
 	// empty means the response emails of an approved case. For the worker,
 	// WorkerObjectionAudit asks for the objection review instead of classification.
-	Kind string `json:"kind,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	AdminOverride bool   `json:"adminOverride,omitempty"`
 }
 
 // WorkerObjectionAudit is the WorkerEvent.Kind for the objection review.
 const WorkerObjectionAudit = "OBJECTION_AUDIT"
+
+// WorkerRevealContact is the synchronous WorkerEvent.Kind for break-glass contact decryption.
+const WorkerRevealContact = "REVEAL_CONTACT"
 
 // LambdaDispatcher invokes the worker Lambda asynchronously (InvocationType=Event).
 type LambdaDispatcher struct {
@@ -275,6 +280,26 @@ func (l LambdaCloseNotifier) Notify(ctx context.Context, tenantID, caseID string
 
 func (l LambdaCloseNotifier) SendNotice(ctx context.Context, tenantID, caseID, kind string) error {
 	return invokeAsync(ctx, l.Client, l.FunctionName, WorkerEvent{TenantID: tenantID, CaseID: caseID, Kind: kind})
+}
+
+func (l LambdaCloseNotifier) RevealContact(ctx context.Context, tenantID, caseID string, adminOverride bool) (service.RevealedContact, error) {
+	b, _ := json.Marshal(WorkerEvent{TenantID: tenantID, CaseID: caseID, Kind: WorkerRevealContact, AdminOverride: adminOverride})
+	out, err := l.Client.Invoke(ctx, &lambda.InvokeInput{
+		FunctionName:   aws.String(l.FunctionName),
+		InvocationType: types.InvocationTypeRequestResponse,
+		Payload:        b,
+	})
+	if err != nil {
+		return service.RevealedContact{}, err
+	}
+	if out.FunctionError != nil {
+		return service.RevealedContact{}, fmt.Errorf("close-notifier error: %s", *out.FunctionError)
+	}
+	var res service.RevealedContact
+	if err := json.Unmarshal(out.Payload, &res); err != nil {
+		return service.RevealedContact{}, err
+	}
+	return res, nil
 }
 
 func invokeAsync(ctx context.Context, c *lambda.Client, fn string, payload any) error {

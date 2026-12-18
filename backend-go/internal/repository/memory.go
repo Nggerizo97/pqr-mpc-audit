@@ -602,7 +602,7 @@ func (s *MemoryStore) PurgeTenant(_ context.Context, tenantID, anonRef string) (
 	}
 	delete(s.db.Ledger, tenantID)
 	for _, e := range s.db.Audit[tenantID] {
-		e.TenantID, e.ActorUserID, e.ActorMaskedEmail, e.TargetResourceID, e.IPOrSource = anonRef, AnonymizedRef, "", "", AnonymizedRef
+		e.TenantID, e.ActorUserID, e.ActorMaskedEmail, e.TargetResourceID, e.IPOrSource, e.Reason = anonRef, AnonymizedRef, "", "", AnonymizedRef, ""
 		s.db.Audit[anonRef] = append(s.db.Audit[anonRef], e)
 		r.AuditAnonymized++
 	}

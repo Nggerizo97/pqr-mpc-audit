@@ -219,14 +219,21 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 		})
 	}
 	mailer, suppressed := d.mailerFor(tenant), d.emailSuppressed(tenant)
+	remitterFailed := false
 	for _, e := range mails {
 		e.Tags = notify.CaseTags(c.TenantID, c.ID, e.Kind)
 		sent, err := mailer.Send(ctx, e)
 		if err != nil {
 			res.Errors = append(res.Errors, e.Kind+": "+notify.Describe(err))
+			if e.Kind == "REMITTER_RESPONSE" {
+				remitterFailed = true
+			}
 			continue
 		}
 		res.Emails = append(res.Emails, sent)
+	}
+	if !anonymous && remitterEmail == "" {
+		remitterFailed = true
 	}
 	// Plaintext copies go out of scope here; nothing decrypted is persisted.
 	remitterEmail, remitterName, specialists = "", "", nil
@@ -272,6 +279,9 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 			break
 		}
 	}
+	if !anonymous && (suppressed || remitterFailed) {
+		d.recordSmsFallbackIfNeeded(ctx, c, suppressed)
+	}
 	return res, nil
 }
 
@@ -279,7 +289,8 @@ func (d *Deps) SendCloseNotifications(ctx context.Context, tenantID, caseID stri
 func auditCaseView(c domain.PqrCase) map[string]any {
 	return map[string]any{
 		"id": c.ID, "radicadoNumber": c.RadicadoNumber, "status": c.Status, "legalType": c.LegalType,
-		"remitterNameMasked": c.RemitterNameMasked, "remitterEmailMasked": c.RemitterEmailMasked, "customerRef": c.CustomerRef,
+		"remitterNameMasked": c.RemitterNameMasked, "remitterEmailMasked": c.RemitterEmailMasked,
+		"remitterPhoneMasked": c.RemitterPhoneMasked, "customerRef": c.CustomerRef,
 		"subject": c.Subject, "areaRouting": c.AreaRouting, "slaDeadline": c.SlaDeadline, "slaBusinessDays": c.SlaBusinessDays,
 		"aiSummary": c.AiSummary, "finalResponse": c.FinalResponse, "securityFlags": c.SecurityFlags,
 		"closedByUserId": c.ClosedByUserID, "closedByLabel": c.ClosedByLabel, "createdAt": c.CreatedAt, "closedAt": c.ClosedAt,
